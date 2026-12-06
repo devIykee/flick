@@ -69,13 +69,25 @@
   }
 }
 
-/* The card's box: below the top bar, 16px card margin, inside every safe-area inset. */
+/* Mouse or trackpad: where the desktop short / skip / long buttons appear. */
+@custom-variant pointer-fine (@media (hover: hover) and (pointer: fine));
+
+/* The card's box: below the top bar, 16px card margin, inside every safe-area inset. With a fine
+   pointer it also clears the 48px button row and its 16px gap. */
 @utility feed-frame {
   position: fixed;
   top: calc(env(safe-area-inset-top) + var(--spacing-topbar) + 16px);
   right: calc(env(safe-area-inset-right) + 16px);
   bottom: calc(env(safe-area-inset-bottom) + 16px);
   left: calc(env(safe-area-inset-left) + 16px);
+
+  @media (hover: hover) and (pointer: fine) {
+    bottom: calc(env(safe-area-inset-bottom) + 16px + 48px + 16px);
+  }
+}
+
+@utility desktop-controls {
+  bottom: calc(env(safe-area-inset-bottom) + 16px);
 }
 
 @media (prefers-reduced-motion: reduce) {

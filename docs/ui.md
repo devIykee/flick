@@ -60,6 +60,15 @@ It should feel like a native iPhone app, not a website. If a judge opens it in S
 - The card's number + sparkline block is centred between the header (chip, title) and the footer (sentiment, size), so one- and two-line titles balance the same way.
 - "price paused" applies to perp cards only: on prediction cards the big number is a probability, not a Pyth price.
 - Price fraction digits are fixed per market from the 24h base (`>= $10,000` shows none, otherwise 2), so the number never gains or loses digits mid-session.
+- Motion (`apps/web/src/lib/physics.ts`, `components/swipe-card.tsx`):
+  - Commit uses Apple's projection, `x + (v/1000)·d/(1−d)` with `d = 0.998` (`UIScrollView.DecelerationRate.normal`); commit when the projected `|x|` passes `35%` of screen width (up: `-y` past the same distance). Release velocity is measured over the last 80ms of pointer samples and is zero if the finger was still for 40ms.
+  - Springs use framer-motion `visualDuration` + `bounce`, the same perceptual parameterisation as SwiftUI (WWDC23): exit `0.35s / 0`, next card `0.4s / 0.15`, spring-back `0.3s / 0`, or `0.35s / 0.2` when released with more than `500px/s` (WWDC18: reward momentum with a little overshoot). Every spring starts with the release velocity.
+  - Tint reaches its `35%` cap at the commit threshold, so full colour means "let go". Stamps snap in with a small spring at `20%` of screen width; only the dominant direction shows.
+  - Blocked directions (horizontal on a paused perp, downward always) rubberband with UIScrollView's `(1 − 1/(d·0.55/w + 1))·w` instead of freezing.
+  - A running spring is stopped where it is on pointer down and the drag continues from that point. A committed card keeps flying while the next card is already live.
+  - Reduced motion: no rotation, and the exit is an opacity fade.
+  - The size line stops pointer-down propagation so pressing it never drags the card.
+  - Desktop buttons show only for `(hover: hover) and (pointer: fine)`; arrow keys work everywhere.
 - Double-tap zoom is disabled with `touch-action: manipulation` on `html` plus `maximum-scale=1, user-scalable=no` in the viewport.
 
 ## Screenshots
@@ -73,6 +82,10 @@ Taken with Playwright at `390x844`, `deviceScaleFactor: 2`. Each has a `-grey` t
 | Perp card, live price | [03](screenshots/03-feed-perp.png) | [03-grey](screenshots/03-feed-perp-grey.png) |
 | Prediction card (live pm-AMM market) | [04](screenshots/04-feed-prediction.png) | [04-grey](screenshots/04-feed-prediction-grey.png) |
 | Price paused (oracle > 30s old) | [05](screenshots/05-feed-price-paused.png) | [05-grey](screenshots/05-feed-price-paused-grey.png) |
+| Dragging right (YES / LONG stamp, green tint) | [06](screenshots/06-drag-long.png) | [06-grey](screenshots/06-drag-long-grey.png) |
+| Dragging left (NO / SHORT stamp, red tint) | [07](screenshots/07-drag-short.png) | [07-grey](screenshots/07-drag-short-grey.png) |
+| Dragging up (SKIP stamp) | [08](screenshots/08-drag-skip.png) | [08-grey](screenshots/08-drag-skip-grey.png) |
+| Desktop with short / skip / long buttons (1280x800) | [09](screenshots/09-desktop.png) | — |
 
 ## Spacing & Geometry
 

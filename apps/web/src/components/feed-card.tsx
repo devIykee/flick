@@ -7,6 +7,7 @@ import type { FeedCard as FeedCardData } from "@/lib/feed-types";
 import { priceFormat, resolvesLabel, sizeLabel } from "@/lib/format";
 
 import { BigNumber } from "./big-number";
+import { Pressable } from "./pressable";
 import { SentimentBar } from "./sentiment-bar";
 import { Sparkline } from "./sparkline";
 
@@ -40,7 +41,7 @@ export function FeedCard({
   const live = price?.priceUsd ?? 0;
 
   return (
-    <article className="no-callout flex h-full flex-col rounded-card border border-border bg-surface p-3">
+    <article className="flex h-full flex-col rounded-card border border-border bg-surface p-3">
       <span className="inline-flex h-3 items-center self-start rounded-full border border-border px-1 text-label font-medium text-muted uppercase">
         {isPerp ? "perp" : "predict"}
       </span>
@@ -73,12 +74,13 @@ export function FeedCard({
 
       <div>
         <SentimentBar pct={card.sentimentPct} kind={card.kind} />
-        <button
-          type="button"
+        <Pressable
           className="mt-3 h-6 w-full rounded-full border border-border text-body font-medium"
+          // The size line is its own control: pressing it must not start a card drag.
+          onPointerDown={(e) => e.stopPropagation()}
         >
           {sizeLabel(sizeUsd, isPerp ? leverage : null)}
-        </button>
+        </Pressable>
       </div>
     </article>
   );

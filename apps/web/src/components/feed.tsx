@@ -1,5 +1,8 @@
 "use client";
 
+// First: the SDK calls `Buffer.from` at module load, so the global must exist before any SDK import.
+import "@/lib/buffer-polyfill";
+
 import { useFeed } from "@/hooks/use-feed";
 import { useLivePrices } from "@/hooks/use-live-prices";
 import { DEFAULT_LEVERAGE, DEFAULT_SIZE_USD } from "@/lib/trade-defaults";
@@ -22,7 +25,7 @@ export function Feed() {
       <TopBar positionCount={0} />
       <div className="feed-frame mx-auto max-w-feed">
         {ready ? (
-          <CardStack cards={cards} index={0} prices={prices} sizeUsd={DEFAULT_SIZE_USD} leverage={DEFAULT_LEVERAGE} />
+          <CardStack cards={cards} prices={prices} sizeUsd={DEFAULT_SIZE_USD} leverage={DEFAULT_LEVERAGE} />
         ) : (
           <SkeletonCard />
         )}

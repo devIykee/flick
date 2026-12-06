@@ -1,5 +1,6 @@
 # Changelog
 
+- **2026-12-06:** `apps/web` swipe physics: 1:1 drag with 12° rotation from the bottom centre, projected commit (Apple's projection, 35% of width), release velocity handed to springs, interruptible springs, tint and LONG/SHORT/YES/NO/SKIP stamps, swipe up to skip, rubberband on blocked directions, 0.97 press states, desktop buttons and arrow keys, reduced-motion fades.
 - **2026-12-06:** `apps/web` feed rebuilt on `main`: spec-only design tokens, iOS polish, PWA icons, Satoshi, card stack (next 2 preloaded at 0.95), live on-chain Pyth prices with "price paused", rolling numbers with 300ms tint, real 24h sparklines and change from Pyth history, live pm-AMM markets with reserve-derived probabilities, sentiment bar, size line, skeleton. Root `build`/`typecheck`/`dev` scripts.
 - **2026-12-06:** Scaffolded `apps/web` Next.js 15 PWA shell (`/api/feed`, `/api/faucet`, Wallet Adapter, `@flick/sdk` trade helpers) and bound devnet program IDs (`Dx3TxS...He4Rn`, `8Vy8Rb...9UzDj`).
 - **2026-12-06:** Added `@flick/sdk` (`packages/sdk`) wrapping `flick_perps`, `$PREDICT` pm-AMM (`@pm-amm/sdk`), `flick_resolver`, Pyth Hermes 30s/1% gate, and fixed-point math with unit tests and `docs/sdk.md`.

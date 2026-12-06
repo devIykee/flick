@@ -5,7 +5,7 @@
 - **`programs/flick_perps`:** Built from scratch during the hackathon — shared-pool perpetual futures engine, checked fixed-point math (`u128`/`i128`), Ackerer et al. funding accrual, LVR per-market OI caps, Pyth `PriceUpdateV2` 30s/1% gate, and permissionless liquidation.
 - **`programs/flick_resolver`:** Built from scratch during the hackathon — permissionless Pyth oracle CPI adapter resolving `$PREDICT` pm-AMM markets at expiry.
 - **`packages/sdk` (`@flick/sdk`):** Built from scratch during the hackathon — unified TypeScript client wrapping `flick_perps`, `@pm-amm/sdk`, `flick_resolver`, and Pyth Hermes streaming.
-- **`apps/web`:** Built from scratch during the hackathon. Current state: design tokens, iOS web polish, PWA manifest, top bar, card stack with live on-chain Pyth prices, live pm-AMM probabilities, sparklines, sentiment bar, "price paused", skeleton, `/api/feed`. Not built yet: gestures, sheets, wallet and onboarding UI, faucet USDC minting, trading UI.
+- **`apps/web`:** Built from scratch during the hackathon. Current state: design tokens, iOS web polish, PWA manifest, top bar, card stack with live on-chain Pyth prices, live pm-AMM probabilities, sparklines, sentiment bar, "price paused", skeleton, `/api/feed`, swipe physics (projected commit, velocity-driven springs, tint and stamps, skip, desktop buttons and arrow keys, reduced motion). Not built yet: sheets, wallet and onboarding UI, faucet USDC minting, trading UI.
 - **`docs/`:** Complete architecture, mathematical design notes, program reference, SDK docs, UI spec, security analysis, and demo guide.
 
 ## Pre-Existing Code
