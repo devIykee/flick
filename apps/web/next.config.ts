@@ -1,16 +1,9 @@
 import type { NextConfig } from "next";
 
-const nextConfig: NextConfig = {
-  transpilePackages: ["@flick/sdk", "@pm-amm/sdk"],
-  webpack: (config) => {
-    config.resolve.fallback = {
-      ...config.resolve.fallback,
-      fs: false,
-      os: false,
-      path: false,
-    };
-    return config;
-  },
+const config: NextConfig = {
+  reactStrictMode: true,
+  // The SDK ships ESM from a workspace package; transpiling keeps one module graph for web3.js.
+  transpilePackages: ["@flick/sdk"],
 };
 
-export default nextConfig;
+export default config;

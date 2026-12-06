@@ -15,7 +15,7 @@ flowchart TB
   subgraph SDK["packages/sdk (@flick/sdk)"]
     FC["FlickClient"]
     PM["@pm-amm/sdk"]
-    PYTH_S["Pyth Hermes Stream\n(<=30s, <=1% conf gate)"]
+    PYTH_S["Pyth on-chain reader\n(<=30s, <=1% conf gate)"]
   end
 
   subgraph API["apps/web/app/api (Stateless Next.js Routes)"]
@@ -52,12 +52,24 @@ flowchart TB
 
 ## Components
 
+> Build status (`apps/web`): feed with live Pyth prices and live pm-AMM markets. `/api/feed` is built; `/api/faucet` is `main`'s SOL-airdrop version and is reworked in the wallet step.
+
+### Data sources (`apps/web`)
+
+- **Live perp prices:** the browser calls `fetchPythPricesOnChain` (`@flick/sdk`) every second against `NEXT_PUBLIC_SOLANA_RPC_URL`. It reads Pyth's sponsored `PriceUpdateV2` accounts, the same accounts `flick_perps` checks, so "price paused" means the program would reject the trade. Devnet updates these accounts roughly every 30–35s, so perp cards spend part of each cycle paused.
+- **`GET /api/feed`** → `{ cards: FeedCard[], updatedAt }` (types in `apps/web/src/lib/feed-types.ts`). A perp card for SOL, BTC, ETH, each followed by the live Flick pm-AMM market for that asset (unresolved, unexpired, collateral = Flick USDC mint).
+  - Perp cards: `marketId`, a 25-point hourly 24h sparkline and `open24hUsd` from Pyth Hermes history (needs `PYTH_API_KEY`, server-only; without it both are empty and the card hides them).
+  - Prediction cards: `question` (market name), `expiryTs` (`end_ts`), `marketPda`, and `probYes` computed from the market's reserves with pm-AMM's math (`Φ((y−x)/L_eff)`, `L_eff = L₀·√(T−t)`).
+  - **Mocked (`// MOCK` in source):** sentiment on every card, and the shape of prediction sparklines (they end at the real probability).
+  - One market per perp asset: the deepest (largest `L₀`) unresolved, unexpired market whose name mentions the asset. Markets with `L₀ = 0` are skipped; they cannot be priced or traded.
+  - If the pm-AMM read fails the feed returns perps only.
+
 - **`apps/web` (Next.js PWA):** Mobile-first vertical card feed designed for `390x844` iOS Safari / standalone PWA and desktop fallback. Renders exactly four surfaces (Onboarding, Feed, Size Sheet, Positions Sheet), subscribes to live Pyth prices via `@flick/sdk`, and dispatches single-signature trades without blocking the feed.
-- **`packages/sdk` (`@flick/sdk`):** Shared TypeScript client exposing typed builders and readers for `flick_perps`, `@pm-amm/sdk`, `flick_resolver`, Pyth Hermes streaming with staleness/confidence gating, liquidation price calculation, and prediction max-payout estimation.
+- **`packages/sdk` (`@flick/sdk`):** Shared TypeScript client exposing typed builders and readers for `flick_perps`, `@pm-amm/sdk`, `flick_resolver`, on-chain Pyth reads with staleness/confidence gating, liquidation price calculation, and prediction max-payout estimation.
 - **`programs/flick_perps`:** Minimal shared-pool perpetual futures Anchor program. Holds mock USDC in a single vault PDA, enforces 1x–10x leverage, per-market LVR OI caps (% of TVL), Ackerer et al. funding, Pyth 30s/1% oracle checks, and permissionless liquidations.
 - **`$PREDICT` pm-AMM (`GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`):** Open-source MIT implementation of Paradigm's dynamic pm-AMM (`L_t = L_0 * sqrt(T - t)`). Handles binary YES/NO swaps, liquidity decay, solvency checks, and post-resolution claims.
 - **`programs/flick_resolver`:** Thin permissionless Anchor adapter acting as `authority` for Flick's `$PREDICT` pm-AMM markets. After `expiry_ts`, anyone can call `resolve_with_pyth`, which validates a Pyth `PriceUpdateV2` account and CPIs into `pm_amm::resolve_market`.
-- **Pyth & Helius RPC:** Pyth Hermes streams live sub-second prices to the UI and posts pull updates to `PriceUpdateV2` on devnet; Helius Developer RPC handles all client and API reads/writes.
+- **Pyth & Helius RPC:** live prices are read from Pyth's sponsored on-chain `PriceUpdateV2` accounts over Helius devnet RPC; Pyth Hermes (API key, server-side) supplies 24h history. Helius Developer RPC handles all client and API reads/writes.
 
 ## Data Flow: One Perp Swipe
 
