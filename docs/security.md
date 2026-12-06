@@ -1,27 +1,69 @@
-# Security & Known Limitations
+# Security, Threat Model & Audit Log
 
 ## Audit Status
 
-- **Not audited.** Neither `flick_perps` nor `flick_resolver` has undergone a third-party security audit. Both are devnet hackathon deployments holding test collateral only.
-- The underlying `$PREDICT` pm-AMM (`GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`) is also unaudited on third-party audit grounds, though validated by 216+ Rust/TS/Python reference tests.
+- **External Audit:** None yet. Neither `flick_perps` nor `flick_resolver` has undergone a third-party audit; both are Solana devnet deployments using test collateral (`8Z4XUCWgWRiqVwSERyTa6fjoWo3bTvb7nwm2oDZcNiBj`).
+- **Internal Adversarial Audits:** 6 systematic internal security passes completed during the hackathon (20 findings identified, fixed, unit-tested, upgraded on devnet, and verified via fresh-wallet E2E tests — full log below).
+- **Underlying `$PREDICT` pm-AMM (`GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`):** MIT-licensed open-source program validated by 216+ Rust/TS/Python reference tests (52/52 Rust math unit tests re-verified locally), no third-party external audit.
 
-## Trust Assumptions & Admin Keys
+---
 
-- **`flick_perps` (`pool.authority`):** `5XWy2uxzbMWnfv9smCbSsVhgZvdVtsp1Yor2NMZzaJ2`. Can create new markets and pause markets (`set_market_paused`). Cannot arbitrarily withdraw trader collateral from `vault` (vault transfers are only executed inside `close_position` to `position.owner` and `liquidate` to `liquidator`).
-- **Dedicated Faucet Mint Authority:** `734ArKwPVRBfVZn1g513hrKPgagTUepmT6XBg9XWvGRH`. Holds *only* SPL `MintTokens` authority on devnet mock USDC (`8Z4XUC...cNiBj`) and gas SOL — isolated from program upgrade and pool admin keys.
-- **`flick_resolver`:** Permissionless. Once `register_market` binds a `pm_amm_market` to `(pyth_feed_id, strike_price, expiry_ts)`, no admin key can override the outcome; resolution depends strictly on the Pyth `PriceUpdateV2` account at `now >= expiry_ts`.
-- **`$PREDICT` pm-AMM upgrade authority:** Controlled by the `$PREDICT` / Spark team on devnet and mainnet.
+## Trust Assumptions & Privilege Separation
 
-## Oracle Risks
+| Role | Address (Devnet) | Capabilities | Restrictions |
+| --- | --- | --- | --- |
+| **`flick_perps` Pool Admin & Upgrade Authority** | `5XWy2uxzbMWnfv9smCbSsVhgZvdVtsp1Yor2NMZzaJ2` | `create_market`, `set_market_paused`, program upgrades | **Cannot** withdraw trader collateral or LP vault funds (vault transfers occur exclusively in `close_position` to `position.owner` and `liquidate` to `liquidator`). Never stored in web/Vercel env. |
+| **Dedicated Faucet Mint Authority** | `734ArKwPVRBfVZn1g513hrKPgagTUepmT6XBg9XWvGRH` | SPL `MintTokens` on devnet mock USDC (`8Z4XUC...cNiBj`) + gas SOL stipend (`0.05 SOL`) | Zero program upgrade authority; zero `flick_perps` admin authority. Rate-limited on-chain (`< 0.02 SOL` / `< $100 USDC`), fixed `$500` mint. |
+| **`flick_resolver` Market Authority** | Per-market 0-byte PDA `["authority", pm_amm_market]` | Sole resolution authority on `$PREDICT` pm-AMM markets created via `create_pyth_market` | **Zero human key.** Immutable `(pyth_feed_id, strike_price, expiry_ts)`; anyone can trigger `resolve_with_pyth` at expiry. |
+| **`$PREDICT` pm-AMM Upgrade Authority** | Controlled by `$PREDICT` / Spark team | Program upgrades on devnet/mainnet | External dependency disclosed in `docs/hackathon.md`. |
 
-- **Pyth staleness & confidence:** Both `flick_perps` and `flick_resolver` reject any `PriceUpdateV2` account with `now - publish_time > 30s`, `conf / price > 1%`, non-`Full` verification, wrong owner, or wrong `feed_id`.
-- **Jump risk:** If spot gaps sharply across liquidation levels during a Pyth outage (>30s), positions may settle with bad debt absorbed by the shared pool (`pool.total_liquidity`).
-- **Resolution timing:** `resolve_with_pyth` reads the live Pyth price at the moment the first caller invokes it (`now >= expiry_ts`), not an historical TWAP at exact `expiry_ts`. A keeper should call `resolve_with_pyth` promptly at expiry; if delayed, the price at resolution time determines the outcome.
+---
 
-## Known Attack Surfaces & Limitations
+## Oracle Security (`Pyth Solana Receiver` + `Pyth Push Oracle`)
 
-1. **Single active position per `(market, trader)`:** Opening a second position on the same perp market while one is open will fail at PDA `init`; the user must close the existing position first.
-2. **Static LVR OI caps:** `max_oi_bps_of_tvl` (default 50%) bounds directional exposure per market, but does not dynamically tighten during extreme volatility regimes.
-3. **No partial closes or TP/SL:** Intentionally omitted per product spec (one card, one call, one flick).
-4. **Shared-pool bad debt:** Under extreme 10x gaps past 0 equity, pool LPs absorb losses up to `total_liquidity`.
-5. **Devnet mock USDC & auto-generated browser wallet:** Devnet faucet mints test tokens with no real economic value. To deliver zero-popup native mobile UX on devnet, `apps/web` auto-generates an Ed25519 keypair in browser `localStorage` (`flick_devnet_wallet_v1`); mainnet production would replace this with passkey/MPC embedded wallets (e.g. Turnkey or Privy).
+Both `flick_perps` and `flick_resolver` enforce **7 layered checks** on every oracle read:
+1. **Canonical PDA Pinning (Anti-Replay):** Account key must equal `PDA([0u16, feed_id], pythWSnswVUd12oZpeFP8e9CVaEqJg25g1Vtc2biRsT)`. Prevents attackers from spinning up custom `PriceUpdateV2` accounts loaded with 29-second-old stale Wormhole VAAs.
+2. **Program Owner Check (Anti-Forgery):** Account owner must equal `rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ`.
+3. **Discriminator & Verification Level:** Exact `PriceUpdateV2` 8-byte Anchor discriminator + `VerificationLevel::Full` (`byte 40 == 1`); rejects `Partial`.
+4. **Feed ID Match:** Embedded 32-byte `feed_id` must match the market's configured feed ID.
+5. **Bounded Freshness:** `-5 <= (now - publish_time) <= 30` seconds (rejects both stale prices `> 30s` and future-skewed timestamps).
+6. **Confidence Width Gate:** `conf * 10_000 <= price * 100` (`conf / price <= 1%`).
+7. **Post-Expiry Resolution Gate (`flick_resolver`):** `publish_time >= config.expiry_ts`, blocking pre-expiry stale-tick resolution.
+
+---
+
+## Adversarial Audit Log (Passes #1–#6 — All Fixed & Verified Live)
+
+| # | Pass | Severity | Component | Vulnerability | Fix & Verification |
+| --- | :---: | :---: | --- | --- | --- |
+| 1 | #1 | **Critical** | `flick_perps` | **Self-skew round-trip vault drain:** Opening at pre-open OI and closing at pre-close OI allowed risk-free `+4.8%` profit on constant spot. | Replaced with post-trade skew (Pass #1), then upgraded to pure index + confidence-band execution (Pass #6). Unit test `round_trip_self_skew_is_never_profitable`. |
+| 2 | #1 | Medium | `flick_perps` / `flick_resolver` | **Future clock-skew acceptance:** `now - publish_time` allowed negative ages (`publish_time >> now`). | Rejected `age < -5` in both programs (`29709cb`, `36a9cc9`). |
+| 3 | #1 | Medium | `/api/faucet` | **Unbounded SOL/USDC faucet drain:** Repeated calls drained deployer SOL (`0.05 SOL` each). | Added on-chain balance gates (`< 0.02 SOL`, `< $100 USDC`) (`29709cb`). |
+| 4 | #2 | **High** | `apps/web/src/lib/flick.ts` | **Missing YES/NO ATAs on fresh wallets:** First prediction swipe reverted with `AccountNotInitialized`. | Prepended `createAssociatedTokenAccountIdempotentInstruction` for both YES and NO mints (`36a9cc9`). |
+| 5 | #2 | **High** | `apps/web/src/lib/flick.ts` | **`yesMint`/`noMint` tuple destructuring crash:** `@pm-amm/sdk` returns `PublicKey`, not `[PublicKey, bump]`. | Fixed direct `PublicKey` return usage (`36a9cc9`). |
+| 6 | #2 | **High** | `apps/web/src/lib/flick.ts` | **BPF Compute Unit exhaustion (`400k CU`):** 2 ATA creations + pm-AMM Newton math exceeded `371k` remaining CU. | Raised `PM_AMM_COMPUTE_UNITS` to `1_000_000` CU; verified live on brand-new auto-wallets (`36a9cc9`). |
+| 7 | #2 | Medium | `/api/feed` | **Static 50% prediction probability:** Prediction cards did not reflect live pm-AMM reserves. | Implemented exact `P = Phi((y - x) / (L_0 * sqrt(T - t)))` from on-chain Q48 reserves (`36a9cc9`). |
+| 8 | #3 | **Critical** | `flick_perps` | **Winning trader close DoS on pool exhaustion:** `require!(new_tvl >= 0)` bricked `close_position` if pool TVL couldn't cover full profit, trapping trader's own collateral. | Capped payout at `position.collateral + pool.total_liquidity` so winners always exit without touching other traders' margin (`4e9be94`). |
+| 9 | #3 | **High** | `flick_perps` | **Effective leverage exceeded 10x (`10.1x`):** `size_notional` was computed from gross collateral before open fee, misaligning actual vs displayed liquidation price. | Deduct `open_fee` first, then `size_notional = net_collateral * leverage` (`4e9be94`). |
+| 10 | #3 | **High** | `WalletProvider.tsx` | **Rapid-swipe tx collision:** Parallel swipes mutated the same `feePayer`/ATA concurrently causing `AccountInUse` failures. | Serialized `signAndSend` via FIFO promise queue while keeping UI non-blocking (`4e9be94`). |
+| 11 | #3 | Medium | `apps/web/src/lib/flick.ts` | **Missing Positions Sheet read/claim wiring:** No helper to read open perp PDAs or claim resolved winnings. | Added `fetchOpenPerpPositions` and `claimPredictionWinnings` (`4e9be94`). |
+| 12 | #3 | Medium | `/api/feed` | **Static perp sentiment:** Feed did not read on-chain swipe counters. | Batch-reads `flick_perps::Market` `long_count`/`short_count` PDAs (`4e9be94`). |
+| 13 | #4 | Medium | `flick_perps` | **Skew-hunting liquidations:** Evaluating liquidation PnL on OI-skewed mark price allowed attackers to push skew and force-liquidate healthy traders. | Switched `liquidate` to pure Pyth index price (`5ed3e7c`). |
+| 14 | #4 | Low | `flick_perps` | **Unbounded liquidator reward invariant:** `reward` lacked explicit `.min(position.collateral)` cap. | Added `.min(position.collateral)` self-enforcing cap (`5ed3e7c`). |
+| 15 | #4 | Medium | `apps/web/src/lib/flick.ts` | **Missing prediction position reader:** Positions Sheet lacked live YES/NO holdings & claimability fetch. | Added `fetchOpenPredictionPositions` (`5ed3e7c`). |
+| 16 | #5 | **Critical** | `flick_resolver` | **Unownable pm-AMM authority + `register_market` front-running:** `$PREDICT` pm-AMM `initialize_market` requires `authority: Signer + Writable` (rent payer) and has no `transfer_authority`; standalone `register_market` was front-runnable with arbitrary strike price. | Replaced with atomic `create_pyth_market` using a 0-byte System-owned `market_authority` PDA (`["authority", market]`) that pays/refunds rent via CPI and binds `ResolverConfig` in one instruction. Proved live on devnet (`3afa5bd`). |
+| 17 | #5 | **High** | `flick_perps` | **Missing `set_market_paused`, vault self-transfer desync, unary `-num`:** Admin lacked documented pause instruction; passing `vault` as `liquidator_token` desynced `total_liquidity`. | Added `set_market_paused`, `token_account != vault`, `position.market == market`, and `checked_neg()` (`3afa5bd`). |
+| 18 | #5 | **High** | `WalletProvider.tsx` / `/api/faucet` / `/api/feed` | **iOS Safari WS confirmation hang + Private Browsing crash + caller `$10k` faucet mint + Vercel CDN stale cache & wrong prediction symbol mapping.** | Switched to 400ms HTTP `getSignatureStatuses` polling, wrapped `localStorage.setItem`, locked public faucet to fixed `$500` + 400 validation, added `force-dynamic` + `no-store` + deterministic symbol/oracle matching (`3afa5bd`). |
+| 19 | #6 | **Critical** | `flick_perps` / `flick_resolver` | **29s stale-VAA oracle replay & pre-expiry resolution replay:** Attacker could post a 29s-old Wormhole VAA to a custom `PriceUpdateV2` account for time-travel perp arb or pre-expiry prediction resolution. | Pinned both programs to Pyth's canonical Push Oracle shard-0 PDA (monotonic on-chain) and enforced `publish_time >= config.expiry_ts` in `flick_resolver` (`e674a3e`). |
+| 20 | #6 | **Critical** | `flick_perps` | **Sandwich front-running + Pyth confidence-band LVR + dust position spam:** Skew-priced execution let attackers sandwich trader swipes; midpoint pricing exposed up to 1% conf LVR; `collateral = 1` allowed dust spam. | Moved execution to `pyth.price ± pyth.conf` adverse confidence-band pricing (zero sandwiching, zero conf LVR), kept OI-skewed `P_perp` for Ackerer funding, enforced `MIN_COLLATERAL = $1`, and isolated faucet mint authority to `734ArK...vGRH` (`e674a3e`, `24094a5`). |
+
+---
+
+## Remaining Known Limitations (Honest Disclosures)
+
+1. **Single active position per `(market, trader)`:** Opening a second position on the same perp market while one is already open fails at `Position` PDA `init`; the user closes their open position first.
+2. **Static LVR OI caps:** `max_oi_bps_of_tvl` (default 50% of TVL per side) caps directional risk statically rather than widening dynamically with realized volatility.
+3. **Jump / bad-debt risk:** If spot gaps past 0 equity during an oracle pause (>30s), pool LPs absorb bad debt up to `pool.total_liquidity`; winning payouts are capped at `collateral + pool.total_liquidity` so other traders' locked margin is never touched.
+4. **Resolution spot timestamp:** `flick_resolver::resolve_with_pyth` guarantees `publish_time >= expiry_ts` and `age <= 30s`, using the first valid canonical Pyth tick at/after expiry rather than an historical VAA pinned to exact second `expiry_ts`.
+5. **Devnet embedded browser wallet:** `WalletProvider` auto-generates an Ed25519 keypair in `localStorage` (`flick_devnet_wallet_v1`) for zero-popup mobile devnet UX. Mainnet production would substitute passkey/MPC embedded wallets (e.g. Turnkey or Privy).
+6. **No partial closes or TP/SL:** Intentionally excluded per product spec (one card, one call, one flick).

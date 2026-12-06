@@ -16,7 +16,10 @@ For pixel/motion/iOS rules, follow [`docs/ui.md`](ui.md) verbatim.
 | Dedicated Faucet Mint Authority (`FAUCET_AUTHORITY_SECRET_KEY`) | `734ArKwPVRBfVZn1g513hrKPgagTUepmT6XBg9XWvGRH` |
 | Program Upgrade & Pool Admin Authority | `5XWy2uxzbMWnfv9smCbSsVhgZvdVtsp1Yor2NMZzaJ2` |
 | Pyth Solana Receiver Program | `rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ` |
-| Pyth Sponsored SOL/USD Account | `7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE` |
+| Pyth Push Oracle Program (Canonical Shard-0 PDA Authority) | `pythWSnswVUd12oZpeFP8e9CVaEqJg25g1Vtc2biRsT` |
+| Pyth Canonical SOL/USD Account | `7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE` |
+| Pyth Canonical BTC/USD Account | `4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo` |
+| Pyth Canonical ETH/USD Account | `42amVS4KgzR9rA28tkVYqVXjq9Qa8dcZQMbH5EYFX6XC` |
 | Perp Market `0` (`SOL`) PDA | `GaAAm6W88DHQnBF7C3QhhuRaUBmHpG3Fhj2BztHrK3RR` |
 | Perp Market `1` (`BTC`) PDA | `7N9gZVjAnyy9CGwv4NFrzNJE6kvTxYJAM7R84gB4XAjY` |
 | Perp Market `2` (`ETH`) PDA | `CaLjMMSigUwcA7WwdqYXWhavGMvB2aES73GSjDjU5zMF` |
@@ -70,11 +73,11 @@ For pixel/motion/iOS rules, follow [`docs/ui.md`](ui.md) verbatim.
 
 ## 4. Non-Negotiable Acceptance Checklist
 
-- [ ] `cargo test --manifest-path programs/Cargo.toml` passes (13/13)
+- [ ] `cargo test --manifest-path programs/Cargo.toml` passes (15/15)
 - [ ] `pnpm --filter @flick/sdk test` passes (5/5)
 - [ ] `pnpm --filter @flick/web typecheck && pnpm --filter @flick/web build` passes with 0 errors
-- [ ] Perp E2E: connect wallet → swipe SOL → real devnet tx → appears in Positions Sheet → tap `close` → settled
+- [ ] Perp E2E: tap `get devnet funds` (auto-wallet) → swipe SOL → real devnet tx → appears in Positions Sheet → tap `close` → settled
 - [ ] Prediction E2E: swipe prediction card → real `$PREDICT` pm-AMM devnet tx → resolve → claim
-- [ ] Price paused state blocks swipes when Pyth `age > 30s` or `conf / price > 1%`
+- [ ] Price paused state blocks swipes when Pyth `age > 30s`, `age < -5s`, or `conf / price > 1%`
 - [ ] Passes `docs/ui.md` greyscale test, iOS Safari + standalone PWA checks (`100dvh`, safe-area insets, no text selection/callout on long press), and 60fps card exit
 - [ ] Fresh clone follows `docs/demo.md` without errors
