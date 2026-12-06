@@ -102,3 +102,81 @@ pub struct Position {
     /// PDA bump seed.
     pub bump: u8,
 }
+
+/// PDA seed for the pool's insurance fund.
+pub const INSURANCE_SEED: &[u8] = b"insurance";
+
+/// PDA seed for a market's volatility state.
+pub const RISK_SEED: &[u8] = b"risk";
+
+/// PDA seed for a position's take-profit / stop-loss order.
+pub const TRIGGER_SEED: &[u8] = b"trigger";
+
+/// Insurance fund: an accounting bucket inside the pool vault, funded by a share of every fee.
+///
+/// It absorbs shortfalls before LPs do: a liquidation or close whose equity is below zero
+/// (the pool collected less than mark-to-market), and a winner's payout above what LP
+/// liquidity can cover. Order follows the standard liquidate → insurance → socialize layering
+/// (Chitra 2025, "Autodeleveraging: Impossibilities and Optimization").
+#[account]
+#[derive(InitSpace)]
+pub struct Insurance {
+    /// Balance held for shortfalls, in collateral micro-units. Part of `vault.amount`,
+    /// never part of `pool.total_liquidity`.
+    pub balance: u64,
+    /// Lifetime amount paid out to cover shortfalls.
+    pub total_covered: u64,
+    /// PDA bump seed.
+    pub bump: u8,
+}
+
+/// Per-market realized volatility, used to scale the open-interest cap.
+///
+/// Pool LVR grows with variance (Milionis et al. 2022), so the cap shrinks with variance:
+/// `cap = base × clamp(target_var / var, min_scale, 1)`, the inverse-variance scaling of
+/// Moreira & Muir (2017). Variance is an exponentially weighted moving average of squared
+/// returns per second (RiskMetrics 1996), updated on every oracle read and decayed by elapsed
+/// time so irregular sampling does not bias it.
+#[account]
+#[derive(InitSpace)]
+pub struct MarketRisk {
+    /// Market this state belongs to.
+    pub market: Pubkey,
+    /// EWMA variance of returns per second, scaled by 1e18.
+    pub var_per_sec_1e18: u128,
+    /// Index price at the last update (1e6 USD).
+    pub last_price: u64,
+    /// Unix time of the last update.
+    pub last_ts: i64,
+    /// Number of updates folded in (cap scaling waits for 2).
+    pub samples: u32,
+    /// Variance per second (1e18) at which the cap is at its full base.
+    pub target_var_per_sec_1e18: u128,
+    /// EWMA half-life in seconds.
+    pub half_life_secs: u32,
+    /// Floor on the cap scale in bps (2500 = the cap never drops below 25% of base).
+    pub min_cap_scale_bps: u16,
+    /// PDA bump seed.
+    pub bump: u8,
+}
+
+/// Take-profit / stop-loss order on a position, executable by anyone once the index crosses.
+#[account]
+#[derive(InitSpace)]
+pub struct TriggerOrder {
+    /// Position owner (receives the payout and both rents).
+    pub owner: Pubkey,
+    /// Position PDA this order closes.
+    pub position: Pubkey,
+    /// Market of that position.
+    pub market: Pubkey,
+    /// `position.opened_at` when the order was set. A flip or a reopen changes it, which voids
+    /// the order, so an order can never close a different position than the one it was set on.
+    pub position_opened_at: i64,
+    /// Close when the index reaches this price in the position's favour (0 = off), 1e6 USD.
+    pub take_profit_price: u64,
+    /// Close when the index reaches this price against the position (0 = off), 1e6 USD.
+    pub stop_loss_price: u64,
+    /// PDA bump seed.
+    pub bump: u8,
+}

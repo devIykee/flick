@@ -1,7 +1,14 @@
 "use client";
 
-import { PYTH_PRICE_ACCOUNTS, USDC_PRECISION } from "@flick/sdk";
-import { PublicKey } from "@solana/web3.js";
+import {
+  buildCancelTriggersIx,
+  buildDecreasePositionIx,
+  buildExecuteTriggerIx,
+  buildSetTriggersIx,
+  PYTH_PRICE_ACCOUNTS,
+  USDC_PRECISION,
+} from "@flick/sdk";
+import { PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import { useCallback } from "react";
 
 import type { SwipeDirection } from "@/components/swipe-card";
@@ -142,5 +149,77 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
     [run, wallet]
   );
 
-  return { trade, close, claim };
+  const send = useCallback(
+    (ix: TransactionInstruction) => {
+      if (!wallet.publicKey) throw new Error("wallet not ready");
+      return wallet.signAndSend(new Transaction().add(ix));
+    },
+    [wallet]
+  );
+
+  /** Positions sheet partial close ("close 25%" / "close 50%"). */
+  const decrease = useCallback(
+    (p: OpenPositionItem, pct: number) => {
+      const symbol = p.title;
+      if (p.marketId === undefined || !isPerpSymbol(symbol) || !wallet.publicKey) return;
+      const ix = buildDecreasePositionIx({
+        trader: wallet.publicKey,
+        marketId: p.marketId,
+        closeBps: pct * 100,
+        pythPriceAccount: PYTH_PRICE_ACCOUNTS[symbol],
+      });
+      void run({
+        pending: `closing ${pct}% of ${symbol}`,
+        done: `closed ${pct}% of ${symbol}`,
+        failed: "close failed. tap to retry.",
+        exec: () => send(ix),
+      });
+    },
+    [run, send, wallet.publicKey]
+  );
+
+  /** Sets or clears TP/SL on a perp (0 = that side off; both 0 removes the order). */
+  const setTriggers = useCallback(
+    (p: OpenPositionItem, takeProfitUsd: number, stopLossUsd: number) => {
+      if (p.marketId === undefined || !wallet.publicKey) return;
+      const owner = wallet.publicKey;
+      const marketId = p.marketId;
+      const clearing = takeProfitUsd === 0 && stopLossUsd === 0;
+      const ix = clearing
+        ? buildCancelTriggersIx({ owner, marketId })
+        : buildSetTriggersIx({ owner, marketId, takeProfitUsd, stopLossUsd });
+      void run({
+        pending: clearing ? "removing tp/sl" : "setting tp/sl",
+        done: clearing ? "tp/sl removed" : "tp/sl set",
+        failed: "tp/sl failed. tap to retry.",
+        exec: () => send(ix),
+      });
+    },
+    [run, send, wallet.publicKey]
+  );
+
+  /**
+   * Executes the wallet's own triggered TP/SL while the app is open. The program is
+   * permissionless here and pays the 0.10 USDC keeper reward to the caller, so the owner keeps it.
+   */
+  const executeTrigger = useCallback(
+    (marketId: number, symbol: keyof typeof PYTH_PRICE_ACCOUNTS, kind: "take profit" | "stop loss") => {
+      if (!wallet.publicKey) return;
+      const ix = buildExecuteTriggerIx({
+        keeper: wallet.publicKey,
+        owner: wallet.publicKey,
+        marketId,
+        pythPriceAccount: PYTH_PRICE_ACCOUNTS[symbol],
+      });
+      void run({
+        pending: `${kind} hit · closing ${symbol}`,
+        done: `closed ${symbol}`,
+        failed: "close failed. tap to retry.",
+        exec: () => send(ix),
+      });
+    },
+    [run, send, wallet.publicKey]
+  );
+
+  return { trade, close, claim, decrease, setTriggers, executeTrigger };
 }

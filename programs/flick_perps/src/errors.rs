@@ -58,4 +58,28 @@ pub enum FlickPerpsError {
     /// Pool vault has insufficient free liquidity to cover the payout.
     #[msg("Insufficient pool liquidity")]
     InsufficientPoolLiquidity,
+
+    /// `close_bps` must be in `1..10_000`; use `close_position` for a full close.
+    #[msg("Partial close must be between 0.01% and 99.99%")]
+    InvalidCloseBps,
+
+    /// What would remain after a partial close is below maintenance margin.
+    #[msg("Remaining position would be below maintenance margin")]
+    PositionWouldBeUnhealthy,
+
+    /// Trigger prices are inconsistent (none set, or take-profit on the wrong side of stop-loss).
+    #[msg("Invalid take-profit / stop-loss prices")]
+    InvalidTriggerPrices,
+
+    /// Neither the take-profit nor the stop-loss price has been reached.
+    #[msg("Trigger price not reached")]
+    TriggerNotReached,
+
+    /// The order was set on an earlier position at this address (flipped or reopened since).
+    #[msg("Trigger order is stale for this position")]
+    StaleTrigger,
+
+    /// Risk parameters are out of range.
+    #[msg("Invalid risk parameters")]
+    InvalidRiskParams,
 }

@@ -312,6 +312,115 @@ pub fn compute_liquidation_price(
     u64::try_from(liq).map_err(|_| error!(FlickPerpsError::MathOverflow))
 }
 
+/// Share of every trading fee that funds the insurance bucket (20%).
+pub const INSURANCE_FEE_SHARE_BPS: u128 = 2_000;
+
+/// Longest gap folded into one volatility sample; longer gaps are treated as this long so a
+/// stale market does not read as calm.
+pub const MAX_VOL_SAMPLE_GAP_SECS: i64 = 86_400;
+
+/// Default target variance per second (1e18 scale) = 100% annualized volatility:
+/// `1.0² / 31_536_000 s × 1e18`.
+pub const DEFAULT_TARGET_VAR_PER_SEC_1E18: u128 = 31_709_791_983;
+
+/// Default EWMA half-life (1 hour).
+pub const DEFAULT_VOL_HALF_LIFE_SECS: u32 = 3_600;
+
+/// Default floor on the cap scale (25% of base).
+pub const DEFAULT_MIN_CAP_SCALE_BPS: u16 = 2_500;
+
+/// Flat reward to whoever executes a triggered TP/SL order (0.10 USDC), capped by the payout.
+pub const TRIGGER_KEEPER_REWARD: u64 = 100_000;
+
+/// The part of `fee` that funds insurance (rounded down; the rest stays with LPs).
+pub fn insurance_share(fee: u64) -> u64 {
+    ((fee as u128) * INSURANCE_FEE_SHARE_BPS / BPS_DENOMINATOR) as u64
+}
+
+/// Folds one price observation into the EWMA variance of returns per second (1e18 scale).
+///
+/// The squared simple return over `dt` is divided by `dt` to make it a per-second variance,
+/// then blended with weight `alpha = dt / (tau + dt)`, where `tau = half_life / ln 2`. Weighting
+/// by elapsed time keeps the estimate unbiased under the irregular sampling of on-chain trades
+/// (RiskMetrics 1996 uses a fixed λ for evenly spaced days).
+///
+/// Returns the previous variance unchanged when there is no prior price or no time has passed.
+pub fn update_ewma_variance(
+    var_per_sec_1e18: u128,
+    last_price: u64,
+    last_ts: i64,
+    price: u64,
+    now: i64,
+    half_life_secs: u32,
+    samples: u32,
+) -> u128 {
+    if last_price == 0 || price == 0 || now <= last_ts {
+        return var_per_sec_1e18;
+    }
+    let dt = (now - last_ts).min(MAX_VOL_SAMPLE_GAP_SECS) as u128;
+    let diff = (price as i128 - last_price as i128).unsigned_abs();
+    // Return scaled by 1e9, so its square is scaled by 1e18. Capped at 100% per sample.
+    let r_1e9 = (diff.saturating_mul(1_000_000_000) / last_price as u128).min(1_000_000_000);
+    let sample = r_1e9.saturating_mul(r_1e9) / dt;
+    if samples == 0 {
+        return sample;
+    }
+    // tau = half_life / ln 2 (1 / ln 2 = 1.442695...)
+    let tau = (half_life_secs as u128).max(1) * 1_442_695 / 1_000_000;
+    let alpha_1e6 = dt * 1_000_000 / (tau + dt);
+    (var_per_sec_1e18.saturating_mul(1_000_000 - alpha_1e6) + sample.saturating_mul(alpha_1e6)) / 1_000_000
+}
+
+/// Open-interest cap in bps of TVL after volatility scaling:
+/// `base × clamp(target_var / var, min_scale, 1)`. Until two observations exist the base applies.
+pub fn vol_scaled_cap_bps(
+    base_bps: u16,
+    var_per_sec_1e18: u128,
+    target_var_per_sec_1e18: u128,
+    min_scale_bps: u16,
+    samples: u32,
+) -> u16 {
+    if samples < 2 || var_per_sec_1e18 <= target_var_per_sec_1e18 || var_per_sec_1e18 == 0 {
+        return base_bps;
+    }
+    let scale_bps = (target_var_per_sec_1e18.saturating_mul(BPS_DENOMINATOR) / var_per_sec_1e18)
+        .max(min_scale_bps as u128)
+        .min(BPS_DENOMINATOR);
+    ((base_bps as u128) * scale_bps / BPS_DENOMINATOR) as u16
+}
+
+/// Entry price of a position grown from `(n1 @ p1)` by `(n2 @ p2)`, where `n` is notional in
+/// USD. Units held are `n / p`, so the blended entry is `(n1 + n2) / (n1/p1 + n2/p2)`
+/// = `(n1 + n2)·p1·p2 / (n1·p2 + n2·p1)`. Rounded against the trader: up for longs (a higher
+/// entry lowers long PnL), down for shorts.
+pub fn blend_entry_price(n1: u64, p1: u64, n2: u64, p2: u64, is_long: bool) -> Result<u64> {
+    let num = (n1 as u128 + n2 as u128)
+        .checked_mul(p1 as u128)
+        .and_then(|v| v.checked_mul(p2 as u128))
+        .ok_or(FlickPerpsError::MathOverflow)?;
+    let den = (n1 as u128)
+        .checked_mul(p2 as u128)
+        .and_then(|a| (n2 as u128).checked_mul(p1 as u128).and_then(|b| a.checked_add(b)))
+        .ok_or(FlickPerpsError::MathOverflow)?;
+    require!(den > 0, FlickPerpsError::MathOverflow);
+    let price = if is_long { ceil_div_u128(num, den)? } else { num / den };
+    u64::try_from(price).map_err(|_| error!(FlickPerpsError::MathOverflow))
+}
+
+/// Funding snapshot for a grown position: the notional-weighted average of the two snapshots.
+/// Funding owed is linear in `size × (cumulative − snapshot)`, so this keeps the total owed
+/// exactly what the two parts would owe separately. Rounded against the trader: longs pay when
+/// the index rises, so a lower snapshot costs them more (round down); shorts the opposite.
+pub fn blend_entry_funding(n1: u64, f1: i128, n2: u64, f2: i128, is_long: bool) -> Result<i128> {
+    let total = n1 as i128 + n2 as i128;
+    require!(total > 0, FlickPerpsError::MathOverflow);
+    let num = f1
+        .checked_mul(n1 as i128)
+        .and_then(|a| f2.checked_mul(n2 as i128).and_then(|b| a.checked_add(b)))
+        .ok_or(FlickPerpsError::MathOverflow)?;
+    Ok(if is_long { num.div_euclid(total) } else { -((-num).div_euclid(total)) })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -416,5 +525,69 @@ mod tests {
         let short_exit = compute_execution_price_with_conf(100_000_000, 500_000, true).unwrap();
         let short_pnl = compute_pnl_pool_favored(50_000_000, short_entry, short_exit, false).unwrap();
         assert!(short_pnl < 0);
+    }
+
+    #[test]
+    fn insurance_share_is_twenty_percent_floor() {
+        assert_eq!(insurance_share(1_000), 200);
+        assert_eq!(insurance_share(9), 1);
+        assert_eq!(insurance_share(4), 0);
+    }
+
+    #[test]
+    fn ewma_first_sample_is_the_sample() {
+        // 1% move over 60s: r² = 1e-4, per second ≈ 1.667e-6 → 1.667e12 at 1e18 scale.
+        let v = update_ewma_variance(0, 100_000_000, 0, 101_000_000, 60, 3_600, 0);
+        assert_eq!(v, 10_000_000u128 * 10_000_000 / 60);
+    }
+
+    #[test]
+    fn ewma_weights_by_elapsed_time() {
+        let base = 1_000_000_000_000u128;
+        // A flat price pulls variance down; a longer gap pulls it down more.
+        let short = update_ewma_variance(base, 100_000_000, 0, 100_000_000, 60, 3_600, 5);
+        let long = update_ewma_variance(base, 100_000_000, 0, 100_000_000, 3_600, 3_600, 5);
+        assert!(short < base && long < short);
+        // One half-life later about half remains (tau-based alpha: 1 - 1/(1+ln2) ≈ 0.59 left at dt = half-life).
+        assert!(long > base / 2 && long < base * 6 / 10);
+    }
+
+    #[test]
+    fn ewma_ignores_no_time_or_no_prior() {
+        assert_eq!(update_ewma_variance(7, 0, 0, 100, 10, 3_600, 3), 7);
+        assert_eq!(update_ewma_variance(7, 100, 10, 101, 10, 3_600, 3), 7);
+    }
+
+    #[test]
+    fn vol_cap_scales_inverse_to_variance_with_floor() {
+        let t = DEFAULT_TARGET_VAR_PER_SEC_1E18;
+        assert_eq!(vol_scaled_cap_bps(5_000, t / 2, t, 2_500, 10), 5_000); // calm: full base
+        assert_eq!(vol_scaled_cap_bps(5_000, t * 2, t, 2_500, 10), 2_500); // 2x var: half
+        assert_eq!(vol_scaled_cap_bps(5_000, t * 100, t, 2_500, 10), 1_250); // floored at 25%
+        assert_eq!(vol_scaled_cap_bps(5_000, t * 100, t, 2_500, 1), 5_000); // not warmed up
+    }
+
+    #[test]
+    fn blended_entry_matches_units_math() {
+        // $100 at 100 (1 unit) + $200 at 200 (1 unit) = $300 for 2 units → 150.
+        let p = blend_entry_price(100_000_000, 100_000_000, 200_000_000, 200_000_000, true).unwrap();
+        assert_eq!(p, 150_000_000);
+        // Same side, same price: unchanged.
+        assert_eq!(blend_entry_price(5, 7_000_000, 9, 7_000_000, false).unwrap(), 7_000_000);
+    }
+
+    #[test]
+    fn blended_entry_rounds_against_trader() {
+        let up = blend_entry_price(1, 3, 1, 4, true).unwrap();
+        let down = blend_entry_price(1, 3, 1, 4, false).unwrap();
+        assert!(up >= down && up - down <= 1);
+    }
+
+    #[test]
+    fn blended_funding_is_weighted_and_rounded_against_trader() {
+        assert_eq!(blend_entry_funding(1, 10, 3, 30, true).unwrap(), 25);
+        assert_eq!(blend_entry_funding(1, 0, 2, 1, true).unwrap(), 0); // 2/3 → down for long
+        assert_eq!(blend_entry_funding(1, 0, 2, 1, false).unwrap(), 1); // 2/3 → up for short
+        assert_eq!(blend_entry_funding(1, -10, 1, -11, true).unwrap(), -11); // -10.5 → down
     }
 }
