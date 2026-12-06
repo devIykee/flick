@@ -1,171 +1,122 @@
-import { NextResponse } from "next/server";
-import { Connection } from "@solana/web3.js";
 import {
+  createReadOnlyPmAmmClient,
   DEVNET_USDC_MINT,
   PM_AMM_PROGRAM_ID,
   PYTH_FEED_IDS,
-  createReadOnlyPmAmmClient,
-  fetchPythPricesOnChain,
 } from "@flick/sdk";
+import { PublicKey } from "@solana/web3.js";
 
-/** Unified card shape consumed by the vertical swipe feed. */
-export interface FeedCard {
-  id: string;
-  kind: "perp" | "predict";
-  /** "SOL", "BTC", "ETH" for perps; prediction question for predictions. */
-  title: string;
-  symbol: "SOL" | "BTC" | "ETH";
-  /** Live price (perp) or YES probability 0..100 (prediction). */
-  value: number;
-  /** True when Pyth age > 30s or conf/price > 1%; UI must show "price paused" and block swipes. */
-  isPaused: boolean;
-  /** Muted subtitle: 24h change for perps or "resolves fri 4pm UTC" for predictions. */
-  subtitle: string;
-  /** Last 24h sparkline data points. */
-  sparkline: number[];
-  /** Percentage of swipes on the long/yes side (0..100). */
-  longPct: number;
-  /** Perp numeric market ID (for flick_perps). */
-  perpMarketId?: number;
-  /** Live $PREDICT pm-AMM market PDA (for predictions). */
-  pmAmmMarketPda?: string;
-  /** Pyth feed ID hex string. */
-  pythFeedId: string;
+import type { FeedCard, FeedResponse, PerpCard, PredictionCard } from "@/lib/feed-types";
+import { PERP_MARKETS } from "@/lib/markets";
+import { probYesFromReserves } from "@/lib/prediction-price";
+import { fetchHistoricalUsd } from "@/lib/pyth-history";
+import { getConnection } from "@/lib/solana";
+
+export const dynamic = "force-dynamic";
+
+const HOUR = 3600;
+const DAY = 24 * HOUR;
+const SPARKLINE_POINTS = 25;
+const MAX_PREDICTIONS = 3;
+const FEED_IDS: readonly string[] = Object.values(PYTH_FEED_IDS);
+
+// MOCK: sentiment is seeded until trades accumulate. Real source for perps: `flick_perps`
+// `Market.long_oi` / `short_oi`; for predictions: per-side swap volume from pm-AMM swap events.
+const MOCK_PERP_SENTIMENT_LONG_PCT = { SOL: 68, BTC: 54, ETH: 47 } as const;
+const MOCK_PREDICTION_SENTIMENT_YES_PCT = [64, 45, 58] as const;
+
+const PM_AMM_PROGRAM = new PublicKey(process.env.NEXT_PUBLIC_PM_AMM_PROGRAM_ID ?? PM_AMM_PROGRAM_ID.toBase58());
+const USDC_MINT = new PublicKey(process.env.NEXT_PUBLIC_USDC_MINT ?? DEVNET_USDC_MINT.toBase58());
+
+/** Deterministic walk ending at `end`, so a seeded sparkline is stable across requests. */
+function seededWalk(seed: number, end: number, points: number): number[] {
+  let s = seed;
+  const rand = () => {
+    s = (s * 1103515245 + 12345) % 2147483648;
+    return s / 2147483648 - 0.5;
+  };
+  const out = [end];
+  for (let i = 1; i < points; i++) {
+    out.unshift(Math.min(0.95, Math.max(0.05, (out[0] ?? end) + rand() * 0.06)));
+  }
+  return out;
 }
 
-const DEFAULT_DEVNET_RPC = "https://api.devnet.solana.com";
+async function perpCards(now: number): Promise<PerpCard[]> {
+  const lastHour = now - (now % HOUR);
+  const times = Array.from({ length: SPARKLINE_POINTS }, (_, i) => lastHour - (SPARKLINE_POINTS - 1 - i) * HOUR);
+  // Hourly points never change, so they cache for a day; the rolling 24h base for a minute.
+  const [history, open24h] = await Promise.all([
+    Promise.all(times.map((t) => fetchHistoricalUsd(FEED_IDS, t, DAY))),
+    fetchHistoricalUsd(FEED_IDS, now - (now % 60) - DAY, 60),
+  ]);
 
-/**
- * Generates a deterministic 24-point sparkline anchored to the live Pyth price when
- * historical candles are unavailable on devnet.
- * // MOCK: Replace with Pyth Benchmarks 24h OHLC endpoint once API quota is configured.
- */
-function buildAnchoredSparkline(current: number, seed: number): number[] {
-  const pts: number[] = [];
-  for (let i = 0; i < 24; i++) {
-    const wave = Math.sin((i + seed) * 0.45) * 0.012 + Math.cos((i + seed) * 0.2) * 0.008;
-    const drift = ((i - 23) / 23) * 0.015;
-    pts.push(Number((current * (1 + wave - drift)).toFixed(4)));
-  }
-  pts[23] = current;
-  return pts;
+  return PERP_MARKETS.map(({ symbol, marketId }) => {
+    const feedId = PYTH_FEED_IDS[symbol];
+    return {
+      kind: "perp",
+      id: `perp-${symbol}`,
+      symbol,
+      marketId,
+      sparkline: history.flatMap((h) => (h?.[feedId] === undefined ? [] : [h[feedId]])),
+      open24hUsd: open24h?.[feedId] ?? null,
+      sentimentPct: MOCK_PERP_SENTIMENT_LONG_PCT[symbol],
+    };
+  });
+}
+
+function symbolRank(name: string): number {
+  const i = PERP_MARKETS.findIndex(({ symbol }) => new RegExp(`\\b${symbol}\\b`).test(name));
+  return i === -1 ? PERP_MARKETS.length : i;
+}
+
+async function predictionCards(now: number): Promise<PredictionCard[]> {
+  const client = await createReadOnlyPmAmmClient(getConnection(), PM_AMM_PROGRAM, USDC_MINT);
+  const markets = await client.fetchAllMarkets();
+  return markets
+    .filter(
+      (m) => !m.account.resolved && Number(m.account.endTs.toString()) > now && m.account.collateralMint.equals(USDC_MINT)
+    )
+    // Pair each market with its asset's perp card by the symbol in its name; unknowns go last.
+    .map((m) => ({ m, name: Buffer.from(m.account.name).toString("utf8").replace(/\0+$/, "").trim() }))
+    .sort((a, b) => symbolRank(a.name) - symbolRank(b.name) || a.m.publicKey.toBase58().localeCompare(b.m.publicKey.toBase58()))
+    .slice(0, MAX_PREDICTIONS)
+    .map(({ m, name }, i) => {
+      const probYes = probYesFromReserves(m.account, now);
+      return {
+        kind: "prediction",
+        id: `prediction-${m.publicKey.toBase58()}`,
+        question: name,
+        expiryTs: Number(m.account.endTs.toString()),
+        probYes,
+        marketPda: m.publicKey.toBase58(),
+        // MOCK: shape is seeded; it ends at the real probability. Real source: YES price after
+        // each pm-AMM swap over the last 24h (swap events or reserve snapshots).
+        sparkline: seededWalk(i + 7, probYes, SPARKLINE_POINTS),
+        sentimentPct: MOCK_PREDICTION_SENTIMENT_YES_PCT[i] ?? 50,
+      };
+    });
 }
 
 /**
- * GET /api/feed — Returns the curated 6-card feed (3 perps + 3 $PREDICT pm-AMM predictions)
- * enriched with live Pyth prices and on-chain pm-AMM probabilities.
+ * The curated card list: perps for SOL/BTC/ETH interleaved with live Flick pm-AMM markets.
+ * Live perp prices are not included; the client reads them from Pyth on-chain every second.
  */
-export async function GET() {
-  try {
-    const rpcUrl = process.env.NEXT_PUBLIC_SOLANA_RPC_URL || DEFAULT_DEVNET_RPC;
-    const connection = new Connection(rpcUrl, "confirmed");
-    const pyth = await fetchPythPricesOnChain(connection);
+export async function GET(): Promise<Response> {
+  const now = Math.floor(Date.now() / 1000);
+  const [perps, predictions] = await Promise.all([
+    perpCards(now),
+    // A pm-AMM read failure leaves a perps-only feed rather than no feed.
+    predictionCards(now).catch(() => [] as PredictionCard[]),
+  ]);
 
-    const sol = pyth.SOL;
-    const btc = pyth.BTC;
-    const eth = pyth.ETH;
-
-    const cards: FeedCard[] = [
-      {
-        id: "perp-sol",
-        kind: "perp",
-        title: "SOL",
-        symbol: "SOL",
-        value: sol?.priceUsd ?? 0,
-        isPaused: sol?.isPaused ?? true,
-        subtitle: "+2.4% 24h", // MOCK: 24h delta until Pyth Benchmarks historical candle endpoint is wired
-        sparkline: buildAnchoredSparkline(sol?.priceUsd ?? 150, 1),
-        longPct: 68, // MOCK: Seeded initial sentiment before on-chain swipe count > 0
-        perpMarketId: 0,
-        pythFeedId: PYTH_FEED_IDS.SOL,
-      },
-      {
-        id: "perp-btc",
-        kind: "perp",
-        title: "BTC",
-        symbol: "BTC",
-        value: btc?.priceUsd ?? 0,
-        isPaused: btc?.isPaused ?? true,
-        subtitle: "+1.1% 24h", // MOCK: 24h delta until Pyth Benchmarks historical candle endpoint is wired
-        sparkline: buildAnchoredSparkline(btc?.priceUsd ?? 95000, 3),
-        longPct: 61, // MOCK: Seeded initial sentiment before on-chain swipe count > 0
-        perpMarketId: 1,
-        pythFeedId: PYTH_FEED_IDS.BTC,
-      },
-      {
-        id: "perp-eth",
-        kind: "perp",
-        title: "ETH",
-        symbol: "ETH",
-        value: eth?.priceUsd ?? 0,
-        isPaused: eth?.isPaused ?? true,
-        subtitle: "-0.8% 24h", // MOCK: 24h delta until Pyth Benchmarks historical candle endpoint is wired
-        sparkline: buildAnchoredSparkline(eth?.priceUsd ?? 3400, 5),
-        longPct: 54, // MOCK: Seeded initial sentiment before on-chain swipe count > 0
-        perpMarketId: 2,
-        pythFeedId: PYTH_FEED_IDS.ETH,
-      },
-    ];
-
-    // Fetch live $PREDICT pm-AMM markets from devnet to populate prediction cards.
-    try {
-      const rpcUrl = process.env.NEXT_PUBLIC_SOLANA_RPC_URL || DEFAULT_DEVNET_RPC;
-      const pmClient = await createReadOnlyPmAmmClient(
-        new Connection(rpcUrl, "confirmed"),
-        PM_AMM_PROGRAM_ID,
-        DEVNET_USDC_MINT
-      );
-      const markets = await pmClient.fetchAllMarkets();
-      const active = markets
-        .filter(
-          (m) =>
-            !m.account.resolved &&
-            Number(m.account.endTs) * 1000 > Date.now() &&
-            m.account.collateralMint.equals(DEVNET_USDC_MINT)
-        )
-        .slice(0, 3);
-
-      active.forEach((m, idx) => {
-        const endDate = new Date(Number(m.account.endTs) * 1000);
-        const dayStr = endDate.toUTCString().slice(0, 16).toLowerCase();
-        // Default 50% if reserves are balanced; real implied probability derived from on-chain market state
-        const yesProb = 50;
-        const decodedName = Array.isArray(m.account.name)
-          ? Buffer.from(m.account.name).toString("utf8").replace(/\0+$/, "").trim()
-          : String(m.account.name ?? "").trim();
-        cards.push({
-          id: `predict-${m.publicKey.toBase58().slice(0, 8)}`,
-          kind: "predict",
-          title: decodedName || `will SOL be above $${Math.round((sol?.priceUsd ?? 150) * 1.05)} by fri 4pm UTC?`,
-          symbol: idx === 0 ? "SOL" : idx === 1 ? "BTC" : "ETH",
-          value: yesProb,
-          isPaused: sol?.isPaused ?? false,
-          subtitle: `resolves ${dayStr} UTC`,
-          sparkline: buildAnchoredSparkline(yesProb, 7 + idx),
-          longPct: yesProb,
-          pmAmmMarketPda: m.publicKey.toBase58(),
-          pythFeedId: PYTH_FEED_IDS.SOL,
-        });
-      });
-    } catch {
-      // Fallback if devnet RPC is unreachable during local offline build
-    }
-
-    // Interleave perp and prediction cards so the user experiences both in the first 2 swipes.
-    const perps = cards.filter((c) => c.kind === "perp");
-    const preds = cards.filter((c) => c.kind === "predict");
-    const interleaved: FeedCard[] = [];
-    const maxLen = Math.max(perps.length, preds.length);
-    for (let i = 0; i < maxLen; i++) {
-      if (perps[i]) interleaved.push(perps[i]);
-      if (preds[i]) interleaved.push(preds[i]);
-    }
-
-    return NextResponse.json({ cards: interleaved, updatedAt: Date.now() });
-  } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to load feed" },
-      { status: 500 }
-    );
+  const cards: FeedCard[] = [];
+  for (let i = 0; i < Math.max(perps.length, predictions.length); i++) {
+    const perp = perps[i];
+    const prediction = predictions[i];
+    if (perp) cards.push(perp);
+    if (prediction) cards.push(prediction);
   }
+  const body: FeedResponse = { cards, updatedAt: Date.now() };
+  return Response.json(body, { headers: { "Cache-Control": "no-store" } });
 }

@@ -1,14 +1,20 @@
 import type { Metadata, Viewport } from "next";
+import type { ReactNode } from "react";
+
 import "./globals.css";
-import { WalletProvider } from "@/components/WalletProvider";
 
 export const metadata: Metadata = {
   title: "flick",
-  description: "swipe to trade perps and predictions on solana",
+  applicationName: "flick",
   appleWebApp: {
     capable: true,
     title: "flick",
     statusBarStyle: "black-translucent",
+  },
+  formatDetection: { telephone: false, email: false, address: false },
+  icons: {
+    icon: [{ url: "/icon-192.png", sizes: "192x192", type: "image/png" }],
+    apple: [{ url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
   },
 };
 
@@ -19,19 +25,24 @@ export const viewport: Viewport = {
   userScalable: false,
   viewportFit: "cover",
   themeColor: "#0A0A0B",
+  colorScheme: "dark",
 };
 
-/** Root layout enforcing iOS safe-area PWA polish and Solana Wallet Adapter context. */
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+/** Root document shell. Holds no UI of its own so every screen owns its safe-area handling. */
+export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
-      <body className="bg-[#0A0A0B] text-[#F5F5F5] overflow-hidden">
-        <WalletProvider>{children}</WalletProvider>
-      </body>
+      <head>
+        {/* `appleWebApp.capable` makes Next emit only the unprefixed tag; iOS before 16.4 keys
+            standalone mode off this prefixed one. */}
+        <meta name="apple-mobile-web-app-capable" content="yes" />
+        {/* Satoshi via the Fontshare API: its licence allows that, but bans committing the files to
+            a public repo. One variable file covers every weight the spec uses. */}
+        <link rel="preconnect" href="https://api.fontshare.com" />
+        <link rel="preconnect" href="https://cdn.fontshare.com" crossOrigin="anonymous" />
+        <link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=satoshi@1&display=swap" />
+      </head>
+      <body>{children}</body>
     </html>
   );
 }

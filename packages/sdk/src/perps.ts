@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import {
   PublicKey,
   SystemProgram,
@@ -12,10 +11,15 @@ import {
   USDC_PRECISION,
 } from "./constants.js";
 
-/** Computes the 8-byte Anchor instruction discriminator: sha256("global:<name>")[0..8]. */
-function anchorDiscriminator(name: string): Buffer {
-  return createHash("sha256").update(`global:${name}`).digest().subarray(0, 8);
-}
+/**
+ * Anchor instruction discriminators, `sha256("global:<name>")[0..8]`, precomputed so the SDK
+ * needs no Node `crypto` and bundles for the browser. `tests/discriminators.test.ts` re-derives them.
+ */
+export const PERPS_IX_DISCRIMINATORS = {
+  open_position: Uint8Array.from([135, 128, 47, 77, 15, 152, 240, 49]),
+  close_position: Uint8Array.from([123, 134, 81, 0, 49, 68, 98, 98]),
+  liquidate: Uint8Array.from([223, 179, 226, 125, 48, 46, 39, 74]),
+} as const;
 
 /**
  * Derives the global `Pool` PDA for `flick_perps`.
@@ -107,7 +111,7 @@ export function buildOpenPositionIx(params: OpenPositionParams): TransactionInst
 
   const collateralMicro = BigInt(Math.round(params.collateralUsd * USDC_PRECISION));
   const data = Buffer.alloc(8 + 1 + 8 + 1);
-  anchorDiscriminator("open_position").copy(data, 0);
+  data.set(PERPS_IX_DISCRIMINATORS.open_position, 0);
   data.writeUInt8(params.isLong ? 1 : 0, 8);
   data.writeBigUInt64LE(collateralMicro, 9);
   data.writeUInt8(params.leverage, 17);
@@ -165,7 +169,7 @@ export function buildClosePositionIx(params: ClosePositionParams): TransactionIn
       { pubkey: params.pythPriceAccount, isSigner: false, isWritable: false },
       { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
     ],
-    data: anchorDiscriminator("close_position"),
+    data: Buffer.from(PERPS_IX_DISCRIMINATORS.close_position),
   });
 }
 
@@ -206,6 +210,6 @@ export function buildLiquidateIx(params: LiquidateParams): TransactionInstructio
       { pubkey: params.pythPriceAccount, isSigner: false, isWritable: false },
       { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
     ],
-    data: anchorDiscriminator("liquidate"),
+    data: Buffer.from(PERPS_IX_DISCRIMINATORS.liquidate),
   });
 }

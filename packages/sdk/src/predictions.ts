@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { Connection, PublicKey, TransactionInstruction } from "@solana/web3.js";
 import type { PmAmmClient } from "@pm-amm/sdk";
 
@@ -9,10 +8,11 @@ import {
   USDC_PRECISION,
 } from "./constants.js";
 
-/** Computes the 8-byte Anchor instruction discriminator: sha256("global:<name>")[0..8]. */
-function anchorDiscriminator(name: string): Buffer {
-  return createHash("sha256").update(`global:${name}`).digest().subarray(0, 8);
-}
+/**
+ * `sha256("global:resolve_with_pyth")[0..8]`, precomputed so the SDK bundles for the browser.
+ * `tests/discriminators.test.ts` re-derives it.
+ */
+export const RESOLVE_WITH_PYTH_DISCRIMINATOR = Uint8Array.from([19, 196, 14, 12, 198, 43, 90, 118]);
 
 /**
  * Creates a read-only `$PREDICT` pm-AMM client bound to the live devnet/mainnet program.
@@ -100,6 +100,6 @@ export function buildResolveWithPythIx(
       { pubkey: pythPriceAccount, isSigner: false, isWritable: false },
       { pubkey: pmAmmProgramId, isSigner: false, isWritable: false },
     ],
-    data: anchorDiscriminator("resolve_with_pyth"),
+    data: Buffer.from(RESOLVE_WITH_PYTH_DISCRIMINATOR),
   });
 }

@@ -25,7 +25,7 @@ For pixel/motion/iOS rules, follow [`docs/ui.md`](ui.md) verbatim.
 
 ### Routes (no other pages)
 - `/` — Renders the 4 states from `docs/ui.md`: Onboarding (first visit), Feed, Size Sheet (bottom sheet), Positions Sheet (bottom sheet).
-- `/api/feed` (`GET`) — Returns `{ cards: FeedCard[], updatedAt: number }` with live Pyth prices, `isPaused` gate (`age > 30s` or `conf/price > 1%`), 24h sparklines, and live `$PREDICT` pm-AMM markets.
+- `/api/feed` (`GET`) — Returns `{ cards: FeedCard[], updatedAt: number }` (`apps/web/src/lib/feed-types.ts`): perp cards with 24h sparkline and 24h base from Pyth history, and live `$PREDICT` pm-AMM markets with reserve-derived `probYes`. Live prices and the `isPaused` gate are not in the feed: the client reads Pyth on-chain every second with `fetchPythPricesOnChain` so the gate runs on its own clock.
 - `/api/faucet` (`POST`, body `{ wallet: string }`) — Requests devnet SOL airdrop (and mock USDC once faucet keypair is set).
 
 ### Trade Execution Helpers (`apps/web/src/lib/flick.ts`)
