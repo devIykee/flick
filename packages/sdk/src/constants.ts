@@ -5,9 +5,9 @@ export const PM_AMM_PROGRAM_ID = new PublicKey(
   "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y"
 );
 
-/** Devnet mock USDC mint used by $PREDICT pm-AMM and flick_perps. */
+/** Unified devnet mock USDC mint used by flick_perps and Flick's $PREDICT pm-AMM markets. */
 export const DEVNET_USDC_MINT = new PublicKey(
-  "3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ"
+  "8Z4XUCWgWRiqVwSERyTa6fjoWo3bTvb7nwm2oDZcNiBj"
 );
 
 /** Deployed devnet program ID for flick_perps. */
