@@ -14,8 +14,9 @@ pub mod state;
 
 use errors::FlickPerpsError;
 use math::{
-    check_oi_cap, compute_fee_ceil, compute_funding_delta, compute_maintenance_margin_ceil,
-    compute_mark_price, compute_pnl_pool_favored, compute_position_funding_payment, MAX_LEVERAGE,
+    check_oi_cap, compute_execution_price_with_conf, compute_fee_ceil, compute_funding_delta,
+    compute_maintenance_margin_ceil, compute_mark_price, compute_pnl_pool_favored,
+    compute_position_funding_payment, MAX_LEVERAGE, MIN_COLLATERAL,
 };
 use pyth::read_pyth_price;
 use state::{Market, Pool, Position, MARKET_SEED, POOL_SEED, POSITION_SEED, VAULT_SEED};
@@ -156,7 +157,7 @@ pub mod flick_perps {
         collateral: u64,
         leverage: u8,
     ) -> Result<()> {
-        require!(collateral > 0, FlickPerpsError::ZeroCollateral);
+        require!(collateral >= MIN_COLLATERAL, FlickPerpsError::ZeroCollateral);
         require!(
             leverage >= 1 && leverage <= MAX_LEVERAGE,
             FlickPerpsError::InvalidLeverage
@@ -204,26 +205,10 @@ pub mod flick_perps {
         let mm = compute_maintenance_margin_ceil(size_notional, market.maintenance_margin_bps)?;
         require!(net_collateral > mm, FlickPerpsError::ZeroCollateral);
 
-        // Execute at post-open OI-skewed mark price so trader pays their own price impact
-        // (prevents self-skew round-trip profit extraction).
-        let post_long_oi = if is_long {
-            market
-                .long_oi
-                .checked_add(size_notional)
-                .ok_or(FlickPerpsError::MathOverflow)?
-        } else {
-            market.long_oi
-        };
-        let post_short_oi = if is_long {
-            market.short_oi
-        } else {
-            market
-                .short_oi
-                .checked_add(size_notional)
-                .ok_or(FlickPerpsError::MathOverflow)?
-        };
-        let entry_price =
-            compute_mark_price(pyth.price, post_long_oi, post_short_oi, market.skew_scale)?;
+        // Execute on Pyth index with adverse confidence-band spread (longs buy at price + conf,
+        // shorts sell at price - conf). Eliminates sandwich front-running and confidence LVR
+        // while OI-skewed mark price continues driving Ackerer et al. funding.
+        let entry_price = compute_execution_price_with_conf(pyth.price, pyth.conf, is_long)?;
 
         // Pull gross collateral from trader into pool vault.
         token::transfer(
@@ -308,19 +293,10 @@ pub mod flick_perps {
         let pyth = read_pyth_price(&ctx.accounts.pyth_price, &market.pyth_feed_id, now)?;
         accrue_funding_inner(market_key, market, pyth.price, now)?;
 
-        // Execute exit at post-close OI so closing a large position never profits from its own skew.
-        let post_long_oi = if position.is_long {
-            market.long_oi.saturating_sub(position.size_notional)
-        } else {
-            market.long_oi
-        };
-        let post_short_oi = if position.is_long {
-            market.short_oi
-        } else {
-            market.short_oi.saturating_sub(position.size_notional)
-        };
+        // Exit on Pyth index with adverse confidence-band spread (closing long sells at price - conf,
+        // closing short buys at price + conf). Zero sandwiching or self-skew arbitrage.
         let exit_price =
-            compute_mark_price(pyth.price, post_long_oi, post_short_oi, market.skew_scale)?;
+            compute_execution_price_with_conf(pyth.price, pyth.conf, !position.is_long)?;
         let pnl = compute_pnl_pool_favored(
             position.size_notional,
             position.entry_price,

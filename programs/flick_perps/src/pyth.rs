@@ -7,6 +7,10 @@ use crate::errors::FlickPerpsError;
 pub const PYTH_RECEIVER_PROGRAM_ID: Pubkey =
     pubkey!("rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ");
 
+/// Official Pyth Solana Push Oracle program ID (derives canonical shard-0 sponsored feed PDAs).
+pub const PYTH_PUSH_ORACLE_PROGRAM_ID: Pubkey =
+    pubkey!("pythWSnswVUd12oZpeFP8e9CVaEqJg25g1Vtc2biRsT");
+
 /// Anchor discriminator for Pyth `PriceUpdateV2`: sha256("account:PriceUpdateV2")[..8].
 pub const PRICE_UPDATE_V2_DISCRIMINATOR: [u8; 8] = [34, 241, 35, 99, 157, 126, 244, 205];
 
@@ -37,13 +41,24 @@ pub struct ValidatedPrice {
     pub publish_time: i64,
 }
 
-/// Reads and validates a Pyth `PriceUpdateV2` account against owner, feed ID,
-/// staleness (<= 30s), and confidence width (<= 1% of price).
+/// Reads and validates the canonical Pyth Push Oracle shard-0 `PriceUpdateV2` PDA against:
+/// 1. Canonical PDA derivation (`[0u16, feed_id]` under `PYTH_PUSH_ORACLE_PROGRAM_ID`) — kills stale-VAA replay
+/// 2. Account owner == `PYTH_RECEIVER_PROGRAM_ID` — kills account forgery
+/// 3. `VerificationLevel::Full`, matching `feed_id`, `-5 <= age <= 30s`, `conf / price <= 1%`.
 pub fn read_pyth_price(
     oracle_info: &AccountInfo,
     expected_feed_id: &[u8; 32],
     now_ts: i64,
 ) -> Result<ValidatedPrice> {
+    let (canonical_pda, _) = Pubkey::find_program_address(
+        &[&0u16.to_le_bytes(), expected_feed_id],
+        &PYTH_PUSH_ORACLE_PROGRAM_ID,
+    );
+    require_keys_eq!(
+        *oracle_info.key,
+        canonical_pda,
+        FlickPerpsError::OracleFeedMismatch
+    );
     require_keys_eq!(
         *oracle_info.owner,
         PYTH_RECEIVER_PROGRAM_ID,

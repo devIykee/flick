@@ -38,6 +38,23 @@ pub const MAX_FUNDING_RATE_BPS_PER_HOUR: i128 = 50;
 /// Maximum virtual mark-price skew premium/discount in bps (500 bps = 5%).
 pub const MAX_SKEW_BPS: i128 = 500;
 
+/// Minimum collateral per perp position ($1.00 USDC = 1_000_000 micro-USDC) to block dust spam.
+pub const MIN_COLLATERAL: u64 = 1_000_000;
+
+/// Computes adverse confidence-band execution price (blocks sandwiching & confidence-interval LVR):
+/// - `is_buy == true` (Long open, Short close): `price + conf`
+/// - `is_buy == false` (Short open, Long close): `max(1, price - conf)`
+pub fn compute_execution_price_with_conf(price: u64, conf: u64, is_buy: bool) -> Result<u64> {
+    require!(price > 0, FlickPerpsError::InvalidOraclePrice);
+    if is_buy {
+        price
+            .checked_add(conf)
+            .ok_or_else(|| error!(FlickPerpsError::MathOverflow))
+    } else {
+        Ok(price.saturating_sub(conf).max(1))
+    }
+}
+
 /// Integer ceiling division: `ceil(num / den)` for unsigned values.
 pub fn ceil_div_u128(num: u128, den: u128) -> Result<u128> {
     require!(den > 0, FlickPerpsError::MathOverflow);
@@ -384,5 +401,20 @@ mod tests {
         let exit = compute_mark_price(100_000_000, 0, 0, 1_000_000_000_000).unwrap();
         let pnl = compute_pnl_pool_favored(100_000_000_000, entry, exit, true).unwrap();
         assert!(pnl <= 0, "round-trip self-skew must never yield positive PnL, got {}", pnl);
+    }
+
+    #[test]
+    fn confidence_band_round_trip_never_profitable() {
+        // Long opens at price + conf ($100.50), immediately closes at price - conf ($99.50)
+        let long_entry = compute_execution_price_with_conf(100_000_000, 500_000, true).unwrap();
+        let long_exit = compute_execution_price_with_conf(100_000_000, 500_000, false).unwrap();
+        let long_pnl = compute_pnl_pool_favored(50_000_000, long_entry, long_exit, true).unwrap();
+        assert!(long_pnl < 0);
+
+        // Short opens at price - conf ($99.50), immediately closes at price + conf ($100.50)
+        let short_entry = compute_execution_price_with_conf(100_000_000, 500_000, false).unwrap();
+        let short_exit = compute_execution_price_with_conf(100_000_000, 500_000, true).unwrap();
+        let short_pnl = compute_pnl_pool_favored(50_000_000, short_entry, short_exit, false).unwrap();
+        assert!(short_pnl < 0);
     }
 }
