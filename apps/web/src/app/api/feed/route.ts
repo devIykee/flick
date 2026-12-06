@@ -126,10 +126,31 @@ export async function GET() {
         .slice(0, 3);
 
       active.forEach((m, idx) => {
-        const endDate = new Date(Number(m.account.endTs) * 1000);
+        const endTs = Number(m.account.endTs);
+        const endDate = new Date(endTs * 1000);
         const dayStr = endDate.toUTCString().slice(0, 16).toLowerCase();
-        // Default 50% if reserves are balanced; real implied probability derived from on-chain market state
-        const yesProb = 50;
+
+        // Compute live implied YES probability: P = Phi((y - x) / (L_0 * sqrt(T - t)))
+        // Q48 fixed-point fields on pm-AMM Market account (scale = 2^48).
+        const Q48 = 2 ** 48;
+        const x = Number(m.account.reserveYes?.toString() ?? 0) / Q48;
+        const y = Number(m.account.reserveNo?.toString() ?? 0) / Q48;
+        const lZero = Number(m.account.lZero?.toString() ?? 0) / Q48;
+        const timeLeft = Math.max(1, endTs - Math.floor(Date.now() / 1000));
+        const lEff = lZero * Math.sqrt(timeLeft);
+        let yesProb = 50;
+        if (lEff > 0) {
+          const z = (y - x) / lEff;
+          // Abramowitz & Stegun 7.1.26 normal CDF approximation
+          const ax = Math.abs(z) / Math.SQRT2;
+          const t = 1 / (1 + 0.3275911 * ax);
+          const poly =
+            t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+          const erf = 1 - poly * Math.exp(-ax * ax);
+          const cdf = 0.5 * (1 + (z >= 0 ? erf : -erf));
+          yesProb = Math.min(99, Math.max(1, Math.round(cdf * 100)));
+        }
+
         const decodedName = Array.isArray(m.account.name)
           ? Buffer.from(m.account.name).toString("utf8").replace(/\0+$/, "").trim()
           : String(m.account.name ?? "").trim();

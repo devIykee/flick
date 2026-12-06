@@ -1,4 +1,13 @@
-import { Connection, PublicKey, Transaction } from "@solana/web3.js";
+import {
+  ComputeBudgetProgram,
+  Connection,
+  PublicKey,
+  Transaction,
+} from "@solana/web3.js";
+import {
+  createAssociatedTokenAccountIdempotentInstruction,
+  getAssociatedTokenAddressSync,
+} from "@solana/spl-token";
 import {
   DEVNET_USDC_MINT,
   PM_AMM_PROGRAM_ID,
@@ -8,6 +17,9 @@ import {
   createReadOnlyPmAmmClient,
 } from "@flick/sdk";
 import type { FlickWalletContextValue } from "@/components/WalletProvider";
+
+/** Compute unit budget for 2 idempotent ATA creations + pm-AMM fixed-point Newton swap (1M CU). */
+const PM_AMM_COMPUTE_UNITS = 1_000_000;
 
 /**
  * Returns the Solana Devnet Explorer URL for a transaction signature.
@@ -62,6 +74,8 @@ export async function closePerpPosition(params: {
 
 /**
  * Executes a silent, single-flick prediction swipe on Solana devnet via `$PREDICT` pm-AMM.
+ * Prepends 400k CU budget + idempotent YES/NO ATA creation so brand-new auto-generated
+ * wallets succeed on their very first prediction swipe.
  */
 export async function executePredictionSwipe(params: {
   connection: Connection;
@@ -74,18 +88,32 @@ export async function executePredictionSwipe(params: {
   if (!params.wallet.publicKey) {
     throw new Error("wallet not ready");
   }
+  const signer = params.wallet.publicKey;
   const pmClient = await createReadOnlyPmAmmClient(
     params.connection,
     PM_AMM_PROGRAM_ID,
     DEVNET_USDC_MINT
   );
-  const ix = await buildPredictionSwipeIx(
+
+  const yesMint = pmClient.yesMint(params.marketPda);
+  const noMint = pmClient.noMint(params.marketPda);
+  const userYesAta = getAssociatedTokenAddressSync(yesMint, signer);
+  const userNoAta = getAssociatedTokenAddressSync(noMint, signer);
+
+  const swapIx = await buildPredictionSwipeIx(
     pmClient,
-    params.wallet.publicKey,
+    signer,
     params.marketPda,
     params.side,
     params.stakeUsd,
     params.minOutputMicro ?? 0
   );
-  return params.wallet.signAndSend(new Transaction().add(ix));
+
+  const tx = new Transaction().add(
+    ComputeBudgetProgram.setComputeUnitLimit({ units: PM_AMM_COMPUTE_UNITS }),
+    createAssociatedTokenAccountIdempotentInstruction(signer, userYesAta, signer, yesMint),
+    createAssociatedTokenAccountIdempotentInstruction(signer, userNoAta, signer, noMint),
+    swapIx
+  );
+  return params.wallet.signAndSend(tx);
 }
