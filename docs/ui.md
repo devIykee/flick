@@ -82,6 +82,7 @@ It should feel like a native iPhone app, not a website. If a judge opens it in S
 - Out of funds: with less USDC than the selected size, or less than `0.002` SOL for fees, a left/right swipe returns the card and shows the `not enough devnet funds` toast with `get funds` (accent). That shows `getting devnet funds` with a spinner, then hides, or turns red with `faucet failed. tap to retry.` Skip always works. Unknown balances never block.
 - Trade toasts follow the spec copy: `longing SOL · $10 · 5x` → `longed SOL · $10 · 5x` with `view tx` (devnet explorer, auto-dismiss 3s) or `trade failed. tap to retry.` (stays; tap re-sends the same trade). Shorts read `shorting` / `shorted`; predictions read `betting yes · $10` / `bet yes · $10`. Close and claim use `closing SOL` / `closed SOL` and `claiming $X` / `claimed $X`, with `close failed.` / `claim failed. tap to retry.` A funds error from the chain shows the out-of-funds toast instead.
 - Positions rows: market, side chip (`long`/`short`/`yes`/`no` in green/red), size (perps: collateral and leverage, e.g. `$9.95 · 5x` after the open fee; predictions: shares), live perp PnL recomputed every price tick with `computeUnrealizedPnl1e6`, then `close` (disabled while that market's price is paused, since the program would reject it), `pending`, `claim`, or `lost` for a resolved losing prediction (the spec names no state for that). The badge counts all rows. A list taller than the sheet scrolls, and then only the grabber drags the sheet.
+- Partial close and TP/SL (spec override, owner's request): once the upgraded program is live (`Insurance` PDA exists), tapping a perp row in the positions sheet expands it to `close 25%` / `close 50%`, take-profit chips `off` `+5%` `+10%` `+25%` and stop-loss chips `off` `−5%` `−10%` `−25%`, relative to entry and mirrored for shorts. Chips only, no inputs, like the size sheet; each tap sends one transaction with the usual toasts. Active orders show under the row as `tp $X · sl $Y`. While the app is open it executes the wallet's own order as soon as the live index crosses it (toast: `take profit hit · closing SOL`).
 - Toasts (`components/toast.tsx`): one at a time; a new toast replaces the current one. They slide down from under the status bar on the sheet spring and dismiss by swiping up (projected). Auto-dismiss waits while a finger is on the toast. Tones: material, green (`bg-long`), red (`bg-short`).
 - Double-tap zoom is disabled with `touch-action: manipulation` on `html` plus `maximum-scale=1, user-scalable=no` in the viewport.
 
@@ -111,6 +112,7 @@ Taken with Playwright at `390x844`, `deviceScaleFactor: 2`. Each has a `-grey` t
 | Confirmed trade toast (real devnet tx) | [18](screenshots/18-toast-confirmed.png) | [18-grey](screenshots/18-toast-confirmed-grey.png) |
 | Positions sheet with real rows (SOL long, live PnL; SOL YES pending) | [19](screenshots/19-positions-rows.png) | [19-grey](screenshots/19-positions-rows-grey.png) |
 | Failed trade toast | [20](screenshots/20-toast-failed.png) | [20-grey](screenshots/20-toast-failed-grey.png) |
+| Positions row expanded: partial close and TP/SL (upgraded program) | [21](screenshots/21-positions-tpsl.png) | [21-grey](screenshots/21-positions-tpsl-grey.png) |
 
 ## Spacing & Geometry
 
@@ -220,7 +222,7 @@ Taken with Playwright at `390x844`, `deviceScaleFactor: 2`. Each has a `-grey` t
 ## Hard Cuts (do not build)
 
 - Order book, depth chart, candlestick charts, TradingView
-- Limit orders, stop loss, take profit, advanced order types
+- Limit orders, stop loss, take profit, advanced order types *(take profit / stop loss and partial close were built anyway on 2026-12-06 at the owner's request; see Implementation Notes)*
 - Market creation by users
 - Search, filters, categories, watchlists
 - Comments, chat, profiles, follows, leaderboards, feeds of other users

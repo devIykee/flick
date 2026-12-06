@@ -1,0 +1,25 @@
+{
+  "name": "@flick/program-tests",
+  "version": "0.1.0",
+  "private": true,
+  "description": "LiteSVM integration tests for flick_perps and flick_resolver against the built .so files",
+  "type": "module",
+  "scripts": {
+    "test": "tsx --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@coral-xyz/anchor": "^0.29.0",
+    "@flick/sdk": "workspace:*",
+    "@pythnetwork/pyth-solana-receiver": "0.17.0",
+    "@solana/kit": "^8.6.0",
+    "@solana/spl-token": "^0.4.15",
+    "@solana/web3.js": "^1.99.0",
+    "litesvm": "^1.6.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.9.3"
+  }
+}

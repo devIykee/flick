@@ -31,15 +31,17 @@ pub const PM_AMM_RESOLVE_DISCRIMINATOR: [u8; 8] = [155, 23, 80, 173, 46, 74, 23,
 pub const PYTH_RECEIVER_PROGRAM_ID: Pubkey =
     pubkey!("rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ");
 
-/// Official Pyth Solana Push Oracle program ID (canonical shard-0 sponsored feeds; kills replay).
-pub const PYTH_PUSH_ORACLE_PROGRAM_ID: Pubkey =
-    pubkey!("pythWSnswVUd12oZpeFP8e9CVaEqJg25g1Vtc2biRsT");
 
 /// Anchor discriminator for Pyth `PriceUpdateV2`.
 pub const PRICE_UPDATE_V2_DISCRIMINATOR: [u8; 8] = [34, 241, 35, 99, 157, 126, 244, 205];
 
 /// Maximum Pyth price age in seconds (non-negotiable spec requirement).
 pub const MAX_ORACLE_AGE_SECS: i64 = 30;
+
+/// Resolution uses a price published in `[expiry_ts, expiry_ts + RESOLUTION_WINDOW_SECS]`.
+/// Pythnet publishes about every 400 ms, so the window always holds an update, and it limits a
+/// resolver's choice to the handful of genuine updates in the 2 s after expiry.
+pub const RESOLUTION_WINDOW_SECS: i64 = 2;
 
 /// Maximum Pyth confidence width in bps of price (100 bps = 1%).
 pub const MAX_ORACLE_CONF_BPS: u128 = 100;
@@ -216,7 +218,14 @@ pub mod flick_resolver {
     ///
     /// - **Who can call:** Anyone once `Clock::unix_timestamp >= config.expiry_ts`.
     /// - **Checks:** Not yet resolved, `now >= expiry_ts`, `pm_amm_market` owned by `PM_AMM_PROGRAM_ID`,
-    ///   Pyth owner + Full verification + feed ID match + `age <= 30s` + `age >= -5s` + `conf / price <= 1%`.
+    ///   a `PriceUpdateV2` owned by the Pyth receiver with Full verification, matching feed ID,
+    ///   `conf / price <= 1%`, and `publish_time` in `[expiry_ts, expiry_ts + 2s]`.
+    ///
+    /// The price is pinned to the expiry second instead of "the first canonical tick within 30s
+    /// of the call", which let the outcome drift with whenever someone resolved. Authenticity comes
+    /// from the receiver's Wormhole verification (owner + Full), so any posted update works,
+    /// including a historical one posted later from Hermes; replaying an old update is harmless
+    /// because only updates from the expiry window are accepted.
     pub fn resolve_with_pyth(ctx: Context<ResolveWithPyth>) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
         let config = &mut ctx.accounts.resolver_config;
@@ -233,15 +242,6 @@ pub mod flick_resolver {
             PM_AMM_PROGRAM_ID,
             FlickResolverError::InvalidPmAmmProgram
         );
-        let (canonical_oracle, _) = Pubkey::find_program_address(
-            &[&0u16.to_le_bytes(), &config.pyth_feed_id],
-            &PYTH_PUSH_ORACLE_PROGRAM_ID,
-        );
-        require_keys_eq!(
-            ctx.accounts.pyth_price.key(),
-            canonical_oracle,
-            FlickResolverError::OracleFeedMismatch
-        );
         require_keys_eq!(
             *ctx.accounts.pyth_price.owner,
             PYTH_RECEIVER_PROGRAM_ID,
@@ -253,10 +253,9 @@ pub mod flick_resolver {
             .pyth_price
             .try_borrow_data()
             .map_err(|_| error!(FlickResolverError::InvalidOracleAccount))?;
-        let (pyth_price, publish_time) = parse_pyth_price(&data, &config.pyth_feed_id, now)?;
-        // Reject pre-expiry Pyth prices (kills 29s stale-price expiry manipulation).
+        let (pyth_price, publish_time) = parse_pyth_price_unaged(&data, &config.pyth_feed_id)?;
         require!(
-            publish_time >= config.expiry_ts,
+            in_resolution_window(publish_time, config.expiry_ts),
             FlickResolverError::OraclePriceStale
         );
 
@@ -311,6 +310,29 @@ pub fn evaluate_outcome(price: u64, strike_price: u64) -> WinningSide {
     } else {
         WinningSide::No
     }
+}
+
+/// True when `publish_time` falls in `[expiry_ts, expiry_ts + RESOLUTION_WINDOW_SECS]`.
+pub fn in_resolution_window(publish_time: i64, expiry_ts: i64) -> bool {
+    publish_time >= expiry_ts && publish_time <= expiry_ts.saturating_add(RESOLUTION_WINDOW_SECS)
+}
+
+/// Like `parse_pyth_price` but without the age-vs-now check: resolution judges the publish
+/// time against expiry instead of against the clock.
+pub fn parse_pyth_price_unaged(data: &[u8], expected_feed_id: &[u8; 32]) -> Result<(u64, i64)> {
+    let publish_time = read_publish_time(data)?;
+    parse_pyth_price(data, expected_feed_id, publish_time)
+}
+
+fn read_publish_time(data: &[u8]) -> Result<i64> {
+    if data.len() < MIN_FULL_PRICE_UPDATE_LEN {
+        return err!(FlickResolverError::InvalidOracleAccount);
+    }
+    Ok(i64::from_le_bytes(
+        data[41 + 52..41 + 60]
+            .try_into()
+            .map_err(|_| error!(FlickResolverError::InvalidOracleAccount))?,
+    ))
 }
 
 /// Parses and validates a Pyth `PriceUpdateV2` buffer, returning `(price_1e6, publish_time)`.
@@ -547,6 +569,43 @@ pub enum FlickResolverError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolution_window_is_pinned_to_expiry() {
+        assert!(!in_resolution_window(999, 1_000)); // before expiry
+        assert!(in_resolution_window(1_000, 1_000)); // the expiry second
+        assert!(in_resolution_window(1_002, 1_000)); // window edge
+        assert!(!in_resolution_window(1_003, 1_000)); // too late: the old rule allowed +30s
+    }
+
+    fn update(price: i64, conf: u64, publish_time: i64, feed: [u8; 32]) -> Vec<u8> {
+        let mut d = vec![0u8; MIN_FULL_PRICE_UPDATE_LEN];
+        d[0..8].copy_from_slice(&PRICE_UPDATE_V2_DISCRIMINATOR);
+        d[40] = 1;
+        d[41..73].copy_from_slice(&feed);
+        d[73..81].copy_from_slice(&price.to_le_bytes());
+        d[81..89].copy_from_slice(&conf.to_le_bytes());
+        d[89..93].copy_from_slice(&(-8i32).to_le_bytes());
+        d[93..101].copy_from_slice(&publish_time.to_le_bytes());
+        d
+    }
+
+    #[test]
+    fn unaged_parse_accepts_historical_update() {
+        let feed = [7u8; 32];
+        // Published an hour ago: the 30s age rule would reject it, resolution must not.
+        let d = update(6_000_000_000, 1_000_000, 1_000, feed);
+        let (p, t) = parse_pyth_price_unaged(&d, &feed).unwrap();
+        assert_eq!((p, t), (60_000_000, 1_000));
+        assert!(parse_pyth_price(&d, &feed, 4_600).is_err());
+    }
+
+    #[test]
+    fn unaged_parse_still_rejects_wide_confidence_and_wrong_feed() {
+        let feed = [7u8; 32];
+        assert!(parse_pyth_price_unaged(&update(6_000_000_000, 120_000_000, 1_000, feed), &feed).is_err());
+        assert!(parse_pyth_price_unaged(&update(6_000_000_000, 1_000_000, 1_000, [8u8; 32]), &feed).is_err());
+    }
 
     #[test]
     fn outcome_at_and_below_strike() {

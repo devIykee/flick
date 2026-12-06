@@ -98,3 +98,16 @@ const ix = await buildPredictionSwipeIx(pm, wallet.publicKey, marketPda, "yes", 
 - `executePerpSwipe`, `closePerpPosition`: silent single-flick perp open/close.
 - `executePredictionSwipe`: bundles `1_000_000` CU + idempotent YES/NO ATAs + `$PREDICT` pm-AMM swap.
 - `fetchOpenPerpPositions`, `fetchOpenPredictionPositions`, `claimPredictionWinnings`: Positions Sheet reads & winning claims.
+
+### Program upgrade builders (`src/perps.ts`, 2026-12-06)
+
+- `getInsurancePda()`, `getMarketRiskPda(market)`, `getTriggerOrderPda(position)`
+- `buildDecreasePositionIx({ trader, marketId, closeBps, pythPriceAccount })` — partial close, `closeBps` 1–9999
+- `buildSetTriggersIx({ owner, marketId, takeProfitUsd, stopLossUsd })` — 0 turns a side off
+- `buildCancelTriggersIx({ owner, marketId })`
+- `buildExecuteTriggerIx({ keeper, owner, marketId, pythPriceAccount })` — permissionless; keeper earns 0.10 USDC
+- `buildInitInsuranceIx({ payer })`, `buildInitMarketRiskIx({ payer, marketId })` — one-time, permissionless
+- `buildSetRiskParamsIx({ authority, marketId, targetVarPerSec1e18, halfLifeSecs, minCapScaleBps })` — pool authority
+
+`buildOpenPositionIx`, `buildClosePositionIx` and `buildLiquidateIx` now append the `Insurance` and `MarketRisk` accounts. Programs before the upgrade ignore trailing accounts, so the same builders work before and after it.
+

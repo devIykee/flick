@@ -11,6 +11,9 @@ import {
   buildOpenPositionIx,
   buildClosePositionIx,
   buildResolveWithPythIx,
+  getInsurancePda,
+  getMarketPda,
+  getMarketRiskPda,
   PYTH_FEED_IDS,
 } from "../src/index.js";
 
@@ -66,7 +69,10 @@ describe("@flick/sdk math & oracle gates", () => {
       pythPriceAccount: pyth,
     });
     assert.equal(openIx.data.length, 18);
-    assert.equal(openIx.keys.length, 9);
+    // 9 original accounts + Insurance + MarketRisk, appended so pre-upgrade programs ignore them.
+    assert.equal(openIx.keys.length, 11);
+    assert.ok(openIx.keys[9]!.pubkey.equals(getInsurancePda()[0]));
+    assert.ok(openIx.keys[10]!.pubkey.equals(getMarketRiskPda(getMarketPda(0)[0])[0]));
 
     const closeIx = buildClosePositionIx({
       trader,
@@ -74,7 +80,7 @@ describe("@flick/sdk math & oracle gates", () => {
       pythPriceAccount: pyth,
     });
     assert.equal(closeIx.data.length, 8);
-    assert.equal(closeIx.keys.length, 8);
+    assert.equal(closeIx.keys.length, 10);
 
     const resolveIx = buildResolveWithPythIx(pmMarket, pyth);
     assert.equal(resolveIx.data.length, 8);

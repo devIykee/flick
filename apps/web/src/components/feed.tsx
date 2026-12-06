@@ -4,15 +4,17 @@
 import "@/lib/buffer-polyfill";
 
 import { motion, useMotionValue, useMotionValueEvent, useTransform } from "framer-motion";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useFlickWallet } from "@/components/WalletProvider";
 import { useFeed } from "@/hooks/use-feed";
 import { useLivePrices } from "@/hooks/use-live-prices";
 import { usePositions } from "@/hooks/use-positions";
 import { useTrader } from "@/hooks/use-trader";
+import { useTriggerOrders } from "@/hooks/use-trigger-orders";
 import { useTradePrefs } from "@/hooks/use-trade-prefs";
 import type { FeedCard } from "@/lib/feed-types";
+import { PERP_MARKETS } from "@/lib/markets";
 import { FEED_SCALE_UNDER_SHEET } from "@/lib/physics";
 
 import { CardStack } from "./card-stack";
@@ -68,7 +70,33 @@ export function Feed({
   }, [toast, wallet]);
 
   const { positions, loaded: positionsLoaded, refresh: refreshPositions } = usePositions(feed?.predictionMarkets ?? null);
-  const trader = useTrader(refreshPositions, needFunds);
+  const triggerOrders = useTriggerOrders();
+  const refreshAfterTx = useCallback(() => {
+    refreshPositions();
+    triggerOrders.refresh();
+  }, [refreshPositions, triggerOrders]);
+  const trader = useTrader(refreshAfterTx, needFunds);
+
+  // While the app is open, execute the wallet's own TP/SL the moment the live index crosses it.
+  // Anyone may execute (a keeper does it otherwise); doing it here keeps the 0.10 USDC reward.
+  const firing = useRef(new Set<number>());
+  useEffect(() => {
+    for (const { symbol, marketId } of PERP_MARKETS) {
+      const order = triggerOrders.orders[marketId];
+      const snap = prices[symbol];
+      const pos = positions.find((p) => p.kind === "perp" && p.marketId === marketId);
+      if (!order || !pos || !snap || snap.isPaused || firing.current.has(marketId)) continue;
+      const px = snap.priceUsd;
+      const long = pos.side === "long";
+      const tpHit = order.takeProfitUsd !== null && (long ? px >= order.takeProfitUsd : px <= order.takeProfitUsd);
+      const slHit = order.stopLossUsd !== null && (long ? px <= order.stopLossUsd : px >= order.stopLossUsd);
+      if (!tpHit && !slHit) continue;
+      firing.current.add(marketId);
+      trader.executeTrigger(marketId, symbol, tpHit ? "take profit" : "stop loss");
+      // Allow another attempt after the next refresh if this one did not land.
+      setTimeout(() => firing.current.delete(marketId), 15_000);
+    }
+  }, [prices, positions, triggerOrders.orders, trader]);
   const onSwipe = useCallback(
     (card: FeedCard, direction: "left" | "right" | "up") => {
       if (direction !== "up") trader.trade(card, direction, prefs.sizeUsd, prefs.leverage);
@@ -135,6 +163,10 @@ export function Feed({
         prices={prices}
         onClosePosition={trader.close}
         onClaim={trader.claim}
+        orders={triggerOrders.orders}
+        upgraded={triggerOrders.upgraded}
+        onDecrease={trader.decrease}
+        onSetTriggers={trader.setTriggers}
       />
     </>
   );
