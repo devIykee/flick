@@ -51,6 +51,22 @@ It should feel like a native iPhone app, not a website. If a judge opens it in S
 - Body and toasts: `15px`, weight `400`
 - Numbers never jump. Every price and probability change uses a rolling digit transition (`@number-flow/react`).
 
+## Implementation Notes (`apps/web`)
+
+- Tokens live in `apps/web/app/globals.css` under `@theme`. Tailwind's default colours, radii, shadows, blurs and type scale are reset to `initial`, so only these exist: `bg`, `surface`, `border`, `text`, `muted`, `long`, `short`, `accent`, `grabber` (sheet grabber `#3A3A3C`), `scrim` (the 40% black sheet dim, used as `bg-scrim/40`).
+- Type utilities: `text-price` (56), `text-title` (22), `text-label` (13, `0.04em` tracking), `text-body` (15). Radii: `rounded-card` (24), `rounded-sheet` (28), `rounded-grabber` (3), `rounded-full`.
+- `--spacing` is `8px`, so `p-1` = 8px and `p-2` = 16px. The grid is the default.
+- `material` utility = the top bar / sheet material. `pt-safe`, `pb-safe`, `px-safe` apply `env(safe-area-inset-*)`. `no-callout` = no callout menu, no selection.
+- Double-tap zoom is disabled with `touch-action: manipulation` on `html` plus `maximum-scale=1, user-scalable=no` in the viewport.
+
+## Screenshots
+
+Taken with Playwright at `390x844`, `deviceScaleFactor: 2`. Each has a `-grey` twin for the greyscale test.
+
+| State | Colour | Greyscale |
+| --- | --- | --- |
+| Scaffold: top bar on background | [01](screenshots/01-scaffold-topbar.png) | [01-grey](screenshots/01-scaffold-topbar-grey.png) |
+
 ## Spacing & Geometry
 
 - `8px` grid.

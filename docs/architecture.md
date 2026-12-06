@@ -52,6 +52,8 @@ flowchart TB
 
 ## Components
 
+> Build status (`apps/web`): scaffold only. `/api/feed` and `/api/faucet` are specified below but not built yet; this section is updated in the same commit that adds each route.
+
 - **`apps/web` (Next.js PWA):** Mobile-first vertical card feed designed for `390x844` iOS Safari / standalone PWA and desktop fallback. Renders exactly four surfaces (Onboarding, Feed, Size Sheet, Positions Sheet), subscribes to live Pyth prices via `@flick/sdk`, and dispatches single-signature trades without blocking the feed.
 - **`packages/sdk` (`@flick/sdk`):** Shared TypeScript client exposing typed builders and readers for `flick_perps`, `@pm-amm/sdk`, `flick_resolver`, Pyth Hermes streaming with staleness/confidence gating, liquidation price calculation, and prediction max-payout estimation.
 - **`programs/flick_perps`:** Minimal shared-pool perpetual futures Anchor program. Holds mock USDC in a single vault PDA, enforces 1x–10x leverage, per-market LVR OI caps (% of TVL), Ackerer et al. funding, Pyth 30s/1% oracle checks, and permissionless liquidations.

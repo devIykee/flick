@@ -9,12 +9,13 @@
 ## Run Locally (Under 5 Commands)
 
 ```bash
-git clone https://github.com/devIykee/flick.git
-cd flick
-cp .env.example .env
-pnpm --dir packages/sdk install && pnpm --dir packages/sdk build && pnpm --dir packages/sdk test
-cargo test --manifest-path programs/Cargo.toml
+git clone https://github.com/devIykee/flick.git && cd flick
+pnpm install && cp .env.example apps/web/.env.local
+pnpm --filter @flick/sdk test && cargo test --manifest-path programs/Cargo.toml
+pnpm dev
 ```
+
+`pnpm dev` builds `@flick/sdk` and starts `apps/web` at `http://localhost:3000`. Next.js reads env from `apps/web/.env.local`, not the repo root. Open it at `390x844` (device toolbar) or on a phone on the same network. `pnpm build` and `pnpm typecheck` at the root cover the SDK and the web app.
 
 ## End-to-End Devnet Walkthrough
 

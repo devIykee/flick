@@ -1,0 +1,10 @@
+{
+  "name": "flick",
+  "private": true,
+  "packageManager": "pnpm@10.28.0",
+  "scripts": {
+    "build": "pnpm --filter @flick/sdk build && pnpm --filter @flick/web build",
+    "typecheck": "pnpm --filter @flick/sdk build && pnpm -r typecheck",
+    "dev": "pnpm --filter @flick/sdk build && pnpm --filter @flick/web dev"
+  }
+}
