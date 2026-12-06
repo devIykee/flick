@@ -15,12 +15,13 @@ flowchart TB
   subgraph SDK["packages/sdk (@flick/sdk)"]
     FC["FlickClient"]
     PM["@pm-amm/sdk"]
-    PYTH_S["Pyth Hermes Stream\n(<=30s, <=1% conf gate)"]
+    PYTH_S["Pyth gate\n(<=30s, <=1% conf)"]
   end
 
   subgraph API["apps/web/app/api (Stateless Next.js Routes)"]
     FAUCET["/api/faucet\n(devnet SOL + mock USDC)"]
     FEED["/api/feed\n(curated 6-10 cards + 24h sparklines)"]
+    PRICES["/api/prices\n(raw Pyth relay, 1s)"]
   end
 
   subgraph RPC["Helius Devnet RPC"]
@@ -38,6 +39,9 @@ flowchart TB
   UI --> WA
   UI --> FAUCET
   UI --> FEED
+  UI --> PRICES
+  FEED --> HERMES["Pyth Hermes\n(API key, server-only)"]
+  PRICES --> HERMES
   FC --> PM
   FC --> PYTH_S
   FC --> SOL
@@ -52,14 +56,20 @@ flowchart TB
 
 ## Components
 
-> Build status (`apps/web`): scaffold only. `/api/feed` and `/api/faucet` are specified below but not built yet; this section is updated in the same commit that adds each route.
+> Build status (`apps/web`): feed with live Pyth prices. `/api/feed` and `/api/prices` are built; `/api/faucet` is not yet.
+
+### API routes (`apps/web/app/api`)
+
+- **`GET /api/feed`** → `{ cards: FeedCard[] }` (types in `apps/web/lib/feed-types.ts`). Six cards, a perp then a prediction for SOL, BTC, ETH. Perp cards carry `marketId`, a 25-point hourly 24h sparkline and the price 24h ago (`open24hUsd`), all from Pyth Hermes historical prices (hourly points cached a day, the 24h base a minute). Prediction cards carry `question`, `expiryTs`, `probYes`, a sparkline and `marketPda`. **Mocked for now (`// MOCK` in source):** sentiment on every card, and every prediction field except the asset. Predictions carry `marketPda: null` until Flick registers pm-AMM markets through `flick_resolver`, and are not tradeable while null.
+- **`GET /api/prices`** → `{ prices: PythRawPrice[] }`, the latest raw Pyth fields for every feed the app uses. Exists because Hermes requires an API key and does not accept browser access tokens, so the key stays on the server. The browser polls it every second and runs the SDK's `evaluatePythRawPrice` itself, so a dead connection turns into "price paused" after 30s. A 1s fetch cache collapses concurrent clients into one Hermes call.
+- Both return `502` when Hermes is unreachable; the client keeps the skeleton (feed) or ages prices into "price paused" (prices).
 
 - **`apps/web` (Next.js PWA):** Mobile-first vertical card feed designed for `390x844` iOS Safari / standalone PWA and desktop fallback. Renders exactly four surfaces (Onboarding, Feed, Size Sheet, Positions Sheet), subscribes to live Pyth prices via `@flick/sdk`, and dispatches single-signature trades without blocking the feed.
-- **`packages/sdk` (`@flick/sdk`):** Shared TypeScript client exposing typed builders and readers for `flick_perps`, `@pm-amm/sdk`, `flick_resolver`, Pyth Hermes streaming with staleness/confidence gating, liquidation price calculation, and prediction max-payout estimation.
+- **`packages/sdk` (`@flick/sdk`):** Shared TypeScript client exposing typed builders and readers for `flick_perps`, `@pm-amm/sdk`, `flick_resolver`, Pyth Hermes fetching with staleness/confidence gating, liquidation price calculation, and prediction max-payout estimation.
 - **`programs/flick_perps`:** Minimal shared-pool perpetual futures Anchor program. Holds mock USDC in a single vault PDA, enforces 1x–10x leverage, per-market LVR OI caps (% of TVL), Ackerer et al. funding, Pyth 30s/1% oracle checks, and permissionless liquidations.
 - **`$PREDICT` pm-AMM (`GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`):** Open-source MIT implementation of Paradigm's dynamic pm-AMM (`L_t = L_0 * sqrt(T - t)`). Handles binary YES/NO swaps, liquidity decay, solvency checks, and post-resolution claims.
 - **`programs/flick_resolver`:** Thin permissionless Anchor adapter acting as `authority` for Flick's `$PREDICT` pm-AMM markets. After `expiry_ts`, anyone can call `resolve_with_pyth`, which validates a Pyth `PriceUpdateV2` account and CPIs into `pm_amm::resolve_market`.
-- **Pyth & Helius RPC:** Pyth Hermes streams live sub-second prices to the UI and posts pull updates to `PriceUpdateV2` on devnet; Helius Developer RPC handles all client and API reads/writes.
+- **Pyth & Helius RPC:** Pyth Hermes (API key, server-side) serves live and historical prices through `/api/feed` and `/api/prices`, and pull updates for `PriceUpdateV2` on devnet; Helius Developer RPC handles all client and API reads/writes.
 
 ## Data Flow: One Perp Swipe
 

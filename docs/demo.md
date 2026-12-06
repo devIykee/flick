@@ -15,7 +15,7 @@ pnpm --filter @flick/sdk test && cargo test --manifest-path programs/Cargo.toml
 pnpm dev
 ```
 
-`pnpm dev` builds `@flick/sdk` and starts `apps/web` at `http://localhost:3000`. Next.js reads env from `apps/web/.env.local`, not the repo root. Open it at `390x844` (device toolbar) or on a phone on the same network. `pnpm build` and `pnpm typecheck` at the root cover the SDK and the web app.
+Set `PYTH_API_KEY` in `apps/web/.env.local` first (Hermes requires a key since the Aug 26, 2026 Pyth Core upgrade). `pnpm dev` builds `@flick/sdk` and starts `apps/web` at `http://localhost:3000`. Next.js reads env from `apps/web/.env.local`, not the repo root. Open it at `390x844` (device toolbar) or on a phone on the same network. `pnpm build` and `pnpm typecheck` at the root cover the SDK and the web app.
 
 ## End-to-End Devnet Walkthrough
 

@@ -9,19 +9,27 @@ pnpm --dir packages/sdk install
 pnpm --dir packages/sdk build
 ```
 
+## Browser Use
+
+The SDK bundles for the browser: Anchor instruction discriminators are precomputed constants (`PERPS_IX_DISCRIMINATORS`, `RESOLVE_WITH_PYTH_DISCRIMINATOR`, checked against `sha256("global:<name>")` in `tests/discriminators.test.ts`) instead of Node `crypto`, and `Buffer` is imported from the `buffer` package.
+
 ## Exported Functions
 
 ### Pyth Oracle (`src/pyth.ts`)
 
 - `evaluatePythPrice(feedId, rawPrice, rawConf, expo, publishTime, nowSecs?) => PythPriceSnapshot`
   Validates raw Pyth fields against `MAX_ORACLE_AGE_SECS = 30` and `MAX_ORACLE_CONF_BPS = 100` (1%). Returns `isPaused: true` with `pauseReason: "stale" | "confidence" | "invalid"` when unsafe.
-- `fetchPythPrices(feedIds, hermesUrl?) => Promise<Record<string, PythPriceSnapshot>>`
-  Fetches latest prices from Pyth Hermes REST API and runs `evaluatePythPrice` on each feed.
+- `fetchPythRawPrices(feedIds, options?) => Promise<Record<string, PythRawPrice>>`
+  Raw, ungated Hermes prices. `options`: `hermesUrl`, `apiKey` (sent as `Authorization: Bearer`; Hermes requires a key since the Aug 26, 2026 Pyth Core upgrade and rejects browser access tokens, so call this server-side), `publishTime` (historical price at that Unix second), `init` (extra fetch options).
+- `evaluatePythRawPrice(raw, nowSecs?) => PythPriceSnapshot`
+  The 30s / 1% gate on a `PythRawPrice`. Lets a client re-gate relayed prices on its own clock.
+- `fetchPythPrices(feedIds, options?) => Promise<Record<string, PythPriceSnapshot>>`
+  `fetchPythRawPrices` plus the gate.
 
 ```ts
 import { fetchPythPrices, PYTH_FEED_IDS } from "@flick/sdk";
 
-const prices = await fetchPythPrices([PYTH_FEED_IDS.SOL, PYTH_FEED_IDS.BTC]);
+const prices = await fetchPythPrices([PYTH_FEED_IDS.SOL, PYTH_FEED_IDS.BTC], { apiKey: process.env.PYTH_API_KEY });
 if (prices[PYTH_FEED_IDS.SOL].isPaused) {
   // UI displays "price paused" and disables swipe commits
 }

@@ -43,7 +43,7 @@ It should feel like a native iPhone app, not a website. If a judge opens it in S
 
 ## Typography
 
-- Font stack: `-apple-system, "SF Pro Display", "SF Pro Text", Inter, sans-serif` (gives true SF Pro on iPhone).
+- Font stack: `Satoshi, -apple-system, "SF Pro Display", "SF Pro Text", Inter, sans-serif`. Satoshi replaced SF Pro as the primary face on 2026-12-06 at the owner's request; it has a `tnum` feature, so tabular numbers still hold. Served from the Fontshare API (its licence bans committing the files to a public repo).
 - `font-variant-numeric: tabular-nums` on every number.
 - Price / probability: `56px`, weight `700`
 - Market title: `22px`, weight `600`
@@ -57,6 +57,9 @@ It should feel like a native iPhone app, not a website. If a judge opens it in S
 - Type utilities: `text-price` (56), `text-title` (22), `text-label` (13, `0.04em` tracking), `text-body` (15). Radii: `rounded-card` (24), `rounded-sheet` (28), `rounded-grabber` (3), `rounded-full`.
 - `--spacing` is `8px`, so `p-1` = 8px and `p-2` = 16px. The grid is the default.
 - `material` utility = the top bar / sheet material. `pt-safe`, `pb-safe`, `px-safe` apply `env(safe-area-inset-*)`. `no-callout` = no callout menu, no selection.
+- The card's number + sparkline block is centred between the header (chip, title) and the footer (sentiment, size), so one- and two-line titles balance the same way.
+- "price paused" applies to perp cards only: on prediction cards the big number is a probability, not a Pyth price.
+- Price fraction digits are fixed per market from the 24h base (`>= $10,000` shows none, otherwise 2), so the number never gains or loses digits mid-session.
 - Double-tap zoom is disabled with `touch-action: manipulation` on `html` plus `maximum-scale=1, user-scalable=no` in the viewport.
 
 ## Screenshots
@@ -66,6 +69,10 @@ Taken with Playwright at `390x844`, `deviceScaleFactor: 2`. Each has a `-grey` t
 | State | Colour | Greyscale |
 | --- | --- | --- |
 | Scaffold: top bar on background | [01](screenshots/01-scaffold-topbar.png) | [01-grey](screenshots/01-scaffold-topbar-grey.png) |
+| Feed loading (skeleton) | [02](screenshots/02-feed-skeleton.png) | [02-grey](screenshots/02-feed-skeleton-grey.png) |
+| Perp card, live price | [03](screenshots/03-feed-perp.png) | [03-grey](screenshots/03-feed-perp-grey.png) |
+| Prediction card | [04](screenshots/04-feed-prediction.png) | [04-grey](screenshots/04-feed-prediction-grey.png) |
+| Price paused (oracle > 30s old) | [05](screenshots/05-feed-price-paused.png) | [05-grey](screenshots/05-feed-price-paused-grey.png) |
 
 ## Spacing & Geometry
 

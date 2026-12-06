@@ -115,38 +115,109 @@ export function evaluatePythPrice(
   };
 }
 
+/** Raw Pyth price fields as Hermes returns them, before gating. Safe to send as JSON. */
+export interface PythRawPrice {
+  /** Pyth feed ID (64-char hex string, no 0x prefix). */
+  feedId: string;
+  /** Raw integer price string. */
+  price: string;
+  /** Raw integer confidence string. */
+  conf: string;
+  /** Decimal exponent (e.g. -8). */
+  expo: number;
+  /** Unix timestamp (seconds) of the update. */
+  publishTime: number;
+}
+
+/** Options for Hermes requests. */
+export interface HermesRequestOptions {
+  /** Hermes base URL (defaults to `https://hermes.pyth.network`). */
+  hermesUrl?: string;
+  /**
+   * Pyth API key, sent as `Authorization: Bearer`. Required by Hermes since the Aug 26, 2026
+   * Pyth Core upgrade. Server-side only: Hermes does not accept browser access tokens.
+   */
+  apiKey?: string;
+  /** Unix seconds. When set, fetches the price published at that time instead of the latest. */
+  publishTime?: number;
+  /** Extra fetch options, e.g. framework cache hints. */
+  init?: RequestInit;
+}
+
 /**
- * Fetches latest validated Pyth price snapshots for one or more feed IDs via Hermes REST API.
+ * Fetches raw, ungated Pyth prices from Hermes. Use this where the gate must run later on a
+ * different clock (e.g. a server relaying prices to a browser that re-evaluates every second).
  *
  * @param feedIds - List of 64-char hex Pyth feed IDs.
- * @param hermesUrl - Optional Hermes base URL (defaults to `https://hermes.pyth.network`).
- * @returns Map of feedId -> `PythPriceSnapshot`.
+ * @param options - Hermes URL, API key, optional historical `publishTime`.
+ * @returns Map of feedId -> `PythRawPrice`.
  */
-export async function fetchPythPrices(
+export async function fetchPythRawPrices(
   feedIds: readonly string[],
-  hermesUrl: string = PYTH_HERMES_URL
-): Promise<Record<string, PythPriceSnapshot>> {
+  options: HermesRequestOptions = {}
+): Promise<Record<string, PythRawPrice>> {
   const params = new URLSearchParams();
   for (const id of feedIds) {
     params.append("ids[]", id);
   }
-  const res = await fetch(`${hermesUrl}/v2/updates/price/latest?${params.toString()}`);
+  params.set("parsed", "true");
+  params.set("encoding", "hex");
+  const base = options.hermesUrl ?? PYTH_HERMES_URL;
+  const path = options.publishTime === undefined ? "latest" : String(options.publishTime);
+  const headers = new Headers(options.init?.headers);
+  if (options.apiKey) {
+    headers.set("Authorization", `Bearer ${options.apiKey}`);
+  }
+  const res = await fetch(`${base}/v2/updates/price/${path}?${params.toString()}`, {
+    ...options.init,
+    headers,
+  });
   if (!res.ok) {
     throw new Error(`Pyth Hermes request failed: HTTP ${res.status}`);
   }
   const json = (await res.json()) as { parsed?: HermesPriceParsed[] };
+  const out: Record<string, PythRawPrice> = {};
+  for (const item of json.parsed ?? []) {
+    out[item.id] = {
+      feedId: item.id,
+      price: item.price.price,
+      conf: item.price.conf,
+      expo: item.price.expo,
+      publishTime: item.price.publish_time,
+    };
+  }
+  return out;
+}
+
+/**
+ * Runs the 30s / 1% gate on a raw price.
+ *
+ * @param raw - Raw Hermes fields.
+ * @param nowSecs - Current Unix timestamp (seconds), defaults to now.
+ */
+export function evaluatePythRawPrice(
+  raw: PythRawPrice,
+  nowSecs: number = Math.floor(Date.now() / 1000)
+): PythPriceSnapshot {
+  return evaluatePythPrice(raw.feedId, raw.price, raw.conf, raw.expo, raw.publishTime, nowSecs);
+}
+
+/**
+ * Fetches Pyth prices from Hermes and runs the 30s / 1% gate on each.
+ *
+ * @param feedIds - List of 64-char hex Pyth feed IDs.
+ * @param options - Hermes URL, API key, optional historical `publishTime`.
+ * @returns Map of feedId -> `PythPriceSnapshot`.
+ */
+export async function fetchPythPrices(
+  feedIds: readonly string[],
+  options: HermesRequestOptions = {}
+): Promise<Record<string, PythPriceSnapshot>> {
+  const raw = await fetchPythRawPrices(feedIds, options);
   const nowSecs = Math.floor(Date.now() / 1000);
   const out: Record<string, PythPriceSnapshot> = {};
-
-  for (const item of json.parsed ?? []) {
-    out[item.id] = evaluatePythPrice(
-      item.id,
-      item.price.price,
-      item.price.conf,
-      item.price.expo,
-      item.price.publish_time,
-      nowSecs
-    );
+  for (const [id, r] of Object.entries(raw)) {
+    out[id] = evaluatePythRawPrice(r, nowSecs);
   }
   return out;
 }

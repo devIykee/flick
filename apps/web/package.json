@@ -11,9 +11,12 @@
   },
   "dependencies": {
     "@flick/sdk": "workspace:*",
+    "@number-flow/react": "^0.6.2",
+    "lucide-react": "^1.88.0",
     "next": "16.5.0",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "server-only": "^0.0.1"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",

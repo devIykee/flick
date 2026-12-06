@@ -36,6 +36,11 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         {/* `appleWebApp.capable` makes Next emit only the unprefixed tag; iOS before 16.4 keys
             standalone mode off this prefixed one. */}
         <meta name="apple-mobile-web-app-capable" content="yes" />
+        {/* Satoshi via the Fontshare API: its licence allows that, but bans committing the files to
+            a public repo. One variable file covers every weight the spec uses. */}
+        <link rel="preconnect" href="https://api.fontshare.com" />
+        <link rel="preconnect" href="https://cdn.fontshare.com" crossOrigin="anonymous" />
+        <link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=satoshi@1&display=swap" />
       </head>
       <body>{children}</body>
     </html>

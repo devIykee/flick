@@ -22,7 +22,8 @@
   --color-current: currentColor;
 
   --font-*: initial;
-  --font-sans: -apple-system, "SF Pro Display", "SF Pro Text", Inter, sans-serif;
+  /* Satoshi (Fontshare API, see layout.tsx); the system stack covers the moment before it loads. */
+  --font-sans: Satoshi, -apple-system, "SF Pro Display", "SF Pro Text", Inter, sans-serif;
 
   --text-*: initial;
   --text-price: 56px;
@@ -51,6 +52,36 @@
   --blur-*: initial;
 
   --spacing-topbar: 48px;
+
+  /* Desktop keeps the phone-width column instead of stretching a card across the screen. */
+  --container-feed: 430px;
+
+  --animate-skeleton: skeleton 1.6s ease-in-out infinite;
+
+  @keyframes skeleton {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.5;
+    }
+  }
+}
+
+/* The card's box: below the top bar, 16px card margin, inside every safe-area inset. */
+@utility feed-frame {
+  position: fixed;
+  top: calc(env(safe-area-inset-top) + var(--spacing-topbar) + 16px);
+  right: calc(env(safe-area-inset-right) + 16px);
+  bottom: calc(env(safe-area-inset-bottom) + 16px);
+  left: calc(env(safe-area-inset-left) + 16px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-skeleton {
+    animation: none;
+  }
 }
 
 /* iOS material: top bar and sheets only. Cards stay solid. */
