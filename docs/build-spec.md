@@ -13,6 +13,8 @@ For pixel/motion/iOS rules, follow [`docs/ui.md`](ui.md) verbatim.
 | `flick_resolver` Program ID | `8Vy8RbpiB43MSSsg38ekXz9FH7GnaBjv5TVoMiH9UzDj` |
 | `$PREDICT` pm-AMM Program ID | `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y` |
 | Unified Devnet Mock USDC Mint | `8Z4XUCWgWRiqVwSERyTa6fjoWo3bTvb7nwm2oDZcNiBj` |
+| Dedicated Faucet Mint Authority (`FAUCET_AUTHORITY_SECRET_KEY`) | `734ArKwPVRBfVZn1g513hrKPgagTUepmT6XBg9XWvGRH` |
+| Program Upgrade & Pool Admin Authority | `5XWy2uxzbMWnfv9smCbSsVhgZvdVtsp1Yor2NMZzaJ2` |
 | Pyth Solana Receiver Program | `rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ` |
 | Pyth Sponsored SOL/USD Account | `7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE` |
 | Perp Market `0` (`SOL`) PDA | `GaAAm6W88DHQnBF7C3QhhuRaUBmHpG3Fhj2BztHrK3RR` |
