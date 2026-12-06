@@ -31,6 +31,10 @@ pub const PM_AMM_RESOLVE_DISCRIMINATOR: [u8; 8] = [155, 23, 80, 173, 46, 74, 23,
 pub const PYTH_RECEIVER_PROGRAM_ID: Pubkey =
     pubkey!("rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ");
 
+/// Official Pyth Solana Push Oracle program ID (canonical shard-0 sponsored feeds; kills replay).
+pub const PYTH_PUSH_ORACLE_PROGRAM_ID: Pubkey =
+    pubkey!("pythWSnswVUd12oZpeFP8e9CVaEqJg25g1Vtc2biRsT");
+
 /// Anchor discriminator for Pyth `PriceUpdateV2`.
 pub const PRICE_UPDATE_V2_DISCRIMINATOR: [u8; 8] = [34, 241, 35, 99, 157, 126, 244, 205];
 
@@ -229,6 +233,15 @@ pub mod flick_resolver {
             PM_AMM_PROGRAM_ID,
             FlickResolverError::InvalidPmAmmProgram
         );
+        let (canonical_oracle, _) = Pubkey::find_program_address(
+            &[&0u16.to_le_bytes(), &config.pyth_feed_id],
+            &PYTH_PUSH_ORACLE_PROGRAM_ID,
+        );
+        require_keys_eq!(
+            ctx.accounts.pyth_price.key(),
+            canonical_oracle,
+            FlickResolverError::OracleFeedMismatch
+        );
         require_keys_eq!(
             *ctx.accounts.pyth_price.owner,
             PYTH_RECEIVER_PROGRAM_ID,
@@ -240,7 +253,12 @@ pub mod flick_resolver {
             .pyth_price
             .try_borrow_data()
             .map_err(|_| error!(FlickResolverError::InvalidOracleAccount))?;
-        let pyth_price = parse_pyth_price(&data, &config.pyth_feed_id, now)?;
+        let (pyth_price, publish_time) = parse_pyth_price(&data, &config.pyth_feed_id, now)?;
+        // Reject pre-expiry Pyth prices (kills 29s stale-price expiry manipulation).
+        require!(
+            publish_time >= config.expiry_ts,
+            FlickResolverError::OraclePriceStale
+        );
 
         let outcome = evaluate_outcome(pyth_price, config.strike_price);
 
@@ -295,12 +313,12 @@ pub fn evaluate_outcome(price: u64, strike_price: u64) -> WinningSide {
     }
 }
 
-/// Parses and validates a Pyth `PriceUpdateV2` buffer, returning normalized 1e6 USD price.
+/// Parses and validates a Pyth `PriceUpdateV2` buffer, returning `(price_1e6, publish_time)`.
 pub fn parse_pyth_price(
     data: &[u8],
     expected_feed_id: &[u8; 32],
     now_ts: i64,
-) -> Result<u64> {
+) -> Result<(u64, i64)> {
     if data.len() < MIN_FULL_PRICE_UPDATE_LEN
         || data[0..8] != PRICE_UPDATE_V2_DISCRIMINATOR
         || data[40] != 1
@@ -375,7 +393,8 @@ pub fn parse_pyth_price(
         )
         .ok_or(FlickResolverError::MathOverflow)?
     };
-    u64::try_from(scaled).map_err(|_| error!(FlickResolverError::MathOverflow))
+    let norm = u64::try_from(scaled).map_err(|_| error!(FlickResolverError::MathOverflow))?;
+    Ok((norm, publish_time))
 }
 
 /// On-chain configuration binding a `$PREDICT` pm-AMM market to an immutable Pyth strike/expiry rule.
