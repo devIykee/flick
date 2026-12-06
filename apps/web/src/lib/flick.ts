@@ -229,3 +229,79 @@ export async function claimPredictionWinnings(params: {
   );
 }
 
+/**
+ * Fetches all `$PREDICT` pm-AMM prediction positions held by `owner` across Flick's devnet markets,
+ * including whether each market is resolved and eligible for `"claim"`.
+ */
+export async function fetchOpenPredictionPositions(
+  connection: Connection,
+  owner: PublicKey
+): Promise<OpenPositionItem[]> {
+  const { USDC_PRECISION } = await import("@flick/sdk");
+  const pmClient = await createReadOnlyPmAmmClient(
+    connection,
+    PM_AMM_PROGRAM_ID,
+    DEVNET_USDC_MINT
+  );
+  const allMarkets = await pmClient.fetchAllMarkets();
+  const flickMarkets = allMarkets.filter((m) =>
+    m.account.collateralMint.equals(DEVNET_USDC_MINT)
+  );
+  if (flickMarkets.length === 0) return [];
+
+  const ataKeys: PublicKey[] = [];
+  for (const m of flickMarkets) {
+    ataKeys.push(getAssociatedTokenAddressSync(pmClient.yesMint(m.publicKey), owner));
+    ataKeys.push(getAssociatedTokenAddressSync(pmClient.noMint(m.publicKey), owner));
+  }
+
+  const infos = await connection.getMultipleAccountsInfo(ataKeys);
+  const out: OpenPositionItem[] = [];
+
+  flickMarkets.forEach((m, idx) => {
+    const yesInfo = infos[idx * 2];
+    const noInfo = infos[idx * 2 + 1];
+    // SPL TokenAccount amount is u64 LE at byte offset 64.
+    const yesRaw = yesInfo && yesInfo.data.length >= 72 ? Number(yesInfo.data.readBigUInt64LE(64)) : 0;
+    const noRaw = noInfo && noInfo.data.length >= 72 ? Number(noInfo.data.readBigUInt64LE(64)) : 0;
+    const decodedName = Array.isArray(m.account.name)
+      ? Buffer.from(m.account.name).toString("utf8").replace(/\0+$/, "").trim()
+      : String(m.account.name ?? "").trim();
+    const resolved = Boolean(m.account.resolved);
+    // winningSide: 1 = Yes, 2 = No (or enum object depending on Anchor decode)
+    const ws = m.account.winningSide as unknown;
+    const yesWon = ws === 1 || (typeof ws === "object" && ws !== null && "yes" in ws);
+    const noWon = ws === 2 || (typeof ws === "object" && ws !== null && "no" in ws);
+
+    if (yesRaw > 0) {
+      out.push({
+        id: `pred-yes-${m.publicKey.toBase58().slice(0, 8)}`,
+        kind: "predict",
+        title: decodedName || m.publicKey.toBase58().slice(0, 8),
+        side: "yes",
+        sizeUsd: yesRaw / USDC_PRECISION,
+        pnlUsd: resolved ? (yesWon ? yesRaw / USDC_PRECISION : 0) : 0,
+        pmAmmMarketPda: m.publicKey.toBase58(),
+        resolved,
+        canClaim: resolved && yesWon,
+      });
+    }
+    if (noRaw > 0) {
+      out.push({
+        id: `pred-no-${m.publicKey.toBase58().slice(0, 8)}`,
+        kind: "predict",
+        title: decodedName || m.publicKey.toBase58().slice(0, 8),
+        side: "no",
+        sizeUsd: noRaw / USDC_PRECISION,
+        pnlUsd: resolved ? (noWon ? noRaw / USDC_PRECISION : 0) : 0,
+        pmAmmMarketPda: m.publicKey.toBase58(),
+        resolved,
+        canClaim: resolved && noWon,
+      });
+    }
+  });
+
+  return out;
+}
+
+

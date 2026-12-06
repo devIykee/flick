@@ -423,8 +423,8 @@ pub mod flick_perps {
         let pyth = read_pyth_price(&ctx.accounts.pyth_price, &market.pyth_feed_id, now)?;
         accrue_funding_inner(market_key, market, pyth.price, now)?;
 
-        let mark_price =
-            compute_mark_price(pyth.price, market.long_oi, market.short_oi, market.skew_scale)?;
+        // Liquidate on pure Pyth index price (not OI-skewed mark) to prevent skew-hunting liquidations.
+        let mark_price = pyth.price;
         let pnl = compute_pnl_pool_favored(
             position.size_notional,
             position.entry_price,
@@ -454,7 +454,7 @@ pub mod flick_perps {
         let reward = if equity > 0 {
             let eq_u64 =
                 u64::try_from(equity).map_err(|_| error!(FlickPerpsError::MathOverflow))?;
-            target_reward.min(eq_u64)
+            target_reward.min(eq_u64).min(position.collateral)
         } else {
             0
         };
