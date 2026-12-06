@@ -11,6 +11,8 @@ Built for the Solana Foundation **Perps & Prediction Markets** Hackathon (Dec 20
 - **`$PREDICT` pm-AMM:** `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`
 - **Unified Devnet Mock USDC Mint:** `8Z4XUCWgWRiqVwSERyTa6fjoWo3bTvb7nwm2oDZcNiBj`
 
+> **Pending upgrade:** `main` contains program fixes (position netting, volatility-scaled OI caps, insurance fund, partial close, TP/SL, resolution pinned to expiry) that devnet does not run yet. The upgrade authority deploys them with [docs/upgrade.md](docs/upgrade.md). The web app and SDK work with both versions.
+
 ## Quickstart (Under 5 Commands)
 
 ```bash
@@ -29,11 +31,12 @@ pnpm dev
 
 ## Repo Layout
 
-- `apps/web` — Mobile-first iOS PWA (`390x844`), swipe physics, sheets, onboarding, `/api/feed`, `/api/faucet`
+- `apps/web` — Mobile-first iOS PWA (`390x844`), swipe physics, sheets, onboarding, real devnet trading, partial close and TP/SL, `/api/feed`, `/api/faucet`, `/api/keeper`
 - `programs/flick_perps` — Shared-pool perpetual futures Anchor program (Ackerer funding, conf-band execution, LVR OI caps, permissionless liquidation)
 - `programs/flick_resolver` — Permissionless Pyth oracle CPI adapter for `$PREDICT` pm-AMM markets (0-byte PDA authority, zero human key)
 - `packages/sdk` — Shared `@flick/sdk` TypeScript client + live devnet E2E scripts
-- `docs/` — Full technical, mathematical, security, UI (with 32 screenshots), and demo documentation
+- `packages/program-tests` — LiteSVM integration tests that run the built `.so` files (plus the binary currently deployed on devnet, for compatibility), and operator scripts: `init-risk-accounts.ts`, `resolve-at-expiry.ts`
+- `docs/` — Full technical, mathematical, security, UI (with 41 colour and greyscale screenshots), upgrade and demo documentation
 
 ## Documentation
 
@@ -41,6 +44,7 @@ pnpm dev
 - [Build & Integration Spec](docs/build-spec.md)
 - [Design Notes & Math](docs/design-notes.md)
 - [Anchor Programs Reference](docs/programs.md)
+- [Program Upgrade Runbook](docs/upgrade.md)
 - [SDK Reference](docs/sdk.md)
 - [UI Specification & Screenshots](docs/ui.md)
 - [Security, Threat Model & 6-Pass Audit Log](docs/security.md)

@@ -15,6 +15,16 @@ pnpm --filter @flick/sdk test && cargo test --manifest-path programs/Cargo.toml
 pnpm dev
 ```
 
+### Program integration tests (optional)
+
+Needs the Solana toolchain (`cargo build-sbf`, Agave 4.x):
+
+```bash
+(cd programs/flick_perps && cargo build-sbf) && pnpm --filter @flick/program-tests test
+```
+
+Runs 8 LiteSVM tests against the built `flick_perps.so`: position add and flip, partial close, take-profit execution with keeper reward, stale-order protection, insurance covering a gap, the volatility-scaled cap, and the updated SDK against the binary currently deployed on devnet.
+
 `pnpm dev` builds `@flick/sdk` and starts `apps/web` at `http://localhost:3000`. Next.js reads env from `apps/web/.env.local`, not the repo root. Set `PYTH_API_KEY` there for 24h sparklines and change (optional; live prices come from Pyth on-chain). `pnpm build` and `pnpm typecheck` at the root cover the SDK and the web app.
 
 ## End-to-End Devnet Walkthrough

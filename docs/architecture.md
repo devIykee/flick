@@ -86,8 +86,15 @@ flowchart TB
 2. `apps/web` immediately advances to the next preloaded card and shows a non-blocking pending toast (`"longing SOL · $10 · 5x"`).
 3. `executePerpSwipe` builds `flick_perps::open_position` and enqueues it silently via `useFlickWallet().signAndSend` (FIFO HTTP polling, zero popups).
 4. Helius RPC submits the transaction to Solana devnet.
-5. `flick_perps::open_position` validates the canonical Pyth Push Oracle PDA (`-5 <= age <= 30s`, `conf <= 1%`), accrues Ackerer funding, deducts `open_fee` (rounded up), computes `size_notional = net_collateral * leverage`, enforces the LVR OI cap, fills at `pyth.price ± pyth.conf`, transfers USDC collateral to the pool vault, and initializes the `Position` PDA.
+5. `flick_perps::open_position` validates the canonical Pyth Push Oracle PDA (`-5 <= age <= 30s`, `conf <= 1%`), accrues Ackerer funding, deducts `open_fee` (rounded up), computes `size_notional = net_collateral * leverage`, enforces the LVR OI cap, fills at `pyth.price ± pyth.conf`, transfers USDC collateral to the pool vault, and creates the `Position` PDA. After the pending upgrade ([upgrade.md](upgrade.md)): the OI cap is volatility-scaled from `MarketRisk`, 20% of the fee goes to `Insurance`, a same-side swipe adds to an existing position (blended entry), and an opposite-side swipe settles it and opens the new side.
 6. On confirmation, the toast turns green (`"longed SOL · $10 · 5x"` + devnet Explorer link) and the Positions Sheet badge increments.
+
+## Data Flow: Take-Profit / Stop-Loss (upgraded program)
+
+1. In the positions sheet the user taps a perp row, then a chip (e.g. take profit `+10%`). `useTrader().setTriggers` sends `set_triggers`, which stores the prices and the position's `opened_at` in `TriggerOrder` (`["trigger", position]`).
+2. While the app is open, the feed compares each order with the live on-chain Pyth index every second and sends `execute_trigger` with the wallet as keeper once it is crossed.
+3. Otherwise `/api/keeper`, called every minute by a scheduler, finds crossed orders with `getProgramAccounts` and executes them with `KEEPER_SECRET_KEY`.
+4. `execute_trigger` re-checks the crossing on-chain, settles the position at the conf-band exit, pays the keeper 0.10 USDC from the payout, sends the rest to the owner, and closes both accounts to the owner.
 
 ## Data Flow: One Prediction Swipe
 

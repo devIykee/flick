@@ -76,8 +76,8 @@ pub struct Market {
     pub bump: u8,
 }
 
-/// An individual trader's open leveraged perpetual position.
-/// One active position per `(market, owner)` PDA.
+/// A trader's net leveraged position in one market, one PDA per `(market, owner)`.
+/// Same-side swipes add to it; an opposite-side swipe settles it and opens the new side.
 #[account]
 #[derive(InitSpace)]
 pub struct Position {

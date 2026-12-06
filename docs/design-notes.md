@@ -66,6 +66,45 @@ Every mechanism in `flick` is grounded in peer-reviewed or published market-micr
 | Short liquidation price | Round **DOWN** | floor division |
 | Execution price (`conf` spread) | Adverse to trader | `+conf` on buy, `-conf` on sell |
 
+### 1.6 Position Netting (upgrade, pending redeploy)
+
+One `Position` PDA per `(market, trader)` now holds the trader's **net** exposure, the aggregation used by most perp venues.
+
+- **Same side.** Units held are `n / p` (notional over price), so adding `n₂` at `p₂` to `n₁` at `p₁` gives
+  `entry = (n₁ + n₂) / (n₁/p₁ + n₂/p₂) = (n₁ + n₂)·p₁·p₂ / (n₁·p₂ + n₂·p₁)`.
+  Rounded against the trader: up for longs, down for shorts. Example: $100 at 100 plus $200 at 200 is 1 + 1 units for $300, so entry 150.
+- **Funding snapshot.** Funding owed is `size × (cumulative − snapshot)`, linear in size, so the notional-weighted average
+  `snapshot = (n₁·f₁ + n₂·f₂) / (n₁ + n₂)` makes the combined position owe exactly what the two parts would. Longs round down, shorts up (both against the trader).
+- **Leverage field** becomes `⌈total_notional / total_collateral⌉`, kept in 1..=10; each add is itself ≤ 10x, so the combination is too.
+- **Opposite side.** The old position is settled in full (PnL, funding, close fee, insurance, payout to the trader), then the new side opens fresh with a new `opened_at`. That voids any TP/SL order set on the old position.
+
+### 1.7 Volatility-Scaled OI Caps (upgrade) — Milionis et al. (2022); Moreira & Muir (2017); RiskMetrics (1996)
+
+- **Why scale with variance.** Pool LVR is proportional to σ² × marginal liquidity (Milionis, Moallemi, Roughgarden, Zhang 2022, arXiv:2208.06046). Holding expected LVR constant therefore means cutting exposure in proportion to variance, the inverse-variance rule of Moreira & Muir (2017, *Journal of Finance* 72(4)).
+- **Estimator.** On every oracle read (open, close, decrease, liquidate, execute_trigger):
+  - `r = |p − p_last| / p_last` (simple return, capped at 100%), `Δt = min(now − t_last, 86 400 s)`;
+  - `sample = r² / Δt` (variance per second, stored ×1e18);
+  - `α = Δt / (τ + Δt)`, `τ = half_life / ln 2`;
+  - `var ← (1 − α)·var + α·sample` (the first sample replaces `var` outright).
+
+  RiskMetrics uses a fixed λ = 0.94 for evenly spaced days. Weighting by elapsed time keeps the estimate unbiased when on-chain trades arrive irregularly.
+- **Cap.** `cap_bps = max_oi_bps_of_tvl × clamp(target_var / var, min_scale, 1)`, applied once at least 2 samples exist.
+- **Defaults.** `target_var` = 100% annualized volatility = `1 / 31 536 000 s` ≈ `3.17e-8 /s` (`31 709 791 983` at 1e18). Half-life 1 h; `min_scale` 25%. With a 50% base cap, a market whose variance is twice the target gets 25%; extreme variance bottoms out at 12.5% of TVL.
+- **Tests.** In `packages/program-tests`, ±5% moves every minute drive the cap from $50k to the $12.5k floor on a $100k pool. A $20k open that fits when calm is rejected; $10k still fits.
+
+### 1.8 Insurance Fund (upgrade) — Chitra (2025)
+
+- **Funding.** 20% of every open and close fee (`insurance_share = ⌊fee × 2000 / 10 000⌋`) is credited to `Insurance.balance` instead of `pool.total_liquidity`. The tokens stay in the vault, so the vault holds LP liquidity + insurance + traders' margin.
+- **Shortfall to LPs (kind 0).** When a close or liquidation finds `collateral + pnl − funding < 0`, LPs collected less than mark-to-market. Insurance pays the shortfall into `total_liquidity`, up to its balance.
+- **Winner top-up (kind 1).** A payout above `collateral + total_liquidity` is topped up from insurance before the old cap applies.
+- **Layering.** Liquidate, then insurance, then LPs: the standard order before any loss socialization (Chitra 2025, "Autodeleveraging: Impossibilities and Optimization", arXiv:2512.01112). Auto-deleveraging of winners is not implemented.
+
+### 1.9 Partial Close & TP/SL (upgrade) — Kaminski & Lo (2014)
+
+- **Partial close.** `close_n = ⌊size × bps / 10 000⌋`, `close_c = ⌊collateral × bps / 10 000⌋`. The share is settled exactly like a full close; the remainder keeps entry and funding snapshot, and must still satisfy `equity > mm` at the index price.
+- **Trigger condition.** On the Pyth index (not the conf-band fill): long when `p ≥ tp` or `p ≤ sl`; short when `p ≤ tp` or `p ≥ sl`. Execution fills at the conf-band exit like any close, so in a gap a stop fills past its level. Kaminski & Lo (2014, *Journal of Financial Markets* 18) show a stop rule limits exposure rather than guaranteeing a price, and under a random walk adds no expected return. It is a risk tool, not an edge.
+- **Keeper economics.** 0.10 USDC per execution, taken from the owner's payout (capped by it), never from LPs. The app executes the owner's own orders, so they keep the reward.
+
 ---
 
 ## 2. Prediction Markets (`$PREDICT` pm-AMM + `flick_resolver`)
@@ -84,6 +123,22 @@ Every mechanism in `flick` is grounded in peer-reviewed or published market-micr
 - **Our integration:** `flick` trades directly against the live MIT-licensed `$PREDICT` pm-AMM on Solana devnet (`GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`) via `@pm-amm/sdk@0.2.0` (`I80F48` fixed-point math, 2% USDC-leg swap fee, 1:1 solvency invariant). Live implied probability $P = \Phi((y - x) / (L_0\sqrt{T-t}))$ is decoded directly from on-chain Q48 reserves in `/api/feed`.
 - **Trustless Pyth oracle resolution (`programs/flick_resolver`):** Solves `$PREDICT` pm-AMM's #1 documented limitation (centralized admin resolution). `flick_resolver::create_pyth_market` atomically creates a `$PREDICT` pm-AMM market with a 0-byte System-owned `market_authority` PDA (`["authority", market]`) as sole resolution authority — zero human key and zero front-running. At expiry, anyone calls `resolve_with_pyth`, which verifies the canonical Pyth Push Oracle shard-0 PDA (`publish_time >= expiry_ts`, `-5 <= age <= 30s`, `conf <= 1%`) and CPIs into `pm_amm::resolve_market`.
 - **Simplification vs. paper:** Gaussian score dynamics assumes constant volatility $\sigma$ and zero jump risk; crypto prices can gap on macro events. We document this honestly in `docs/security.md`.
+
+### 2.1b Price & Quote on the Accrued Curve (`apps/web`)
+
+`$PREDICT` stores reserves as of the last accrual. As `L = L₀·√(T − t)` decays, the program scales them by `L_now / L_last` before a swap. The app does the same:
+
+- **Probability:** `x' = x·L_now/L_last`, `y' = y·L_now/L_last`, `P = Φ((y' − x')/L_now) = Φ((y − x)/L_last)`.
+- **Quote:** `estimateSwapOutput(x', y', L_now, stake × (1 − 2%), side)`, minus 1% slippage, becomes the swap's `minOutput`.
+- **Check:** on devnet the quote matched a simulated swap's output to 0.0004% (15 921 693 vs 15 921 630 micro-shares). Unscaled reserves overstated it by about 10%, which tripped `SlippageExceeded`.
+
+### 2.1c Resolution Pinned to Expiry (upgrade)
+
+`resolve_with_pyth` accepts a `PriceUpdateV2` owned by the Pyth receiver with `Full` verification, the market's feed, `conf ≤ 1%` and `publish_time ∈ [expiry_ts, expiry_ts + 2 s]`. Before, it accepted whatever the canonical feed held when someone called, up to 30 s later. That let the outcome drift with timing, a form of the timing manipulation surveyed by Eskandari et al. (2021, "SoK: Oracles from the Ground Truth to Market Manipulation", arXiv:2106.00667).
+
+- **Choice limited:** a resolver can pick only among the genuine updates published in those 2 s (Pythnet publishes about every 400 ms).
+- **Data always exists:** on 20 random historical seconds, Hermes returned an update at exactly the requested second.
+- **Works any time after expiry:** `packages/program-tests/scripts/resolve-at-expiry.ts` posts the historical update and resolves in one batch.
 
 ### 2.2 LMSR Fallback Reference (Not Active)
 

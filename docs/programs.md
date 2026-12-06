@@ -60,6 +60,12 @@ Close, liquidate, decrease and execute_trigger take `Insurance` and `MarketRisk`
 - `Unauthorized` — invalid admin, token owner, vault self-transfer, or market mismatch
 - `MarketPaused` — `market.paused == true`
 - `InsufficientPoolLiquidity` — vault cannot cover payout
+- `InvalidCloseBps` — `decrease_position` with `close_bps` outside `1..=9_999` (use `close_position` for 100%)
+- `PositionWouldBeUnhealthy` — what a partial close leaves would be at or below maintenance margin
+- `InvalidTriggerPrices` — `set_triggers` with both prices 0, or take-profit on the losing side of stop-loss
+- `TriggerNotReached` — `execute_trigger` while neither price has been crossed
+- `StaleTrigger` — the order was set on an earlier position at this PDA (flipped or reopened since)
+- `InvalidRiskParams` — `set_risk_params` out of range
 
 ### Events
 
@@ -67,6 +73,12 @@ Close, liquidate, decrease and execute_trigger take `Insurance` and `MarketRisk`
 - `PositionClosed { trader, market, is_long, size_notional, entry_price, exit_price, pnl, funding_owed, fee, payout, timestamp }`
 - `PositionLiquidated { trader, liquidator, market, mark_price, equity, reward, timestamp }`
 - `FundingAccrued { market, index_price, mark_price, funding_delta, cumulative_funding_long, timestamp }`
+- `PositionDecreased { trader, market, close_bps, closed_notional, exit_price, pnl, funding_owed, fee, payout, remaining_notional, timestamp }`
+- `TriggersSet { position, take_profit_price, stop_loss_price }`
+- `TriggerExecuted { position, keeper, index_price, exit_price, pnl, payout, keeper_reward, timestamp }`
+- `InsuranceCovered { kind, amount, remaining_balance, timestamp }` — `kind` 0 = negative equity paid to LPs, 1 = winner payout topped up beyond LP liquidity
+
+A flip (opposite-side `open_position` on an open position) emits `PositionClosed` for the old side, then `PositionOpened` for the new one. A same-side add emits `PositionOpened` with the added amounts only; the account holds the combined totals.
 
 ---
 
