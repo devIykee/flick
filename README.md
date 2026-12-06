@@ -12,6 +12,7 @@ Swipe to trade perps and predictions on Solana. One card, one call, one flick.
 ## Documentation
 
 - [Architecture](docs/architecture.md)
+- [Build & Integration Spec](docs/build-spec.md)
 - [Design Notes & Math](docs/design-notes.md)
 - [Anchor Programs](docs/programs.md)
 - [SDK Reference](docs/sdk.md)

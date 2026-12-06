@@ -1,0 +1,77 @@
+# Flick — Build & Integration Spec
+
+Single-page engineering contract for building, wiring, and shipping `flick` (`apps/web` + `packages/sdk` + `programs/`).
+For pixel/motion/iOS rules, follow [`docs/ui.md`](ui.md) verbatim.
+
+---
+
+## 1. Live Solana Devnet Addresses
+
+| Component | Address |
+| --- | --- |
+| `flick_perps` Program ID | `Dx3TxSdKjXDdBHoizKcLd68WipozJJjZmG6rzmVHe4Rn` |
+| `flick_resolver` Program ID | `8Vy8RbpiB43MSSsg38ekXz9FH7GnaBjv5TVoMiH9UzDj` |
+| `$PREDICT` pm-AMM Program ID | `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y` |
+| Unified Devnet Mock USDC Mint | `8Z4XUCWgWRiqVwSERyTa6fjoWo3bTvb7nwm2oDZcNiBj` |
+| Pyth Solana Receiver Program | `rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ` |
+| Pyth Sponsored SOL/USD Account | `7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE` |
+| Perp Market `0` (`SOL`) PDA | `GaAAm6W88DHQnBF7C3QhhuRaUBmHpG3Fhj2BztHrK3RR` |
+| Perp Market `1` (`BTC`) PDA | `7N9gZVjAnyy9CGwv4NFrzNJE6kvTxYJAM7R84gB4XAjY` |
+| Perp Market `2` (`ETH`) PDA | `CaLjMMSigUwcA7WwdqYXWhavGMvB2aES73GSjDjU5zMF` |
+
+---
+
+## 2. Frontend Wiring Contract (`apps/web`)
+
+### Routes (no other pages)
+- `/` — Renders the 4 states from `docs/ui.md`: Onboarding (first visit), Feed, Size Sheet (bottom sheet), Positions Sheet (bottom sheet).
+- `/api/feed` (`GET`) — Returns `{ cards: FeedCard[], updatedAt: number }` with live Pyth prices, `isPaused` gate (`age > 30s` or `conf/price > 1%`), 24h sparklines, and live `$PREDICT` pm-AMM markets.
+- `/api/faucet` (`POST`, body `{ wallet: string }`) — Requests devnet SOL airdrop (and mock USDC once faucet keypair is set).
+
+### Trade Execution Helpers (`apps/web/src/lib/flick.ts`)
+- `executePerpSwipe({ connection, wallet, marketId, isLong, collateralUsd, leverage, pythPriceAccount }) => Promise<string>`
+  Builds & confirms `flick_perps::open_position`. Returns devnet tx signature.
+- `closePerpPosition({ connection, wallet, marketId, pythPriceAccount }) => Promise<string>`
+  Builds & confirms `flick_perps::close_position`. Returns devnet tx signature.
+- `executePredictionSwipe({ connection, wallet, marketPda, side, stakeUsd, minOutputMicro }) => Promise<string>`
+  Builds & confirms `$PREDICT` pm-AMM `swap` (`usdcToYes` / `usdcToNo`). Returns devnet tx signature.
+- `requestDevnetFunds(walletAddress) => Promise<{ ok, solAirdropSignature, explorerUrl }>`
+- `devnetExplorerTxUrl(signature) => string`
+
+### Math Helpers (`@flick/sdk`)
+- `computeLiquidationPriceUsd(entryPriceUsd, leverage, isLong)` — Size Sheet liquidation line for perp cards.
+- `estimatePredictionMaxPayoutUsd(stakeUsd, side, probYes)` — Size Sheet max payout line for prediction cards (net of 2% pm-AMM fee).
+- `computeUnrealizedPnl1e6(sizeNotional1e6, entryPrice1e6, currentPrice1e6, isLong)` — Positions Sheet live PnL.
+- `SIZE_CHIPS_USD = [5, 10, 25, 50]`, `LEVERAGE_CHIPS = [2, 5, 10]`.
+
+---
+
+## 3. Core Loop & State Machine
+
+1. **Onboarding (first visit only):**
+   - If wallet disconnected → `"connect wallet"` opens Solana Wallet Adapter modal.
+   - If connected and devnet balance is `0` → `"get devnet funds"` calls `requestDevnetFunds`.
+   - First card shows 3-step gesture overlay (right = long/yes, left = short/no, up = skip); dismiss permanently on first real swipe.
+2. **Swipe commit (non-blocking):**
+   - On projected commit (`projectedX > 35%` screen width):
+     - If wallet disconnected → open Wallet Adapter modal (do not trade).
+     - If `card.isPaused === true` → block swipe (price paused).
+     - Otherwise advance feed immediately, show pending toast (`"longing SOL · $10 · 5x"` or `"betting yes · $10"`), fire `executePerpSwipe` or `executePredictionSwipe`.
+     - On confirm → green toast + `"view tx"` link (`devnetExplorerTxUrl(sig)`), auto-dismiss after 3s, increment positions badge.
+     - On error → red toast `"trade failed. tap to retry."` (or `"not enough devnet funds"` + `"get funds"` button on insufficient balance).
+3. **Swipe up:** Skip card, no tx, advance to next preloaded card.
+4. **Long press (400ms) or tap `$10 · 5x` pill:** Open Size Sheet (40% height, feed scales to `0.94` + `24px` top radius + 40% dim).
+5. **Top bar positions icon:** Open Positions Sheet (70% height) listing open `flick_perps` positions (`"close"`) and `$PREDICT` pm-AMM outcome holdings (`"pending"` / `"claim"`).
+
+---
+
+## 4. Non-Negotiable Acceptance Checklist
+
+- [ ] `cargo test --manifest-path programs/Cargo.toml` passes (13/13)
+- [ ] `pnpm --filter @flick/sdk test` passes (5/5)
+- [ ] `pnpm --filter @flick/web typecheck && pnpm --filter @flick/web build` passes with 0 errors
+- [ ] Perp E2E: connect wallet → swipe SOL → real devnet tx → appears in Positions Sheet → tap `close` → settled
+- [ ] Prediction E2E: swipe prediction card → real `$PREDICT` pm-AMM devnet tx → resolve → claim
+- [ ] Price paused state blocks swipes when Pyth `age > 30s` or `conf / price > 1%`
+- [ ] Passes `docs/ui.md` greyscale test, iOS Safari + standalone PWA checks (`100dvh`, safe-area insets, no text selection/callout on long press), and 60fps card exit
+- [ ] Fresh clone follows `docs/demo.md` without errors
