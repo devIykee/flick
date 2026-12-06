@@ -2,10 +2,11 @@
 node_modules/
 .pnpm-store/
 
-# Next.js / Web
+# Next.js / Web & SDK build
 apps/web/.next/
 apps/web/out/
 apps/web/build/
+packages/sdk/dist/
 .vercel
 
 # Rust / Anchor / Solana
