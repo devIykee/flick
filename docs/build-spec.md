@@ -30,8 +30,9 @@ For pixel/motion/iOS rules, follow [`docs/ui.md`](ui.md) verbatim.
 
 ### Routes (no other pages)
 - `/` — Renders the 4 states from `docs/ui.md`: Onboarding (first visit), Feed, Size Sheet (bottom sheet), Positions Sheet (bottom sheet).
-- `/api/feed` (`GET`) — Returns `{ cards: FeedCard[], updatedAt: number }` (`apps/web/src/lib/feed-types.ts`): perp cards with 24h sparkline and 24h base from Pyth history, and live `$PREDICT` pm-AMM markets with reserve-derived `probYes`. Live prices and the `isPaused` gate are not in the feed: the client reads Pyth on-chain every second with `fetchPythPricesOnChain` so the gate runs on its own clock.
+- `/api/feed` (`GET`) — Returns `{ cards: FeedCard[], predictionMarkets: string[], updatedAt: number }` (`apps/web/src/lib/feed-types.ts`): perp cards with 24h sparkline and 24h base from Pyth history, and live `$PREDICT` pm-AMM markets with reserve-derived `probYes`. Live prices and the `isPaused` gate are not in the feed: the client reads Pyth on-chain every second with `fetchPythPricesOnChain` so the gate runs on its own clock. `predictionMarkets` lists every Flick pm-AMM market (any state) so the client reads prediction holdings without scanning the shared pm-AMM program.
 - `/api/faucet` (`POST`, body `{ wallet: string }`) — Requests devnet SOL airdrop (and mock USDC once faucet keypair is set).
+- `/api/keeper` (`GET`, `Authorization: Bearer $CRON_SECRET`) — Executes every TP/SL order whose price the on-chain Pyth index has crossed, signed by `KEEPER_SECRET_KEY`; returns `{ scanned, executed: [{ position, outcome }] }`. Call every minute from any scheduler.
 
 ### Trade Execution Helpers (`apps/web/src/lib/flick.ts` + `useFlickWallet()`)
 - No `"connect wallet"` modal. `WalletProvider` automatically generates & persists an Ed25519 Solana devnet `Keypair` in `localStorage` (`flick_devnet_wallet_v1`) and exposes `useFlickWallet()` (`{ publicKey, solBalance, usdcBalance, isFunding, fundWallet, signAndSend, refreshBalances }`).
@@ -43,6 +44,17 @@ For pixel/motion/iOS rules, follow [`docs/ui.md`](ui.md) verbatim.
   Silently signs & confirms `$PREDICT` pm-AMM `swap` (`usdcToYes` / `usdcToNo`). Returns devnet tx signature.
 - `fundWallet()` (calls `POST /api/faucet` — atomically sends `0.05` devnet SOL + mints `$500` mock USDC to the auto-generated wallet).
 - `devnetExplorerTxUrl(signature) => string`
+
+
+### Trading Hook (`apps/web/src/hooks/use-trader.ts`)
+
+Every action shows pending / confirmed (explorer link, 3s) / failed (tap to retry) toasts; a funds error shows the out-of-funds toast instead.
+
+- `trade(card, "left" | "right", sizeUsd, leverage)` — perp via `executePerpSwipe`; prediction via `quoteMinOutputMicro` (accrued-curve quote, 1% slippage) then `executePredictionSwipe`.
+- `close(position)` / `claim(position)` — via `closePerpPosition` / `claimPredictionWinnings`.
+- `decrease(position, pct)` — `buildDecreasePositionIx` (upgraded program).
+- `setTriggers(position, takeProfitUsd, stopLossUsd)` — `buildSetTriggersIx`, or `buildCancelTriggersIx` when both are 0 (upgraded program).
+- `executeTrigger(marketId, symbol, kind)` — `buildExecuteTriggerIx` with the wallet as keeper; the feed calls it when the live index crosses the wallet's own order.
 
 ### Math Helpers (`@flick/sdk`)
 - `computeLiquidationPriceUsd(entryPriceUsd, leverage, isLong)` — Size Sheet liquidation line for perp cards.
