@@ -1,6 +1,8 @@
 import {
   createReadOnlyPmAmmClient,
+  DEFAULT_FLICK_PERPS_PROGRAM_ID,
   DEVNET_USDC_MINT,
+  getMarketPda,
   PM_AMM_PROGRAM_ID,
   PYTH_FEED_IDS,
 } from "@flick/sdk";
@@ -20,13 +22,31 @@ const SPARKLINE_POINTS = 25;
 const MAX_PREDICTIONS = 3;
 const FEED_IDS: readonly string[] = Object.values(PYTH_FEED_IDS);
 
-// MOCK: sentiment is seeded until trades accumulate. Real source for perps: `flick_perps`
-// `Market.long_oi` / `short_oi`; for predictions: per-side swap volume from pm-AMM swap events.
+// MOCK: used only while a perp market has zero swipes; otherwise sentiment is the on-chain
+// `long_count / (long_count + short_count)`. Prediction sentiment is fully seeded; real source:
+// per-side swap counts from pm-AMM swap events.
 const MOCK_PERP_SENTIMENT_LONG_PCT = { SOL: 68, BTC: 54, ETH: 47 } as const;
 const MOCK_PREDICTION_SENTIMENT_YES_PCT = [64, 45, 58] as const;
 
+const PERPS_PROGRAM = new PublicKey(
+  process.env.NEXT_PUBLIC_FLICK_PERPS_PROGRAM_ID ?? DEFAULT_FLICK_PERPS_PROGRAM_ID.toBase58()
+);
 const PM_AMM_PROGRAM = new PublicKey(process.env.NEXT_PUBLIC_PM_AMM_PROGRAM_ID ?? PM_AMM_PROGRAM_ID.toBase58());
 const USDC_MINT = new PublicKey(process.env.NEXT_PUBLIC_USDC_MINT ?? DEVNET_USDC_MINT.toBase58());
+
+/**
+ * Share of long swipes from a `flick_perps` `Market` account, or null before the first swipe.
+ * Layout (programs/flick_perps `Market`): 8 discriminator, u16 id, borsh string symbol,
+ * [u8;32] feed, 3×u16, 4×u64, i128, i64, then `long_count` and `short_count` (u64 LE).
+ */
+function longSwipePct(data: Buffer | undefined): number | null {
+  if (!data || data.length < 14) return null;
+  const offset = 8 + 2 + 4 + data.readUInt32LE(10) + 32 + 3 * 2 + 4 * 8 + 16 + 8;
+  if (data.length < offset + 16) return null;
+  const long = Number(data.readBigUInt64LE(offset));
+  const short = Number(data.readBigUInt64LE(offset + 8));
+  return long + short > 0 ? (long / (long + short)) * 100 : null;
+}
 
 /** Deterministic walk ending at `end`, so a seeded sparkline is stable across requests. */
 function seededWalk(seed: number, end: number, points: number): number[] {
@@ -46,12 +66,15 @@ async function perpCards(now: number): Promise<PerpCard[]> {
   const lastHour = now - (now % HOUR);
   const times = Array.from({ length: SPARKLINE_POINTS }, (_, i) => lastHour - (SPARKLINE_POINTS - 1 - i) * HOUR);
   // Hourly points never change, so they cache for a day; the rolling 24h base for a minute.
-  const [history, open24h] = await Promise.all([
+  const [history, open24h, marketInfos] = await Promise.all([
     Promise.all(times.map((t) => fetchHistoricalUsd(FEED_IDS, t, DAY))),
     fetchHistoricalUsd(FEED_IDS, now - (now % 60) - DAY, 60),
+    getConnection()
+      .getMultipleAccountsInfo(PERP_MARKETS.map(({ marketId }) => getMarketPda(marketId, PERPS_PROGRAM)[0]))
+      .catch(() => []),
   ]);
 
-  return PERP_MARKETS.map(({ symbol, marketId }) => {
+  return PERP_MARKETS.map(({ symbol, marketId }, i) => {
     const feedId = PYTH_FEED_IDS[symbol];
     return {
       kind: "perp",
@@ -60,7 +83,7 @@ async function perpCards(now: number): Promise<PerpCard[]> {
       marketId,
       sparkline: history.flatMap((h) => (h?.[feedId] === undefined ? [] : [h[feedId]])),
       open24hUsd: open24h?.[feedId] ?? null,
-      sentimentPct: MOCK_PERP_SENTIMENT_LONG_PCT[symbol],
+      sentimentPct: longSwipePct(marketInfos[i]?.data) ?? MOCK_PERP_SENTIMENT_LONG_PCT[symbol],
     };
   });
 }

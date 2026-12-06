@@ -122,6 +122,14 @@ pub mod flick_perps {
         Ok(())
     }
 
+    /// Toggles emergency pause on a perpetual market (blocks new opens; closes and liquidations remain active).
+    ///
+    /// - **Who can call:** `pool.authority` only.
+    pub fn set_market_paused(ctx: Context<SetMarketPaused>, paused: bool) -> Result<()> {
+        ctx.accounts.market.paused = paused;
+        Ok(())
+    }
+
     /// Permissionless funding crank updating `market.cumulative_funding_long`
     /// using Pyth index price and OI-skewed mark price (Ackerer et al. 2026).
     ///
@@ -163,7 +171,20 @@ pub mod flick_perps {
         let pyth = read_pyth_price(&ctx.accounts.pyth_price, &market.pyth_feed_id, now)?;
         accrue_funding_inner(market_key, market, pyth.price, now)?;
 
-        let size_notional = collateral
+        let gross_notional = collateral
+            .checked_mul(leverage as u64)
+            .ok_or(FlickPerpsError::MathOverflow)?;
+
+        // Fee rounds UP against trader and stays in the shared pool.
+        let open_fee = compute_fee_ceil(gross_notional, pool.fee_bps)?;
+        let net_collateral = collateral
+            .checked_sub(open_fee)
+            .ok_or(FlickPerpsError::ZeroCollateral)?;
+        require!(net_collateral > 0, FlickPerpsError::ZeroCollateral);
+
+        // Size notional from net_collateral so effective leverage is strictly == leverage (<= 10x)
+        // and entry liquidation price matches the SDK/UI formula exactly.
+        let size_notional = net_collateral
             .checked_mul(leverage as u64)
             .ok_or(FlickPerpsError::MathOverflow)?;
 
@@ -180,17 +201,29 @@ pub mod flick_perps {
             market.max_oi_bps_of_tvl,
         )?;
 
-        // Fee rounds UP against trader and stays in the shared pool.
-        let open_fee = compute_fee_ceil(size_notional, pool.fee_bps)?;
-        let net_collateral = collateral
-            .checked_sub(open_fee)
-            .ok_or(FlickPerpsError::ZeroCollateral)?;
         let mm = compute_maintenance_margin_ceil(size_notional, market.maintenance_margin_bps)?;
         require!(net_collateral > mm, FlickPerpsError::ZeroCollateral);
 
-        // Execute at current OI-skewed mark price.
+        // Execute at post-open OI-skewed mark price so trader pays their own price impact
+        // (prevents self-skew round-trip profit extraction).
+        let post_long_oi = if is_long {
+            market
+                .long_oi
+                .checked_add(size_notional)
+                .ok_or(FlickPerpsError::MathOverflow)?
+        } else {
+            market.long_oi
+        };
+        let post_short_oi = if is_long {
+            market.short_oi
+        } else {
+            market
+                .short_oi
+                .checked_add(size_notional)
+                .ok_or(FlickPerpsError::MathOverflow)?
+        };
         let entry_price =
-            compute_mark_price(pyth.price, market.long_oi, market.short_oi, market.skew_scale)?;
+            compute_mark_price(pyth.price, post_long_oi, post_short_oi, market.skew_scale)?;
 
         // Pull gross collateral from trader into pool vault.
         token::transfer(
@@ -275,8 +308,19 @@ pub mod flick_perps {
         let pyth = read_pyth_price(&ctx.accounts.pyth_price, &market.pyth_feed_id, now)?;
         accrue_funding_inner(market_key, market, pyth.price, now)?;
 
+        // Execute exit at post-close OI so closing a large position never profits from its own skew.
+        let post_long_oi = if position.is_long {
+            market.long_oi.saturating_sub(position.size_notional)
+        } else {
+            market.long_oi
+        };
+        let post_short_oi = if position.is_long {
+            market.short_oi
+        } else {
+            market.short_oi.saturating_sub(position.size_notional)
+        };
         let exit_price =
-            compute_mark_price(pyth.price, market.long_oi, market.short_oi, market.skew_scale)?;
+            compute_mark_price(pyth.price, post_long_oi, post_short_oi, market.skew_scale)?;
         let pnl = compute_pnl_pool_favored(
             position.size_notional,
             position.entry_price,
@@ -300,22 +344,28 @@ pub mod flick_perps {
             .checked_sub(close_fee as i128)
             .ok_or(FlickPerpsError::MathOverflow)?;
 
-        let payout: u64 = if equity > 0 {
+        // Cap payout at (position.collateral + pool.total_liquidity) so winning traders can
+        // always exit and never drain other traders' locked margin.
+        let max_solvent_payout = position
+            .collateral
+            .checked_add(pool.total_liquidity)
+            .ok_or(FlickPerpsError::MathOverflow)?;
+        let raw_payout: u64 = if equity > 0 {
             u64::try_from(equity).map_err(|_| error!(FlickPerpsError::MathOverflow))?
         } else {
             0
         };
+        let payout: u64 = raw_payout.min(max_solvent_payout);
 
-        // Update pool TVL by net delta (pool gains when trader loses, pays when trader wins).
+        // Update pool TVL by net delta (pool gains when trader loses, pays up to TVL when trader wins).
         let pool_delta: i128 = (position.collateral as i128)
             .checked_sub(payout as i128)
             .ok_or(FlickPerpsError::MathOverflow)?;
         let new_tvl = (pool.total_liquidity as i128)
             .checked_add(pool_delta)
             .ok_or(FlickPerpsError::MathOverflow)?;
-        require!(new_tvl >= 0, FlickPerpsError::InsufficientPoolLiquidity);
         pool.total_liquidity =
-            u64::try_from(new_tvl).map_err(|_| error!(FlickPerpsError::MathOverflow))?;
+            u64::try_from(new_tvl.max(0)).map_err(|_| error!(FlickPerpsError::MathOverflow))?;
         pool.cumulative_fees = pool
             .cumulative_fees
             .checked_add(close_fee)
@@ -381,8 +431,8 @@ pub mod flick_perps {
         let pyth = read_pyth_price(&ctx.accounts.pyth_price, &market.pyth_feed_id, now)?;
         accrue_funding_inner(market_key, market, pyth.price, now)?;
 
-        let mark_price =
-            compute_mark_price(pyth.price, market.long_oi, market.short_oi, market.skew_scale)?;
+        // Liquidate on pure Pyth index price (not OI-skewed mark) to prevent skew-hunting liquidations.
+        let mark_price = pyth.price;
         let pnl = compute_pnl_pool_favored(
             position.size_notional,
             position.entry_price,
@@ -412,7 +462,7 @@ pub mod flick_perps {
         let reward = if equity > 0 {
             let eq_u64 =
                 u64::try_from(equity).map_err(|_| error!(FlickPerpsError::MathOverflow))?;
-            target_reward.min(eq_u64)
+            target_reward.min(eq_u64).min(position.collateral)
         } else {
             0
         };
@@ -578,6 +628,25 @@ pub struct CreateMarket<'info> {
 }
 
 #[derive(Accounts)]
+pub struct SetMarketPaused<'info> {
+    pub authority: Signer<'info>,
+
+    #[account(
+        seeds = [POOL_SEED],
+        bump = pool.bump,
+        constraint = pool.authority == authority.key() @ FlickPerpsError::Unauthorized,
+    )]
+    pub pool: Account<'info, Pool>,
+
+    #[account(
+        mut,
+        seeds = [MARKET_SEED, &market.market_id.to_le_bytes()],
+        bump = market.bump,
+    )]
+    pub market: Account<'info, Market>,
+}
+
+#[derive(Accounts)]
 pub struct AccrueFunding<'info> {
     #[account(
         mut,
@@ -627,6 +696,7 @@ pub struct OpenPosition<'info> {
 
     #[account(
         mut,
+        constraint = trader_token.key() != vault.key() @ FlickPerpsError::Unauthorized,
         constraint = trader_token.mint == pool.collateral_mint @ FlickPerpsError::Unauthorized,
         constraint = trader_token.owner == trader.key() @ FlickPerpsError::Unauthorized,
     )]
@@ -664,6 +734,7 @@ pub struct ClosePosition<'info> {
         seeds = [POSITION_SEED, market.key().as_ref(), trader.key().as_ref()],
         bump = position.bump,
         constraint = position.owner == trader.key() @ FlickPerpsError::Unauthorized,
+        constraint = position.market == market.key() @ FlickPerpsError::Unauthorized,
     )]
     pub position: Account<'info, Position>,
 
@@ -675,6 +746,7 @@ pub struct ClosePosition<'info> {
 
     #[account(
         mut,
+        constraint = trader_token.key() != vault.key() @ FlickPerpsError::Unauthorized,
         constraint = trader_token.mint == pool.collateral_mint @ FlickPerpsError::Unauthorized,
         constraint = trader_token.owner == trader.key() @ FlickPerpsError::Unauthorized,
     )]
@@ -710,6 +782,7 @@ pub struct Liquidate<'info> {
         close = liquidator,
         seeds = [POSITION_SEED, market.key().as_ref(), position.owner.as_ref()],
         bump = position.bump,
+        constraint = position.market == market.key() @ FlickPerpsError::Unauthorized,
     )]
     pub position: Account<'info, Position>,
 
@@ -721,6 +794,7 @@ pub struct Liquidate<'info> {
 
     #[account(
         mut,
+        constraint = liquidator_token.key() != vault.key() @ FlickPerpsError::Unauthorized,
         constraint = liquidator_token.mint == pool.collateral_mint @ FlickPerpsError::Unauthorized,
     )]
     pub liquidator_token: Account<'info, TokenAccount>,
