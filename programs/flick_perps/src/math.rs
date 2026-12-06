@@ -1,0 +1,377 @@
+//! Pure fixed-point math for `flick_perps`.
+//!
+//! All arithmetic is checked integer math (`u128`/`i128`). Zero floats.
+//! Every rounding operation favors the shared pool over the trader:
+//! - fees round UP
+//! - trader profits round DOWN; trader losses round UP
+//! - funding owed by trader rounds UP; funding received by trader rounds DOWN
+//! - maintenance margin rounds UP
+//!
+//! Theoretical grounding:
+//! - Funding rate: Ackerer, Hugonnier, Jermann (2026), arXiv:2310.11771
+//! - Mark-index anchoring & deviation bounds: He, Manela, Ross, von Wachter (2022/2026), arXiv:2212.06888
+//! - Shared-pool LVR & OI caps: Milionis et al. (2022/2026), arXiv:2208.06046
+
+use anchor_lang::prelude::*;
+
+use crate::errors::FlickPerpsError;
+
+/// Fixed-point price and USDC precision (1e6).
+pub const PRICE_PRECISION: u128 = 1_000_000;
+
+/// Fixed-point funding accumulator precision (1e12) for high-resolution hourly accrual.
+pub const FUNDING_PRECISION: i128 = 1_000_000_000_000;
+
+/// Basis points denominator (10_000 bps = 100%).
+pub const BPS_DENOMINATOR: u128 = 10_000;
+
+/// Seconds per funding interval (1 hour = 3600s).
+pub const FUNDING_INTERVAL_SECS: i128 = 3_600;
+
+/// Maximum permitted leverage (non-negotiable spec requirement: 10x).
+pub const MAX_LEVERAGE: u8 = 10;
+
+/// Maximum funding rate cap per hour in basis points (50 bps/hr = 0.50%/hr)
+/// to bound extreme skew spikes (He et al. trading-cost deviation bounds).
+pub const MAX_FUNDING_RATE_BPS_PER_HOUR: i128 = 50;
+
+/// Maximum virtual mark-price skew premium/discount in bps (500 bps = 5%).
+pub const MAX_SKEW_BPS: i128 = 500;
+
+/// Integer ceiling division: `ceil(num / den)` for unsigned values.
+pub fn ceil_div_u128(num: u128, den: u128) -> Result<u128> {
+    require!(den > 0, FlickPerpsError::MathOverflow);
+    if num == 0 {
+        return Ok(0);
+    }
+    let adjusted = num
+        .checked_add(den.checked_sub(1).ok_or(FlickPerpsError::MathOverflow)?)
+        .ok_or(FlickPerpsError::MathOverflow)?;
+    adjusted
+        .checked_div(den)
+        .ok_or_else(|| error!(FlickPerpsError::MathOverflow))
+}
+
+/// Computes trading fee rounded UP (against trader, in favor of pool).
+pub fn compute_fee_ceil(notional: u64, fee_bps: u16) -> Result<u64> {
+    let num = (notional as u128)
+        .checked_mul(fee_bps as u128)
+        .ok_or(FlickPerpsError::MathOverflow)?;
+    let fee = ceil_div_u128(num, BPS_DENOMINATOR)?;
+    u64::try_from(fee).map_err(|_| error!(FlickPerpsError::MathOverflow))
+}
+
+/// Computes maintenance margin rounded UP (favors pool solvency).
+pub fn compute_maintenance_margin_ceil(notional: u64, maintenance_margin_bps: u16) -> Result<u64> {
+    let num = (notional as u128)
+        .checked_mul(maintenance_margin_bps as u128)
+        .ok_or(FlickPerpsError::MathOverflow)?;
+    let mm = ceil_div_u128(num, BPS_DENOMINATOR)?;
+    u64::try_from(mm).map_err(|_| error!(FlickPerpsError::MathOverflow))
+}
+
+/// Computes the virtual perp mark price from Pyth index price and pool OI skew:
+/// `P_perp = P_index * (1 + clamp((long_oi - short_oi) / skew_scale, -5%, +5%))`
+///
+/// When `long_oi > short_oi`, `P_perp > P_index`, driving positive funding (longs pay shorts)
+/// per Ackerer, Hugonnier, Jermann (2026) so the pool's directional exposure mean-reverts.
+pub fn compute_mark_price(
+    index_price: u64,
+    long_oi: u64,
+    short_oi: u64,
+    skew_scale: u64,
+) -> Result<u64> {
+    if skew_scale == 0 {
+        return Ok(index_price);
+    }
+    let skew = (long_oi as i128)
+        .checked_sub(short_oi as i128)
+        .ok_or(FlickPerpsError::MathOverflow)?;
+    let raw_skew_bps = skew
+        .checked_mul(BPS_DENOMINATOR as i128)
+        .ok_or(FlickPerpsError::MathOverflow)?
+        .checked_div(skew_scale as i128)
+        .ok_or(FlickPerpsError::MathOverflow)?;
+    let clamped_skew_bps = raw_skew_bps.clamp(-MAX_SKEW_BPS, MAX_SKEW_BPS);
+
+    let multiplier = (BPS_DENOMINATOR as i128)
+        .checked_add(clamped_skew_bps)
+        .ok_or(FlickPerpsError::MathOverflow)?;
+    let mark = (index_price as i128)
+        .checked_mul(multiplier)
+        .ok_or(FlickPerpsError::MathOverflow)?
+        .checked_div(BPS_DENOMINATOR as i128)
+        .ok_or(FlickPerpsError::MathOverflow)?;
+
+    u64::try_from(mark).map_err(|_| error!(FlickPerpsError::MathOverflow))
+}
+
+/// Computes the incremental funding index delta over `dt_secs` per Ackerer et al. (2026):
+/// `funding_rate_per_hour = clamp(kappa * (P_perp - P_index) / P_index, -MAX, +MAX)`
+/// `delta_cumulative_funding = funding_rate_per_hour * dt_secs / 3600` (scaled by `FUNDING_PRECISION`).
+///
+/// Positive delta means longs pay shorts; negative delta means shorts pay longs.
+pub fn compute_funding_delta(
+    index_price: u64,
+    mark_price: u64,
+    kappa_bps_per_hour: u64,
+    dt_secs: i64,
+) -> Result<i128> {
+    if dt_secs <= 0 || index_price == 0 {
+        return Ok(0);
+    }
+    let price_diff = (mark_price as i128)
+        .checked_sub(index_price as i128)
+        .ok_or(FlickPerpsError::MathOverflow)?;
+
+    // premium_1e12 = (P_perp - P_index) * 1e12 / P_index
+    let premium_1e12 = price_diff
+        .checked_mul(FUNDING_PRECISION)
+        .ok_or(FlickPerpsError::MathOverflow)?
+        .checked_div(index_price as i128)
+        .ok_or(FlickPerpsError::MathOverflow)?;
+
+    // rate_per_hour_1e12 = premium_1e12 * kappa_bps_per_hour / 10_000
+    let raw_rate_1e12 = premium_1e12
+        .checked_mul(kappa_bps_per_hour as i128)
+        .ok_or(FlickPerpsError::MathOverflow)?
+        .checked_div(BPS_DENOMINATOR as i128)
+        .ok_or(FlickPerpsError::MathOverflow)?;
+
+    // Clamp hourly rate to [-MAX_FUNDING_RATE_BPS_PER_HOUR, +MAX_FUNDING_RATE_BPS_PER_HOUR]
+    let max_rate_1e12 = MAX_FUNDING_RATE_BPS_PER_HOUR
+        .checked_mul(FUNDING_PRECISION)
+        .ok_or(FlickPerpsError::MathOverflow)?
+        .checked_div(BPS_DENOMINATOR as i128)
+        .ok_or(FlickPerpsError::MathOverflow)?;
+    let clamped_rate_1e12 = raw_rate_1e12.clamp(-max_rate_1e12, max_rate_1e12);
+
+    // delta = clamped_rate_1e12 * dt_secs / 3600
+    clamped_rate_1e12
+        .checked_mul(dt_secs as i128)
+        .ok_or(FlickPerpsError::MathOverflow)?
+        .checked_div(FUNDING_INTERVAL_SECS)
+        .ok_or_else(|| error!(FlickPerpsError::MathOverflow))
+}
+
+/// Computes signed funding payment for a position (positive = trader OWES pool,
+/// negative = pool owes trader). Rounds in favor of the pool (up when owed, down when received).
+pub fn compute_position_funding_payment(
+    size_notional: u64,
+    is_long: bool,
+    cumulative_funding_long: i128,
+    entry_funding: i128,
+) -> Result<i128> {
+    let funding_diff = cumulative_funding_long
+        .checked_sub(entry_funding)
+        .ok_or(FlickPerpsError::MathOverflow)?;
+    let signed_diff = if is_long {
+        funding_diff
+    } else {
+        funding_diff
+            .checked_neg()
+            .ok_or(FlickPerpsError::MathOverflow)?
+    };
+
+    let num = (size_notional as i128)
+        .checked_mul(signed_diff)
+        .ok_or(FlickPerpsError::MathOverflow)?;
+
+    if num >= 0 {
+        // Trader owes pool -> round UP (ceil)
+        let payment = ceil_div_u128(num as u128, FUNDING_PRECISION as u128)?;
+        i128::try_from(payment).map_err(|_| error!(FlickPerpsError::MathOverflow))
+    } else {
+        // Pool owes trader -> round DOWN in magnitude (truncation toward zero)
+        Ok(num / FUNDING_PRECISION)
+    }
+}
+
+/// Computes directional PnL in USDC (1e6) for a position:
+/// `pnl = size_notional * (exit_price - entry_price) / entry_price` (long)
+/// `pnl = size_notional * (entry_price - exit_price) / entry_price` (short)
+///
+/// Rounds against the trader (profit rounds DOWN, loss rounds UP in magnitude).
+pub fn compute_pnl_pool_favored(
+    size_notional: u64,
+    entry_price: u64,
+    exit_price: u64,
+    is_long: bool,
+) -> Result<i128> {
+    require!(entry_price > 0, FlickPerpsError::InvalidOraclePrice);
+
+    let price_delta = if is_long {
+        (exit_price as i128)
+            .checked_sub(entry_price as i128)
+            .ok_or(FlickPerpsError::MathOverflow)?
+    } else {
+        (entry_price as i128)
+            .checked_sub(exit_price as i128)
+            .ok_or(FlickPerpsError::MathOverflow)?
+    };
+
+    let num = (size_notional as i128)
+        .checked_mul(price_delta)
+        .ok_or(FlickPerpsError::MathOverflow)?;
+
+    if num >= 0 {
+        // Profit: round DOWN (floor toward zero)
+        Ok(num / (entry_price as i128))
+    } else {
+        // Loss: round UP in magnitude (away from zero, favors pool)
+        let abs_loss = ceil_div_u128((-num) as u128, entry_price as u128)?;
+        let loss_i128 =
+            i128::try_from(abs_loss).map_err(|_| error!(FlickPerpsError::MathOverflow))?;
+        loss_i128
+            .checked_neg()
+            .ok_or_else(|| error!(FlickPerpsError::MathOverflow))
+    }
+}
+
+/// Checks whether adding `additional_notional` to `current_side_oi` stays within
+/// the market's LVR open-interest cap (`pool_tvl * max_oi_bps_of_tvl / 10_000`).
+pub fn check_oi_cap(
+    current_side_oi: u64,
+    additional_notional: u64,
+    pool_tvl: u64,
+    max_oi_bps_of_tvl: u16,
+) -> Result<()> {
+    let max_oi = (pool_tvl as u128)
+        .checked_mul(max_oi_bps_of_tvl as u128)
+        .ok_or(FlickPerpsError::MathOverflow)?
+        .checked_div(BPS_DENOMINATOR)
+        .ok_or(FlickPerpsError::MathOverflow)?;
+    let new_oi = (current_side_oi as u128)
+        .checked_add(additional_notional as u128)
+        .ok_or(FlickPerpsError::MathOverflow)?;
+    require!(new_oi <= max_oi, FlickPerpsError::OpenInterestCapExceeded);
+    Ok(())
+}
+
+/// Computes the exact liquidation price (in 1e6 USD) at entry (ignoring accrued funding):
+/// Equity hits maintenance margin when `collateral + pnl = size_notional * mm_bps / 10_000`.
+/// For long:  `P_liq = P_entry * (1 - (1/L - mm))`
+/// For short: `P_liq = P_entry * (1 + (1/L - mm))`
+/// Rounded against the trader (slightly higher for longs, slightly lower for shorts).
+pub fn compute_liquidation_price(
+    entry_price: u64,
+    leverage: u8,
+    maintenance_margin_bps: u16,
+    is_long: bool,
+) -> Result<u64> {
+    require!(
+        leverage >= 1 && leverage <= MAX_LEVERAGE,
+        FlickPerpsError::InvalidLeverage
+    );
+    let initial_margin_bps = BPS_DENOMINATOR
+        .checked_div(leverage as u128)
+        .ok_or(FlickPerpsError::MathOverflow)?;
+    let buffer_bps = initial_margin_bps
+        .checked_sub(maintenance_margin_bps as u128)
+        .unwrap_or(0);
+
+    let p = entry_price as u128;
+    let liq = if is_long {
+        let factor = BPS_DENOMINATOR
+            .checked_sub(buffer_bps)
+            .ok_or(FlickPerpsError::MathOverflow)?;
+        // Round UP for long (more conservative)
+        ceil_div_u128(
+            p.checked_mul(factor).ok_or(FlickPerpsError::MathOverflow)?,
+            BPS_DENOMINATOR,
+        )?
+    } else {
+        let factor = BPS_DENOMINATOR
+            .checked_add(buffer_bps)
+            .ok_or(FlickPerpsError::MathOverflow)?;
+        // Round DOWN for short (more conservative)
+        p.checked_mul(factor)
+            .ok_or(FlickPerpsError::MathOverflow)?
+            .checked_div(BPS_DENOMINATOR)
+            .ok_or(FlickPerpsError::MathOverflow)?
+    };
+
+    u64::try_from(liq).map_err(|_| error!(FlickPerpsError::MathOverflow))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fee_rounds_up_against_trader() {
+        // 10 bps of 1 micro-USDC -> 0.001 micro-USDC -> rounds up to 1
+        assert_eq!(compute_fee_ceil(1, 10).unwrap(), 1);
+        // 10 bps of $50 (50_000_000) -> exact $0.05 (50_000)
+        assert_eq!(compute_fee_ceil(50_000_000, 10).unwrap(), 50_000);
+    }
+
+    #[test]
+    fn ackerer_funding_formula_matches_paper() {
+        // Index = $100 (100_000_000), Mark = $101 (101_000_000) -> 1% premium
+        // kappa = 125 bps/hr (0.0125/hr), dt = 3600s (1 hour)
+        // Expected funding rate = 0.0125 * 0.01 = 0.000125 (1.25 bps/hr)
+        // Scaled by 1e12: 125_000_000
+        let delta = compute_funding_delta(100_000_000, 101_000_000, 125, 3_600).unwrap();
+        assert_eq!(delta, 125_000_000);
+
+        // On $10,000 notional (10_000_000_000), long pays $1.25 (1_250_000)
+        let long_pay = compute_position_funding_payment(10_000_000_000, true, delta, 0).unwrap();
+        assert_eq!(long_pay, 1_250_000);
+        let short_pay = compute_position_funding_payment(10_000_000_000, false, delta, 0).unwrap();
+        assert_eq!(short_pay, -1_250_000);
+    }
+
+    #[test]
+    fn pnl_rounds_in_pool_favor() {
+        // Long $100 notional at $3 -> exit $4 (+33.3333...%) -> profit rounds DOWN
+        let profit = compute_pnl_pool_favored(100_000_000, 3_000_000, 4_000_000, true).unwrap();
+        assert_eq!(profit, 33_333_333);
+
+        // Long $100 notional at $3 -> exit $2 (-33.3333...%) -> loss rounds UP in magnitude
+        let loss = compute_pnl_pool_favored(100_000_000, 3_000_000, 2_000_000, true).unwrap();
+        assert_eq!(loss, -33_333_334);
+    }
+
+    #[test]
+    fn liquidation_price_matches_worked_example() {
+        // SOL = $200, 5x leverage (20% initial margin), 5% maintenance margin (500 bps)
+        // Buffer = 20% - 5% = 15%
+        // Long liq = $200 * 0.85 = $170.00
+        // Short liq = $200 * 1.15 = $230.00
+        assert_eq!(
+            compute_liquidation_price(200_000_000, 5, 500, true).unwrap(),
+            170_000_000
+        );
+        assert_eq!(
+            compute_liquidation_price(200_000_000, 5, 500, false).unwrap(),
+            230_000_000
+        );
+
+        // 10x leverage (10% initial margin), 5% MM -> buffer = 5%
+        // Long liq = $200 * 0.95 = $190.00
+        assert_eq!(
+            compute_liquidation_price(200_000_000, 10, 500, true).unwrap(),
+            190_000_000
+        );
+    }
+
+    #[test]
+    fn lvr_oi_cap_blocks_excess_exposure() {
+        // Pool TVL = $100,000, max OI = 50% ($50,000)
+        assert!(check_oi_cap(40_000_000_000, 10_000_000_000, 100_000_000_000, 5_000).is_ok());
+        assert!(check_oi_cap(40_000_000_000, 10_000_000_001, 100_000_000_000, 5_000).is_err());
+    }
+
+    #[test]
+    fn mark_price_skews_and_clamps() {
+        // Index = $100, long_oi = 10k, short_oi = 0, skew_scale = 1M -> +1% = $101
+        let mark = compute_mark_price(100_000_000, 10_000_000_000, 0, 1_000_000_000_000).unwrap();
+        assert_eq!(mark, 101_000_000);
+
+        // Huge skew clamps at +5% ($105)
+        let clamped =
+            compute_mark_price(100_000_000, 500_000_000_000, 0, 1_000_000_000_000).unwrap();
+        assert_eq!(clamped, 105_000_000);
+    }
+}
