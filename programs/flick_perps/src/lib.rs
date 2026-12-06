@@ -240,6 +240,7 @@ pub mod flick_perps {
         update_risk(risk, pyth.price, now);
 
         let mut existing = position.size_notional > 0;
+        let mut flipped_from_opened_at: Option<i64> = None;
         if existing {
             // A recycled PDA always belongs to this trader and market (seeds), but be explicit.
             require!(
@@ -250,6 +251,7 @@ pub mod flick_perps {
 
         // Opposite side: settle the old position in full first.
         if existing && position.is_long != is_long {
+            flipped_from_opened_at = Some(position.opened_at);
             let full_notional = position.size_notional;
             let full_collateral = position.collateral;
             let s = settle_portion(
@@ -399,6 +401,28 @@ pub mod flick_perps {
             // Effective leverage of the combined position, rounded up and kept in 1..=10.
             let lev = (total_notional as u128 + total_collateral as u128 - 1) / total_collateral as u128;
             position.leverage = (lev as u8).clamp(1, MAX_LEVERAGE);
+
+            // Prevent adding OI to an already-underwater/liquidatable position.
+            let combined_pnl = compute_pnl_pool_favored(
+                position.size_notional,
+                position.entry_price,
+                pyth.price,
+                position.is_long,
+            )?;
+            let combined_funding = compute_position_funding_payment(
+                position.size_notional,
+                position.is_long,
+                market.cumulative_funding_long,
+                position.entry_funding,
+            )?;
+            let combined_equity = (position.collateral as i128)
+                .checked_add(combined_pnl)
+                .and_then(|v| v.checked_sub(combined_funding))
+                .ok_or(FlickPerpsError::MathOverflow)?;
+            require!(
+                combined_equity > mm as i128,
+                FlickPerpsError::PositionWouldBeUnhealthy
+            );
         } else {
             position.owner = trader_key;
             position.market = market_key;
@@ -408,7 +432,11 @@ pub mod flick_perps {
             position.leverage = leverage;
             position.entry_price = fill_price;
             position.entry_funding = market.cumulative_funding_long;
-            position.opened_at = now;
+            // Strictly advance opened_at on same-second flip so any prior opposite-side TriggerOrder is void.
+            position.opened_at = match flipped_from_opened_at {
+                Some(prev) => now.max(prev.saturating_add(1)),
+                None => now,
+            };
             position.bump = ctx.bumps.position;
         }
 
@@ -519,6 +547,10 @@ pub mod flick_perps {
 
         position.size_notional = position.size_notional - close_notional;
         position.collateral = position.collateral - close_collateral;
+        require!(
+            position.collateral >= MIN_COLLATERAL,
+            FlickPerpsError::ZeroCollateral
+        );
 
         // The remainder must still be healthy at the index price.
         let rem_pnl = compute_pnl_pool_favored(
