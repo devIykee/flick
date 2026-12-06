@@ -26,8 +26,9 @@
 
 | Flow | Verified On-Chain Transaction (Devnet) |
 | --- | --- |
-| `flick_perps` Audit #6 Upgrade | [`66obPA...DSdq`](https://explorer.solana.com/tx/66obPA9nyugMk4NPexqVE85pQvmJbHvMPVZJskCECo6eZ7Yn2N3dSnrP1a7YQStKP2cnFVVytGaYwkHu6Ps2DSdq?cluster=devnet) |
-| `flick_resolver` Audit #6 Upgrade | [`2mR3tp...aJQm`](https://explorer.solana.com/tx/2mR3tpfPBYHPXpJUdHTyCSFEkk3vDJ97obFMLYrsfBDED6X7MdbkFaSXKpT3x3JC8Natca6S1k1A1asphnEmaJQm?cluster=devnet) |
+| `flick_perps` Audit #7 Upgrade (Netting, Vol-Scaled OI, Insurance, Partial Close, TP/SL) | [`3YqjNx...AoE1D`](https://explorer.solana.com/tx/3YqjNxDRHDuUNs4BSNsZVS1vHirhF5Mi6UsuYJY4EJB5vVARKSFeEt65KVUyuw1tnaNQnkCKq1jXPQ5yrGnAoE1D?cluster=devnet) |
+| `flick_perps` `Insurance` + `MarketRisk` (SOL/BTC/ETH) Initialization | [`3peqYx...dLvZu`](https://explorer.solana.com/tx/3peqYxnDSJ4BCL6TMiJL51kryEpPQ5Bh3MF8GScRvzCBTQShmjwPjQJgL5zD4o2rpPuY3QRkL6T842NkkTtdLvZu?cluster=devnet) |
+| `flick_resolver` Upgrade (`[expiry_ts, expiry_ts + 2s]` Pinned Window) | [`3bXkCL...B433T`](https://explorer.solana.com/tx/3bXkCLxLKW6r91jn5ULhXiEYrrB1xWWdtSosGp1ZLdpuBo6uuWRa7KfNQMuJFWA1NsTZhyenSyLdkJzixZ2B433T?cluster=devnet) |
 | Trustless Pyth-Governed `$PREDICT` pm-AMM Creation (`create_pyth_market`, 0 human key) | [`442epY...FL4`](https://explorer.solana.com/tx/442epYtJVzFHv2LrLifgkaXC3rzmxv2RB4vKTLvcC38Zn8wsKG1Ww4m8VbBeVCU251hKRTKykNtEeQcLhoSTLFL4?cluster=devnet) |
 | Permissionless Pyth CPI Resolution (`resolve_with_pyth` on `D2fFxL...FwXCA`) | [`3y6LLm...fFr6`](https://explorer.solana.com/tx/3y6LLmo3SxAyKDSxvPwSezHFESC32qYjJfnSyZckyiSXGosFdupctGyVb9aKrk9i7nWj8RB8K3VdgnhuV6eBfFr6?cluster=devnet) |
 | `$PREDICT` pm-AMM Claim Winnings (`1 YES = 1 USDC`) | [`2pCjrQ...tXGE`](https://explorer.solana.com/tx/2pCjrQVEHkomhoxtvHJCKL4hkNu6PjEtdhFkz6sddXMhR82kkP5J2s1dxFwuncQhXre6Y8rCK53Nbk2LqVZ7tXGE?cluster=devnet) |
@@ -39,7 +40,6 @@
 ## Mocks
 
 - None in the core trading loop. Every perp swipe executes a real Solana devnet transaction against `flick_perps`; every prediction swipe executes a real Solana devnet swap against `$PREDICT` pm-AMM. No simulated signatures or confirmations; every toast reflects a real RPC result.
-- Still seeded in the feed (`// MOCK` in `apps/web/src/app/api/feed/route.ts`): perp sentiment only until a market's first swipe, prediction sentiment, and the shape of prediction sparklines.
 - Mocked in the feed (tagged `// MOCK` in `apps/web/src/app/api/feed/route.ts`): fallback perp sentiment only when on-chain `long_count + short_count == 0`, prediction card sentiment, and the historical shape of prediction sparklines (which terminate at the real on-chain probability). Everything else on a card is real: on-chain Pyth prices, Hermes 24h perp history, on-chain perp swipe counters, pm-AMM market names, expiries, and reserve-derived probabilities.
 
 ## Known Limitations
