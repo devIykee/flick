@@ -53,12 +53,18 @@ flowchart TB
 
 ## Components
 
-> Build status (`apps/web`): full iOS PWA feed, swipe physics, size & positions sheets, onboarding on embedded wallet, 3-step tutorial, and atomic SOL+USDC `/api/faucet` are live. Next wiring step: connect swipe commit & positions rows to `apps/web/src/lib/flick.ts` (`executePerpSwipe`, `executePredictionSwipe`, `fetchOpenPerpPositions`, `fetchOpenPredictionPositions`).
+> Build status (`apps/web`): complete. Feed, swipe physics, sheets, onboarding on the embedded wallet, tutorial, faucet, and real devnet trading through `apps/web/src/lib/flick.ts`.
+
+### Trading (`apps/web`)
+
+- A committed left/right swipe calls `useTrader().trade` (`hooks/use-trader.ts`) and returns at once; the feed never waits. Perps: `executePerpSwipe` with the card's `marketId` and `PYTH_PRICE_ACCOUNTS[symbol]`. Predictions: `quoteMinOutputMicro` (`lib/prediction-quote.ts`) prices the swap on the accrued curve (stored reserves scaled by `L_now / L_last_accrual`, 2% fee off the USDC in), minus 1% slippage, then `executePredictionSwipe`. Verified against a simulated devnet swap: quote 15,921,693 vs executed 15,921,630.
+- Positions (`hooks/use-positions.ts`, polled every 10s and after each confirmed tx): perps via `fetchOpenPerpPositions`; predictions via `lib/prediction-positions.ts`, which reads only the markets in `/api/feed`'s `predictionMarkets`. `fetchOpenPredictionPositions` scans all ~10k accounts on the shared pm-AMM program and decoding them blocked the browser main thread for ~1s per poll.
+- `lib/buffer-polyfill.ts` adds `buffer` v6's BigInt methods to the `Buffer` Turbopack injects: Next's bundled copy lacks `writeBigUInt64LE`, which `buildOpenPositionIx` calls, so every perp swipe threw before sending.
 
 ### Data sources (`apps/web`)
 
 - **Live perp prices:** the browser calls `fetchPythPricesOnChain` (`@flick/sdk`) every second against `NEXT_PUBLIC_SOLANA_RPC_URL`. It reads Pyth's sponsored `PriceUpdateV2` accounts, the same accounts `flick_perps` checks, so "price paused" means the program would reject the trade. Devnet updates these accounts roughly every 30–35s, so perp cards spend part of each cycle paused.
-- **`GET /api/feed`** → `{ cards: FeedCard[], updatedAt }` (types in `apps/web/src/lib/feed-types.ts`, `force-dynamic` + `no-store`). A perp card for SOL, BTC, ETH, each followed by the live Flick pm-AMM market for that asset (unresolved, unexpired, collateral = Flick USDC mint).
+- **`GET /api/feed`** → `{ cards: FeedCard[], predictionMarkets: string[], updatedAt }` (types in `apps/web/src/lib/feed-types.ts`, `force-dynamic` + `no-store`). A perp card for SOL, BTC, ETH, each followed by the live Flick pm-AMM market for that asset (unresolved, unexpired, collateral = Flick USDC mint).
   - Perp cards: `marketId`, a 25-point hourly 24h sparkline and `open24hUsd` from Pyth Hermes history (needs `PYTH_API_KEY`, server-only; without it both are empty and the card hides them).
   - Prediction cards: `question` (market name), `expiryTs` (`end_ts`), `marketPda`, and `probYes` computed from the market's reserves with pm-AMM's math (`Φ((y−x)/L_eff)`, `L_eff = L₀·√(T−t)`).
   - **Mocked (`// MOCK` in source):** fallback perp sentiment only when on-chain `long_count + short_count == 0`, prediction card sentiment, and the shape of prediction sparklines (they end at the real probability).

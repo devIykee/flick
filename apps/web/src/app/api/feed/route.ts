@@ -94,9 +94,10 @@ function symbolRank(name: string): number {
   return i === -1 ? PERP_MARKETS.length : i;
 }
 
-async function predictionCards(now: number): Promise<PredictionCard[]> {
+async function predictions(now: number): Promise<{ cards: PredictionCard[]; allFlickMarkets: string[] }> {
   const client = await createReadOnlyPmAmmClient(getConnection(), PM_AMM_PROGRAM, USDC_MINT);
   const markets = await client.fetchAllMarkets();
+  const allFlickMarkets = markets.filter((m) => m.account.collateralMint.equals(USDC_MINT)).map((m) => m.publicKey.toBase58());
 
   // One market per perp asset, the deepest (largest L0), so every perp card gets its own
   // prediction. Markets with no liquidity cannot be priced or traded, so they never show.
@@ -115,7 +116,7 @@ async function predictionCards(now: number): Promise<PredictionCard[]> {
     }
   }
 
-  return [...best.entries()]
+  const cards: PredictionCard[] = [...best.entries()]
     .sort(([a], [b]) => a - b)
     .slice(0, MAX_PREDICTIONS)
     .map(([, { m, name, probYes }], i) => ({
@@ -130,6 +131,7 @@ async function predictionCards(now: number): Promise<PredictionCard[]> {
       sparkline: seededWalk(i + 7, probYes, SPARKLINE_POINTS),
       sentimentPct: MOCK_PREDICTION_SENTIMENT_YES_PCT[i] ?? 50,
     }));
+  return { cards, allFlickMarkets };
 }
 
 /**
@@ -138,19 +140,19 @@ async function predictionCards(now: number): Promise<PredictionCard[]> {
  */
 export async function GET(): Promise<Response> {
   const now = Math.floor(Date.now() / 1000);
-  const [perps, predictions] = await Promise.all([
+  const [perps, prediction] = await Promise.all([
     perpCards(now),
     // A pm-AMM read failure leaves a perps-only feed rather than no feed.
-    predictionCards(now).catch(() => [] as PredictionCard[]),
+    predictions(now).catch(() => ({ cards: [] as PredictionCard[], allFlickMarkets: [] as string[] })),
   ]);
 
   const cards: FeedCard[] = [];
-  for (let i = 0; i < Math.max(perps.length, predictions.length); i++) {
+  for (let i = 0; i < Math.max(perps.length, prediction.cards.length); i++) {
     const perp = perps[i];
-    const prediction = predictions[i];
+    const card = prediction.cards[i];
     if (perp) cards.push(perp);
-    if (prediction) cards.push(prediction);
+    if (card) cards.push(card);
   }
-  const body: FeedResponse = { cards, updatedAt: Date.now() };
+  const body: FeedResponse = { cards, predictionMarkets: prediction.allFlickMarkets, updatedAt: Date.now() };
   return Response.json(body, { headers: { "Cache-Control": "no-store" } });
 }

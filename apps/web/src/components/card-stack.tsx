@@ -47,8 +47,8 @@ export function CardStack({
   prices: Partial<Record<MarketSymbol, PythPriceSnapshot>>;
   sizeUsd: number;
   leverage: number;
-  /** A committed swipe on `card`. Trading hooks in here. */
-  onSwipe?: (card: FeedCardData, direction: SwipeDirection) => void;
+  /** A committed swipe on `card`. */
+  onSwipe: (card: FeedCardData, direction: SwipeDirection) => void;
   /** Long press or size line on the top card. */
   onOpenSize: (card: FeedCardData) => void;
   /** False while a sheet is up: arrow keys must not swipe the card underneath. */
@@ -88,7 +88,7 @@ export function CardStack({
       setExiting((prev) => [...prev, slot]);
       setIndex((i) => i + 1);
       if (tutorial) onTutorialDone();
-      onSwipe?.(slot.card, direction);
+      onSwipe(slot.card, direction);
     },
     [onSwipe, tutorial, onTutorialDone]
   );
