@@ -1,8 +1,10 @@
+import { Connection, PublicKey } from "@solana/web3.js";
 import {
   BPS_DENOMINATOR,
   MAX_ORACLE_AGE_SECS,
   MAX_ORACLE_CONF_BPS,
   PYTH_HERMES_URL,
+  PYTH_PRICE_ACCOUNTS,
 } from "./constants.js";
 
 /** Live Pyth oracle price snapshot with staleness and confidence gate status. */
@@ -150,3 +152,49 @@ export async function fetchPythPrices(
   }
   return out;
 }
+
+/**
+ * Reads live Pyth `PriceUpdateV2` accounts directly from Solana RPC (zero external HTTP deps)
+ * and evaluates each against the protocol's 30s staleness and 1% confidence gates.
+ *
+ * @param connection - Solana RPC connection (devnet or mainnet).
+ * @param accounts - Map of symbol -> Pyth `PriceUpdateV2` account public key.
+ * @returns Map of symbol -> `PythPriceSnapshot`.
+ */
+export async function fetchPythPricesOnChain<K extends string = keyof typeof PYTH_PRICE_ACCOUNTS>(
+  connection: Connection,
+  accounts: Record<K, PublicKey> = PYTH_PRICE_ACCOUNTS as unknown as Record<K, PublicKey>
+): Promise<Record<K, PythPriceSnapshot>> {
+  const keys = Object.keys(accounts) as K[];
+  const pubkeys = keys.map((k) => accounts[k]);
+  const infos = await connection.getMultipleAccountsInfo(pubkeys);
+  const nowSecs = Math.floor(Date.now() / 1000);
+  const out = {} as Record<K, PythPriceSnapshot>;
+
+  keys.forEach((sym, i) => {
+    const info = infos[i];
+    if (!info || info.data.length < 133 || info.data[40] !== 1) {
+      out[sym] = {
+        feedId: "",
+        priceUsd: 0,
+        price1e6: 0n,
+        confUsd: 0,
+        publishTime: 0,
+        isPaused: true,
+        pauseReason: "invalid",
+      };
+      return;
+    }
+    const d = info.data;
+    const m = 41;
+    const feedId = Buffer.from(d.subarray(m, m + 32)).toString("hex");
+    const rawPrice = d.readBigInt64LE(m + 32).toString();
+    const rawConf = d.readBigUInt64LE(m + 40).toString();
+    const expo = d.readInt32LE(m + 48);
+    const publishTime = Number(d.readBigInt64LE(m + 52));
+    out[sym] = evaluatePythPrice(feedId, rawPrice, rawConf, expo, publishTime, nowSecs);
+  });
+
+  return out;
+}
+

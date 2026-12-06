@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { Connection, PublicKey } from "@solana/web3.js";
+import { Connection } from "@solana/web3.js";
 import {
   DEVNET_USDC_MINT,
   PM_AMM_PROGRAM_ID,
   PYTH_FEED_IDS,
   createReadOnlyPmAmmClient,
-  fetchPythPrices,
+  fetchPythPricesOnChain,
 } from "@flick/sdk";
 
 /** Unified card shape consumed by the vertical swipe feed. */
@@ -57,15 +57,13 @@ function buildAnchoredSparkline(current: number, seed: number): number[] {
  */
 export async function GET() {
   try {
-    const pyth = await fetchPythPrices([
-      PYTH_FEED_IDS.SOL,
-      PYTH_FEED_IDS.BTC,
-      PYTH_FEED_IDS.ETH,
-    ]);
+    const rpcUrl = process.env.NEXT_PUBLIC_SOLANA_RPC_URL || DEFAULT_DEVNET_RPC;
+    const connection = new Connection(rpcUrl, "confirmed");
+    const pyth = await fetchPythPricesOnChain(connection);
 
-    const sol = pyth[PYTH_FEED_IDS.SOL];
-    const btc = pyth[PYTH_FEED_IDS.BTC];
-    const eth = pyth[PYTH_FEED_IDS.ETH];
+    const sol = pyth.SOL;
+    const btc = pyth.BTC;
+    const eth = pyth.ETH;
 
     const cards: FeedCard[] = [
       {
@@ -119,7 +117,12 @@ export async function GET() {
       );
       const markets = await pmClient.fetchAllMarkets();
       const active = markets
-        .filter((m) => !m.account.resolved && Number(m.account.endTs) * 1000 > Date.now())
+        .filter(
+          (m) =>
+            !m.account.resolved &&
+            Number(m.account.endTs) * 1000 > Date.now() &&
+            m.account.collateralMint.equals(DEVNET_USDC_MINT)
+        )
         .slice(0, 3);
 
       active.forEach((m, idx) => {

@@ -35,6 +35,13 @@ export const PYTH_FEED_IDS = {
   ETH: "ff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace",
 } as const;
 
+/** Official Pyth Solana Receiver sponsored PriceUpdateV2 accounts (devnet & mainnet). */
+export const PYTH_PRICE_ACCOUNTS = {
+  SOL: new PublicKey("7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE"),
+  BTC: new PublicKey("4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo"),
+  ETH: new PublicKey("42amVS4KgzR9rA28tkVYqVXjq9Qa8dcZQMbH5EYFX6XC"),
+} as const;
+
 /** Oracle staleness limit in seconds (matches on-chain MAX_ORACLE_AGE_SECS). */
 export const MAX_ORACLE_AGE_SECS = 30;
 
