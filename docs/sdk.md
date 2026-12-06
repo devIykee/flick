@@ -11,7 +11,7 @@ pnpm --dir packages/sdk build
 
 ## Browser Use
 
-Anchor instruction discriminators are precomputed constants (`PERPS_IX_DISCRIMINATORS`, `RESOLVE_WITH_PYTH_DISCRIMINATOR`, checked against `sha256("global:<name>")` in `tests/discriminators.test.ts`) instead of Node `crypto`, so the instruction builders bundle for the browser. The SDK uses the Node `Buffer` global; browser apps must provide it (`apps/web/src/lib/buffer-polyfill.ts`).
+Anchor instruction discriminators are precomputed byte constants instead of Node `crypto`, so the instruction builders bundle for the browser. The SDK uses the Node `Buffer` global at module load; browser apps must install it before importing the SDK (`apps/web/src/lib/buffer-polyfill.ts`).
 
 ## Exported Functions
 

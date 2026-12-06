@@ -1,5 +1,4 @@
 import { Connection, PublicKey, Transaction } from "@solana/web3.js";
-import type { WalletContextState } from "@solana/wallet-adapter-react";
 import {
   DEVNET_USDC_MINT,
   PM_AMM_PROGRAM_ID,
@@ -8,6 +7,7 @@ import {
   buildPredictionSwipeIx,
   createReadOnlyPmAmmClient,
 } from "@flick/sdk";
+import type { FlickWalletContextValue } from "@/components/WalletProvider";
 
 /**
  * Returns the Solana Devnet Explorer URL for a transaction signature.
@@ -17,19 +17,18 @@ export function devnetExplorerTxUrl(signature: string): string {
 }
 
 /**
- * Executes a single-signature perp swipe on Solana devnet via `flick_perps::open_position`.
+ * Executes a silent, single-flick perp swipe on Solana devnet via `flick_perps::open_position`.
  */
 export async function executePerpSwipe(params: {
-  connection: Connection;
-  wallet: WalletContextState;
+  wallet: FlickWalletContextValue;
   marketId: number;
   isLong: boolean;
   collateralUsd: number;
   leverage: number;
   pythPriceAccount: PublicKey;
 }): Promise<string> {
-  if (!params.wallet.publicKey || !params.wallet.sendTransaction) {
-    throw new Error("wallet not connected");
+  if (!params.wallet.publicKey) {
+    throw new Error("wallet not ready");
   }
   const ix = buildOpenPositionIx({
     trader: params.wallet.publicKey,
@@ -39,48 +38,41 @@ export async function executePerpSwipe(params: {
     leverage: params.leverage,
     pythPriceAccount: params.pythPriceAccount,
   });
-  const tx = new Transaction().add(ix);
-  const sig = await params.wallet.sendTransaction(tx, params.connection);
-  await params.connection.confirmTransaction(sig, "confirmed");
-  return sig;
+  return params.wallet.signAndSend(new Transaction().add(ix));
 }
 
 /**
- * Executes a single-signature perp close on Solana devnet via `flick_perps::close_position`.
+ * Executes a silent perp close on Solana devnet via `flick_perps::close_position`.
  */
 export async function closePerpPosition(params: {
-  connection: Connection;
-  wallet: WalletContextState;
+  wallet: FlickWalletContextValue;
   marketId: number;
   pythPriceAccount: PublicKey;
 }): Promise<string> {
-  if (!params.wallet.publicKey || !params.wallet.sendTransaction) {
-    throw new Error("wallet not connected");
+  if (!params.wallet.publicKey) {
+    throw new Error("wallet not ready");
   }
   const ix = buildClosePositionIx({
     trader: params.wallet.publicKey,
     marketId: params.marketId,
     pythPriceAccount: params.pythPriceAccount,
   });
-  const tx = new Transaction().add(ix);
-  const sig = await params.wallet.sendTransaction(tx, params.connection);
-  await params.connection.confirmTransaction(sig, "confirmed");
-  return sig;
+  return params.wallet.signAndSend(new Transaction().add(ix));
 }
 
 /**
- * Executes a single-signature prediction swipe on Solana devnet via `$PREDICT` pm-AMM.
+ * Executes a silent, single-flick prediction swipe on Solana devnet via `$PREDICT` pm-AMM.
  */
 export async function executePredictionSwipe(params: {
   connection: Connection;
-  wallet: WalletContextState;
+  wallet: FlickWalletContextValue;
   marketPda: PublicKey;
   side: "yes" | "no";
   stakeUsd: number;
   minOutputMicro?: number;
 }): Promise<string> {
-  if (!params.wallet.publicKey || !params.wallet.sendTransaction) {
-    throw new Error("wallet not connected");
+  if (!params.wallet.publicKey) {
+    throw new Error("wallet not ready");
   }
   const pmClient = await createReadOnlyPmAmmClient(
     params.connection,
@@ -95,28 +87,5 @@ export async function executePredictionSwipe(params: {
     params.stakeUsd,
     params.minOutputMicro ?? 0
   );
-  const tx = new Transaction().add(ix);
-  const sig = await params.wallet.sendTransaction(tx, params.connection);
-  await params.connection.confirmTransaction(sig, "confirmed");
-  return sig;
-}
-
-/**
- * Requests devnet funds from `/api/faucet` for onboarding.
- */
-export async function requestDevnetFunds(walletAddress: string): Promise<{
-  ok: boolean;
-  solAirdropSignature: string;
-  explorerUrl: string;
-}> {
-  const res = await fetch("/api/faucet", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ wallet: walletAddress }),
-  });
-  if (!res.ok) {
-    const err = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(err.error || "faucet failed");
-  }
-  return res.json();
+  return params.wallet.signAndSend(new Transaction().add(ix));
 }

@@ -85,8 +85,8 @@ Taken with Playwright at `390x844`, `deviceScaleFactor: 2`. Each has a `-grey` t
 ### a. Onboarding (first visit only)
 
 - One screen. Wordmark `flick`, one line: `"swipe right to go long. swipe left to go short. that's it."`
-- Button: `"connect wallet"` (Phantom, Solflare, Backpack via Wallet Adapter). Devnet.
-- If devnet balance is zero, show one button: `"get devnet funds"`. Then go straight to the feed.
+- No `"connect wallet"` button or wallet extension modal. A Solana devnet wallet is automatically generated and persisted per browser on load (`useFlickWallet()`).
+- If devnet balance is zero, show one button: `"get devnet funds"` (atomically sends `0.05` devnet SOL + `$500` mock USDC via `/api/faucet`). Then go straight to the feed.
 - A 3-step gesture tutorial overlaid on the first card only: right = long/yes, left = short/no, up = skip. Dismiss on first real swipe. Never show again.
 
 ### b. Feed (the whole app)

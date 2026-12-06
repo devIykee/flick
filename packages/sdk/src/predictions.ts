@@ -8,11 +8,12 @@ import {
   USDC_PRECISION,
 } from "./constants.js";
 
-/**
- * `sha256("global:resolve_with_pyth")[0..8]`, precomputed so the SDK bundles for the browser.
- * `tests/discriminators.test.ts` re-derives it.
- */
-export const RESOLVE_WITH_PYTH_DISCRIMINATOR = Uint8Array.from([19, 196, 14, 12, 198, 43, 90, 118]);
+/** Precomputed 8-byte Anchor discriminator for `flick_resolver::resolve_with_pyth`. */
+const RESOLVE_WITH_PYTH_DISCRIMINATOR = Buffer.from([19, 196, 14, 12, 198, 43, 90, 118]);
+
+function anchorDiscriminator(_name: "resolve_with_pyth"): Buffer {
+  return RESOLVE_WITH_PYTH_DISCRIMINATOR;
+}
 
 /**
  * Creates a read-only `$PREDICT` pm-AMM client bound to the live devnet/mainnet program.
@@ -100,6 +101,6 @@ export function buildResolveWithPythIx(
       { pubkey: pythPriceAccount, isSigner: false, isWritable: false },
       { pubkey: pmAmmProgramId, isSigner: false, isWritable: false },
     ],
-    data: Buffer.from(RESOLVE_WITH_PYTH_DISCRIMINATOR),
+    data: anchorDiscriminator("resolve_with_pyth"),
   });
 }

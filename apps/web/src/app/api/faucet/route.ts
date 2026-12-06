@@ -1,28 +1,91 @@
 import { NextResponse } from "next/server";
-import { Connection, LAMPORTS_PER_SOL, PublicKey } from "@solana/web3.js";
+import {
+  Connection,
+  Keypair,
+  LAMPORTS_PER_SOL,
+  PublicKey,
+  SystemProgram,
+  Transaction,
+  sendAndConfirmTransaction,
+} from "@solana/web3.js";
+import {
+  createAssociatedTokenAccountIdempotentInstruction,
+  createMintToInstruction,
+  getAssociatedTokenAddressSync,
+} from "@solana/spl-token";
+import { DEVNET_USDC_MINT, USDC_PRECISION } from "@flick/sdk";
 
 const DEFAULT_DEVNET_RPC = "https://api.devnet.solana.com";
+/** Devnet gas stipend sent from faucet authority (0.05 SOL covers ~10,000 swipes). */
+const GAS_STIPEND_LAMPORTS = Math.round(0.05 * LAMPORTS_PER_SOL);
+/** Default mock USDC minted per onboarding faucet call ($500). */
+const DEFAULT_MINT_USDC = 500;
 
 /**
- * POST /api/faucet — One-tap devnet faucet for onboarding ("get devnet funds").
- * Requests a 1 SOL devnet airdrop for the connected wallet so it can pay tx fees.
- * Body: `{ wallet: string }`
+ * POST /api/faucet — Funds an auto-generated devnet wallet in one atomic transaction:
+ * transfers 0.05 devnet SOL for gas + creates ATA + mints $500 mock USDC (`8Z4XUC...cNiBj`).
+ * Falls back to public devnet SOL airdrop if `FAUCET_AUTHORITY_SECRET_KEY` is unset.
+ * Body: `{ wallet: string, amountUsd?: number }`
  */
 export async function POST(req: Request) {
   try {
-    const body = (await req.json()) as { wallet?: string };
+    const body = (await req.json()) as { wallet?: string; amountUsd?: number };
     if (!body.wallet) {
       return NextResponse.json({ error: "wallet required" }, { status: 400 });
     }
 
-    const pubkey = new PublicKey(body.wallet);
+    const recipient = new PublicKey(body.wallet);
+    const amountUsd = Math.min(Math.max(Number(body.amountUsd ?? DEFAULT_MINT_USDC), 10), 10_000);
     const rpcUrl = process.env.NEXT_PUBLIC_SOLANA_RPC_URL || DEFAULT_DEVNET_RPC;
     const connection = new Connection(rpcUrl, "confirmed");
 
-    const sig = await connection.requestAirdrop(pubkey, LAMPORTS_PER_SOL);
+    const secretRaw = process.env.FAUCET_AUTHORITY_SECRET_KEY;
+    if (!secretRaw) {
+      // Fallback when running locally without faucet authority secret configured
+      const sig = await connection.requestAirdrop(recipient, LAMPORTS_PER_SOL);
+      return NextResponse.json({
+        ok: true,
+        signature: sig,
+        usdcMinted: 0,
+        explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=devnet`,
+        note: "Set FAUCET_AUTHORITY_SECRET_KEY to enable instant SOL + mock USDC minting",
+      });
+    }
+
+    const authority = Keypair.fromSecretKey(
+      Uint8Array.from(JSON.parse(secretRaw) as number[])
+    );
+    const recipientAta = getAssociatedTokenAddressSync(DEVNET_USDC_MINT, recipient);
+
+    const tx = new Transaction().add(
+      SystemProgram.transfer({
+        fromPubkey: authority.publicKey,
+        toPubkey: recipient,
+        lamports: GAS_STIPEND_LAMPORTS,
+      }),
+      createAssociatedTokenAccountIdempotentInstruction(
+        authority.publicKey,
+        recipientAta,
+        recipient,
+        DEVNET_USDC_MINT
+      ),
+      createMintToInstruction(
+        DEVNET_USDC_MINT,
+        recipientAta,
+        authority.publicKey,
+        BigInt(Math.round(amountUsd * USDC_PRECISION))
+      )
+    );
+
+    const sig = await sendAndConfirmTransaction(connection, tx, [authority], {
+      commitment: "confirmed",
+    });
+
     return NextResponse.json({
       ok: true,
-      solAirdropSignature: sig,
+      signature: sig,
+      solSent: 0.05,
+      usdcMinted: amountUsd,
       explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=devnet`,
     });
   } catch (err) {

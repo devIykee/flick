@@ -11,15 +11,17 @@ import {
   USDC_PRECISION,
 } from "./constants.js";
 
-/**
- * Anchor instruction discriminators, `sha256("global:<name>")[0..8]`, precomputed so the SDK
- * needs no Node `crypto` and bundles for the browser. `tests/discriminators.test.ts` re-derives them.
- */
-export const PERPS_IX_DISCRIMINATORS = {
-  open_position: Uint8Array.from([135, 128, 47, 77, 15, 152, 240, 49]),
-  close_position: Uint8Array.from([123, 134, 81, 0, 49, 68, 98, 98]),
-  liquidate: Uint8Array.from([223, 179, 226, 125, 48, 46, 39, 74]),
+/** Precomputed 8-byte Anchor discriminators (sha256("global:<name>")[0..8]) — zero node:crypto dep. */
+const DISCRIMINATORS = {
+  open_position: Buffer.from([135, 128, 47, 77, 15, 152, 240, 49]),
+  close_position: Buffer.from([123, 134, 81, 0, 49, 68, 98, 98]),
+  liquidate: Buffer.from([223, 179, 226, 125, 48, 46, 39, 74]),
+  accrue_funding: Buffer.from([152, 118, 41, 215, 85, 208, 160, 108]),
 } as const;
+
+function anchorDiscriminator(name: keyof typeof DISCRIMINATORS): Buffer {
+  return DISCRIMINATORS[name];
+}
 
 /**
  * Derives the global `Pool` PDA for `flick_perps`.
@@ -111,7 +113,7 @@ export function buildOpenPositionIx(params: OpenPositionParams): TransactionInst
 
   const collateralMicro = BigInt(Math.round(params.collateralUsd * USDC_PRECISION));
   const data = Buffer.alloc(8 + 1 + 8 + 1);
-  data.set(PERPS_IX_DISCRIMINATORS.open_position, 0);
+  anchorDiscriminator("open_position").copy(data, 0);
   data.writeUInt8(params.isLong ? 1 : 0, 8);
   data.writeBigUInt64LE(collateralMicro, 9);
   data.writeUInt8(params.leverage, 17);
@@ -169,7 +171,7 @@ export function buildClosePositionIx(params: ClosePositionParams): TransactionIn
       { pubkey: params.pythPriceAccount, isSigner: false, isWritable: false },
       { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
     ],
-    data: Buffer.from(PERPS_IX_DISCRIMINATORS.close_position),
+    data: anchorDiscriminator("close_position"),
   });
 }
 
@@ -210,6 +212,6 @@ export function buildLiquidateIx(params: LiquidateParams): TransactionInstructio
       { pubkey: params.pythPriceAccount, isSigner: false, isWritable: false },
       { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
     ],
-    data: Buffer.from(PERPS_IX_DISCRIMINATORS.liquidate),
+    data: anchorDiscriminator("liquidate"),
   });
 }

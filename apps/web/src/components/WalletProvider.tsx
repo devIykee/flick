@@ -1,29 +1,163 @@
 "use client";
 
-import { useMemo } from "react";
-import { ConnectionProvider, WalletProvider as SolanaWalletProvider } from "@solana/wallet-adapter-react";
-import { WalletModalProvider } from "@solana/wallet-adapter-react-ui";
-import { PhantomWalletAdapter, SolflareWalletAdapter } from "@solana/wallet-adapter-wallets";
-import "@solana/wallet-adapter-react-ui/styles.css";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+import {
+  Connection,
+  Keypair,
+  LAMPORTS_PER_SOL,
+  PublicKey,
+  Transaction,
+  sendAndConfirmTransaction,
+} from "@solana/web3.js";
+import { getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { DEVNET_USDC_MINT, USDC_PRECISION } from "@flick/sdk";
 
 const DEFAULT_DEVNET_RPC = "https://api.devnet.solana.com";
+const STORAGE_KEY = "flick_devnet_wallet_v1";
+
+/** Context value for Flick's zero-friction auto-generated embedded devnet wallet. */
+export interface FlickWalletContextValue {
+  connection: Connection;
+  /** Auto-generated Ed25519 keypair persisted in localStorage (devnet demo only). */
+  keypair: Keypair | null;
+  publicKey: PublicKey | null;
+  solBalance: number;
+  usdcBalance: number;
+  isFunding: boolean;
+  ready: boolean;
+  /** Signs and confirms a Solana devnet transaction silently with zero popups. */
+  signAndSend: (tx: Transaction) => Promise<string>;
+  /** Requests devnet SOL (gas) + mock USDC from `/api/faucet` and refreshes balances. */
+  fundWallet: () => Promise<void>;
+  /** Refreshes on-chain SOL and mock USDC balances. */
+  refreshBalances: () => Promise<void>;
+}
+
+const FlickWalletContext = createContext<FlickWalletContextValue | null>(null);
+
+function loadOrCreateKeypair(): Keypair {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const bytes = Uint8Array.from(JSON.parse(raw) as number[]);
+      if (bytes.length === 64) {
+        return Keypair.fromSecretKey(bytes);
+      }
+    }
+  } catch {
+    // Corrupted storage — regenerate cleanly.
+  }
+  const fresh = Keypair.generate();
+  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(fresh.secretKey)));
+  return fresh;
+}
 
 /**
- * Provides Solana Devnet RPC connection and Phantom / Solflare / Backpack (Wallet Standard) adapters.
+ * Automatically generates and persists an embedded Solana devnet wallet per browser
+ * so users swipe immediately with zero wallet extensions or approval popups.
  */
 export function WalletProvider({ children }: { children: React.ReactNode }) {
   const endpoint = process.env.NEXT_PUBLIC_SOLANA_RPC_URL || DEFAULT_DEVNET_RPC;
+  const connection = useMemo(() => new Connection(endpoint, "confirmed"), [endpoint]);
 
-  const wallets = useMemo(
-    () => [new PhantomWalletAdapter(), new SolflareWalletAdapter()],
-    []
+  const [keypair, setKeypair] = useState<Keypair | null>(null);
+  const [solBalance, setSolBalance] = useState(0);
+  const [usdcBalance, setUsdcBalance] = useState(0);
+  const [isFunding, setIsFunding] = useState(false);
+  const [ready, setReady] = useState(false);
+
+  const refreshBalances = useCallback(async () => {
+    if (!keypair) return;
+    try {
+      const lamports = await connection.getBalance(keypair.publicKey);
+      setSolBalance(lamports / LAMPORTS_PER_SOL);
+
+      const ata = getAssociatedTokenAddressSync(DEVNET_USDC_MINT, keypair.publicKey);
+      const tokenAcc = await connection.getTokenAccountBalance(ata).catch(() => null);
+      setUsdcBalance(
+        tokenAcc ? Number(tokenAcc.value.amount) / USDC_PRECISION : 0
+      );
+    } catch {
+      // Non-fatal RPC read error.
+    }
+  }, [connection, keypair]);
+
+  const fundWallet = useCallback(async () => {
+    if (!keypair || isFunding) return;
+    setIsFunding(true);
+    try {
+      const res = await fetch("/api/faucet", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ wallet: keypair.publicKey.toBase58() }),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(err.error || "faucet failed");
+      }
+      await refreshBalances();
+    } finally {
+      setIsFunding(false);
+    }
+  }, [keypair, isFunding, refreshBalances]);
+
+  useEffect(() => {
+    const kp = loadOrCreateKeypair();
+    setKeypair(kp);
+    setReady(true);
+  }, []);
+
+  useEffect(() => {
+    if (keypair) {
+      void refreshBalances();
+    }
+  }, [keypair, refreshBalances]);
+
+  const signAndSend = useCallback(
+    async (tx: Transaction): Promise<string> => {
+      if (!keypair) throw new Error("wallet not ready");
+      const sig = await sendAndConfirmTransaction(connection, tx, [keypair], {
+        commitment: "confirmed",
+      });
+      void refreshBalances();
+      return sig;
+    },
+    [connection, keypair, refreshBalances]
+  );
+
+  const value = useMemo<FlickWalletContextValue>(
+    () => ({
+      connection,
+      keypair,
+      publicKey: keypair?.publicKey ?? null,
+      solBalance,
+      usdcBalance,
+      isFunding,
+      ready,
+      signAndSend,
+      fundWallet,
+      refreshBalances,
+    }),
+    [connection, keypair, solBalance, usdcBalance, isFunding, ready, signAndSend, fundWallet, refreshBalances]
   );
 
   return (
-    <ConnectionProvider endpoint={endpoint}>
-      <SolanaWalletProvider wallets={wallets} autoConnect>
-        <WalletModalProvider>{children}</WalletModalProvider>
-      </SolanaWalletProvider>
-    </ConnectionProvider>
+    <FlickWalletContext.Provider value={value}>
+      {children}
+    </FlickWalletContext.Provider>
   );
+}
+
+/** Hook returning the auto-generated embedded devnet wallet and silent signer. */
+export function useFlickWallet(): FlickWalletContextValue {
+  const ctx = useContext(FlickWalletContext);
+  if (!ctx) throw new Error("useFlickWallet must be used inside WalletProvider");
+  return ctx;
 }
