@@ -1,0 +1,20 @@
+[package]
+name = "flick_resolver"
+version = "0.1.0"
+description = "Permissionless Pyth oracle resolver CPI adapter for $PREDICT pm-AMM markets"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "flick_resolver"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build"]
+
+[dependencies]
+anchor-lang = "0.31.1"
