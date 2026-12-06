@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { Connection, PublicKey, TransactionInstruction } from "@solana/web3.js";
 import type { PmAmmClient } from "@pm-amm/sdk";
 
@@ -9,9 +8,11 @@ import {
   USDC_PRECISION,
 } from "./constants.js";
 
-/** Computes the 8-byte Anchor instruction discriminator: sha256("global:<name>")[0..8]. */
-function anchorDiscriminator(name: string): Buffer {
-  return createHash("sha256").update(`global:${name}`).digest().subarray(0, 8);
+/** Precomputed 8-byte Anchor discriminator for `flick_resolver::resolve_with_pyth`. */
+const RESOLVE_WITH_PYTH_DISCRIMINATOR = Buffer.from([19, 196, 14, 12, 198, 43, 90, 118]);
+
+function anchorDiscriminator(_name: "resolve_with_pyth"): Buffer {
+  return RESOLVE_WITH_PYTH_DISCRIMINATOR;
 }
 
 /**

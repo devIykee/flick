@@ -28,14 +28,15 @@ For pixel/motion/iOS rules, follow [`docs/ui.md`](ui.md) verbatim.
 - `/api/feed` (`GET`) — Returns `{ cards: FeedCard[], updatedAt: number }` with live Pyth prices, `isPaused` gate (`age > 30s` or `conf/price > 1%`), 24h sparklines, and live `$PREDICT` pm-AMM markets.
 - `/api/faucet` (`POST`, body `{ wallet: string }`) — Requests devnet SOL airdrop (and mock USDC once faucet keypair is set).
 
-### Trade Execution Helpers (`apps/web/src/lib/flick.ts`)
-- `executePerpSwipe({ connection, wallet, marketId, isLong, collateralUsd, leverage, pythPriceAccount }) => Promise<string>`
-  Builds & confirms `flick_perps::open_position`. Returns devnet tx signature.
-- `closePerpPosition({ connection, wallet, marketId, pythPriceAccount }) => Promise<string>`
-  Builds & confirms `flick_perps::close_position`. Returns devnet tx signature.
+### Trade Execution Helpers (`apps/web/src/lib/flick.ts` + `useFlickWallet()`)
+- No `"connect wallet"` modal. `WalletProvider` automatically generates & persists an Ed25519 Solana devnet `Keypair` in `localStorage` (`flick_devnet_wallet_v1`) and exposes `useFlickWallet()` (`{ publicKey, solBalance, usdcBalance, isFunding, fundWallet, signAndSend, refreshBalances }`).
+- `executePerpSwipe({ wallet, marketId, isLong, collateralUsd, leverage, pythPriceAccount }) => Promise<string>`
+  Silently signs & confirms `flick_perps::open_position` (zero popups). Returns devnet tx signature.
+- `closePerpPosition({ wallet, marketId, pythPriceAccount }) => Promise<string>`
+  Silently signs & confirms `flick_perps::close_position`. Returns devnet tx signature.
 - `executePredictionSwipe({ connection, wallet, marketPda, side, stakeUsd, minOutputMicro }) => Promise<string>`
-  Builds & confirms `$PREDICT` pm-AMM `swap` (`usdcToYes` / `usdcToNo`). Returns devnet tx signature.
-- `requestDevnetFunds(walletAddress) => Promise<{ ok, solAirdropSignature, explorerUrl }>`
+  Silently signs & confirms `$PREDICT` pm-AMM `swap` (`usdcToYes` / `usdcToNo`). Returns devnet tx signature.
+- `fundWallet()` (calls `POST /api/faucet` — atomically sends `0.05` devnet SOL + mints `$500` mock USDC to the auto-generated wallet).
 - `devnetExplorerTxUrl(signature) => string`
 
 ### Math Helpers (`@flick/sdk`)
@@ -49,16 +50,16 @@ For pixel/motion/iOS rules, follow [`docs/ui.md`](ui.md) verbatim.
 ## 3. Core Loop & State Machine
 
 1. **Onboarding (first visit only):**
-   - If wallet disconnected → `"connect wallet"` opens Solana Wallet Adapter modal.
-   - If connected and devnet balance is `0` → `"get devnet funds"` calls `requestDevnetFunds`.
+   - Wallet is auto-generated silently on mount (`useFlickWallet()`).
+   - If `usdcBalance <= 0` → show single `"get devnet funds"` button calling `fundWallet()`, then enter feed.
    - First card shows 3-step gesture overlay (right = long/yes, left = short/no, up = skip); dismiss permanently on first real swipe.
-2. **Swipe commit (non-blocking):**
+2. **Swipe commit (non-blocking, zero popups):**
    - On projected commit (`projectedX > 35%` screen width):
-     - If wallet disconnected → open Wallet Adapter modal (do not trade).
      - If `card.isPaused === true` → block swipe (price paused).
-     - Otherwise advance feed immediately, show pending toast (`"longing SOL · $10 · 5x"` or `"betting yes · $10"`), fire `executePerpSwipe` or `executePredictionSwipe`.
+     - If `usdcBalance < selectedSize` → show toast `"not enough devnet funds"` with `"get funds"` button calling `fundWallet()`.
+     - Otherwise advance feed immediately, show pending toast (`"longing SOL · $10 · 5x"` or `"betting yes · $10"`), fire `executePerpSwipe` or `executePredictionSwipe` silently.
      - On confirm → green toast + `"view tx"` link (`devnetExplorerTxUrl(sig)`), auto-dismiss after 3s, increment positions badge.
-     - On error → red toast `"trade failed. tap to retry."` (or `"not enough devnet funds"` + `"get funds"` button on insufficient balance).
+     - On error → red toast `"trade failed. tap to retry."`.
 3. **Swipe up:** Skip card, no tx, advance to next preloaded card.
 4. **Long press (400ms) or tap `$10 · 5x` pill:** Open Size Sheet (40% height, feed scales to `0.94` + `24px` top radius + 40% dim).
 5. **Top bar positions icon:** Open Positions Sheet (70% height) listing open `flick_perps` positions (`"close"`) and `$PREDICT` pm-AMM outcome holdings (`"pending"` / `"claim"`).

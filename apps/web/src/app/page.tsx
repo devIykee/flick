@@ -1,18 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useWallet } from "@solana/wallet-adapter-react";
-import { useWalletModal } from "@solana/wallet-adapter-react-ui";
+import { useFlickWallet } from "@/components/WalletProvider";
 import type { FeedCard } from "@/app/api/feed/route";
 
 /**
- * Integration shell for apps/web.
- * Wire-ready against `/api/feed`, `/api/faucet`, Wallet Adapter, and `@flick/sdk`.
+ * Integration shell for apps/web using the auto-generated embedded devnet wallet.
  * Full iOS swipe UI per `docs/ui.md` drops directly into this route.
  */
 export default function HomePage() {
-  const { publicKey } = useWallet();
-  const { setVisible } = useWalletModal();
+  const { publicKey, usdcBalance, isFunding, fundWallet } = useFlickWallet();
   const [cards, setCards] = useState<FeedCard[]>([]);
 
   useEffect(() => {
@@ -26,8 +23,8 @@ export default function HomePage() {
     <main className="h-[100dvh] w-full max-w-[390px] mx-auto flex flex-col justify-between px-4 py-6 bg-[#0A0A0B] text-[#F5F5F5]">
       <header className="h-12 flex items-center justify-between">
         <span className="text-[20px] font-semibold tracking-tight">flick</span>
-        <span className="text-[13px] text-[#8A8A8F] uppercase tracking-[0.04em]">
-          {cards.length} markets live
+        <span className="text-[13px] text-[#8A8A8F] tabular-nums">
+          ${usdcBalance.toFixed(2)}
         </span>
       </header>
 
@@ -50,15 +47,20 @@ export default function HomePage() {
         </p>
       </section>
 
-      <button
-        type="button"
-        onClick={() => setVisible(true)}
-        className="w-full h-12 rounded-full bg-[#A3E635] text-[#0A0A0B] text-[15px] font-semibold"
-      >
-        {publicKey
-          ? `${publicKey.toBase58().slice(0, 4)}...${publicKey.toBase58().slice(-4)}`
-          : "connect wallet"}
-      </button>
+      {usdcBalance <= 0 ? (
+        <button
+          type="button"
+          disabled={!publicKey || isFunding}
+          onClick={() => void fundWallet()}
+          className="w-full h-12 rounded-full bg-[#A3E635] text-[#0A0A0B] text-[15px] font-semibold disabled:opacity-50"
+        >
+          {isFunding ? "funding..." : "get devnet funds"}
+        </button>
+      ) : (
+        <div className="text-center text-[13px] text-[#8A8A8F] tabular-nums">
+          wallet {publicKey ? `${publicKey.toBase58().slice(0, 4)}...${publicKey.toBase58().slice(-4)}` : "..."}
+        </div>
+      )}
     </main>
   );
 }

@@ -23,4 +23,4 @@
 2. **Static LVR OI caps:** `max_oi_bps_of_tvl` (default 50%) bounds directional exposure per market, but does not dynamically tighten during extreme volatility regimes.
 3. **No partial closes or TP/SL:** Intentionally omitted per product spec (one card, one call, one flick).
 4. **Shared-pool bad debt:** Under extreme 10x gaps past 0 equity, pool LPs absorb losses up to `total_liquidity`.
-5. **Devnet mock USDC:** Devnet faucet mints test tokens with no real economic value.
+5. **Devnet mock USDC & auto-generated browser wallet:** Devnet faucet mints test tokens with no real economic value. To deliver zero-popup native mobile UX on devnet, `apps/web` auto-generates an Ed25519 keypair in browser `localStorage` (`flick_devnet_wallet_v1`); mainnet production would replace this with passkey/MPC embedded wallets (e.g. Turnkey or Privy).

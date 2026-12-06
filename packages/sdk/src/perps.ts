@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import {
   PublicKey,
   SystemProgram,
@@ -12,9 +11,16 @@ import {
   USDC_PRECISION,
 } from "./constants.js";
 
-/** Computes the 8-byte Anchor instruction discriminator: sha256("global:<name>")[0..8]. */
-function anchorDiscriminator(name: string): Buffer {
-  return createHash("sha256").update(`global:${name}`).digest().subarray(0, 8);
+/** Precomputed 8-byte Anchor discriminators (sha256("global:<name>")[0..8]) — zero node:crypto dep. */
+const DISCRIMINATORS = {
+  open_position: Buffer.from([135, 128, 47, 77, 15, 152, 240, 49]),
+  close_position: Buffer.from([123, 134, 81, 0, 49, 68, 98, 98]),
+  liquidate: Buffer.from([223, 179, 226, 125, 48, 46, 39, 74]),
+  accrue_funding: Buffer.from([152, 118, 41, 215, 85, 208, 160, 108]),
+} as const;
+
+function anchorDiscriminator(name: keyof typeof DISCRIMINATORS): Buffer {
+  return DISCRIMINATORS[name];
 }
 
 /**
