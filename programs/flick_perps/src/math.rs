@@ -374,4 +374,14 @@ mod tests {
             compute_mark_price(100_000_000, 500_000_000_000, 0, 1_000_000_000_000).unwrap();
         assert_eq!(clamped, 105_000_000);
     }
+
+    #[test]
+    fn round_trip_self_skew_is_never_profitable() {
+        // Open $100k long at post-open OI -> pays skew premium above index
+        let entry = compute_mark_price(100_000_000, 100_000_000_000, 0, 1_000_000_000_000).unwrap();
+        // Immediately close at post-close OI (0) -> exits at index price
+        let exit = compute_mark_price(100_000_000, 0, 0, 1_000_000_000_000).unwrap();
+        let pnl = compute_pnl_pool_favored(100_000_000_000, entry, exit, true).unwrap();
+        assert!(pnl <= 0, "round-trip self-skew must never yield positive PnL, got {}", pnl);
+    }
 }

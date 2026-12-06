@@ -217,7 +217,7 @@ pub fn parse_pyth_price(
     let age = now_ts
         .checked_sub(publish_time)
         .ok_or(FlickResolverError::MathOverflow)?;
-    if age > MAX_ORACLE_AGE_SECS {
+    if age > MAX_ORACLE_AGE_SECS || age < -5 {
         return err!(FlickResolverError::OraclePriceStale);
     }
 

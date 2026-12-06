@@ -188,9 +188,26 @@ pub mod flick_perps {
         let mm = compute_maintenance_margin_ceil(size_notional, market.maintenance_margin_bps)?;
         require!(net_collateral > mm, FlickPerpsError::ZeroCollateral);
 
-        // Execute at current OI-skewed mark price.
+        // Execute at post-open OI-skewed mark price so trader pays their own price impact
+        // (prevents self-skew round-trip profit extraction).
+        let post_long_oi = if is_long {
+            market
+                .long_oi
+                .checked_add(size_notional)
+                .ok_or(FlickPerpsError::MathOverflow)?
+        } else {
+            market.long_oi
+        };
+        let post_short_oi = if is_long {
+            market.short_oi
+        } else {
+            market
+                .short_oi
+                .checked_add(size_notional)
+                .ok_or(FlickPerpsError::MathOverflow)?
+        };
         let entry_price =
-            compute_mark_price(pyth.price, market.long_oi, market.short_oi, market.skew_scale)?;
+            compute_mark_price(pyth.price, post_long_oi, post_short_oi, market.skew_scale)?;
 
         // Pull gross collateral from trader into pool vault.
         token::transfer(
@@ -275,8 +292,19 @@ pub mod flick_perps {
         let pyth = read_pyth_price(&ctx.accounts.pyth_price, &market.pyth_feed_id, now)?;
         accrue_funding_inner(market_key, market, pyth.price, now)?;
 
+        // Execute exit at post-close OI so closing a large position never profits from its own skew.
+        let post_long_oi = if position.is_long {
+            market.long_oi.saturating_sub(position.size_notional)
+        } else {
+            market.long_oi
+        };
+        let post_short_oi = if position.is_long {
+            market.short_oi
+        } else {
+            market.short_oi.saturating_sub(position.size_notional)
+        };
         let exit_price =
-            compute_mark_price(pyth.price, market.long_oi, market.short_oi, market.skew_scale)?;
+            compute_mark_price(pyth.price, post_long_oi, post_short_oi, market.skew_scale)?;
         let pnl = compute_pnl_pool_favored(
             position.size_notional,
             position.entry_price,

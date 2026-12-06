@@ -120,11 +120,11 @@ pub fn validate_price_fields(
         return err!(FlickPerpsError::InvalidOraclePrice);
     }
 
-    // Reject prices older than 30 seconds (allow slight clock skew in future up to 5s).
+    // Reject prices older than 30s or more than 5s in the future.
     let age = now_ts
         .checked_sub(publish_time)
         .ok_or_else(|| error!(FlickPerpsError::MathOverflow))?;
-    if age > MAX_ORACLE_AGE_SECS {
+    if age > MAX_ORACLE_AGE_SECS || age < -5 {
         return err!(FlickPerpsError::OraclePriceStale);
     }
 
