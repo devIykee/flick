@@ -140,7 +140,7 @@ export function SwipeCard({
       onCommit(direction);
 
       if (reduceMotion) {
-        void animate(opacity, 0, SPRING.exit).then(onExited);
+        void animate(opacity, 0, SPRING.fade).then(onExited);
         return;
       }
       const offscreenX = window.innerWidth + width.current;
@@ -247,7 +247,7 @@ export function SwipeCard({
       }}
       initial={false}
       animate={{ scale: depth === 0 || exiting ? 1 : 0.95 }}
-      transition={reduceMotion ? SPRING.exit : SPRING.enter}
+      transition={reduceMotion ? SPRING.fade : SPRING.enter}
       aria-hidden={depth !== 0 || exiting}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}

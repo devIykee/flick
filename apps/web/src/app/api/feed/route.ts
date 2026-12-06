@@ -65,6 +65,7 @@ async function perpCards(now: number): Promise<PerpCard[]> {
   });
 }
 
+/** Index of the perp asset named in a market's question, or `PERP_MARKETS.length` if none. */
 function symbolRank(name: string): number {
   const i = PERP_MARKETS.findIndex(({ symbol }) => new RegExp(`\\b${symbol}\\b`).test(name));
   return i === -1 ? PERP_MARKETS.length : i;
@@ -73,29 +74,39 @@ function symbolRank(name: string): number {
 async function predictionCards(now: number): Promise<PredictionCard[]> {
   const client = await createReadOnlyPmAmmClient(getConnection(), PM_AMM_PROGRAM, USDC_MINT);
   const markets = await client.fetchAllMarkets();
-  return markets
-    .filter(
-      (m) => !m.account.resolved && Number(m.account.endTs.toString()) > now && m.account.collateralMint.equals(USDC_MINT)
-    )
-    // Pair each market with its asset's perp card by the symbol in its name; unknowns go last.
-    .map((m) => ({ m, name: Buffer.from(m.account.name).toString("utf8").replace(/\0+$/, "").trim() }))
-    .sort((a, b) => symbolRank(a.name) - symbolRank(b.name) || a.m.publicKey.toBase58().localeCompare(b.m.publicKey.toBase58()))
+
+  // One market per perp asset, the deepest (largest L0), so every perp card gets its own
+  // prediction. Markets with no liquidity cannot be priced or traded, so they never show.
+  const best = new Map<number, { m: (typeof markets)[number]; name: string; probYes: number }>();
+  for (const m of markets) {
+    const a = m.account;
+    if (a.resolved || Number(a.endTs.toString()) <= now || !a.collateralMint.equals(USDC_MINT)) continue;
+    if (BigInt(a.lZero.toString()) === 0n) continue;
+    const name = Buffer.from(a.name).toString("utf8").replace(/\0+$/, "").trim();
+    const rank = symbolRank(name);
+    const probYes = probYesFromReserves(a, now);
+    if (rank >= PERP_MARKETS.length || !Number.isFinite(probYes)) continue;
+    const current = best.get(rank);
+    if (!current || BigInt(a.lZero.toString()) > BigInt(current.m.account.lZero.toString())) {
+      best.set(rank, { m, name, probYes });
+    }
+  }
+
+  return [...best.entries()]
+    .sort(([a], [b]) => a - b)
     .slice(0, MAX_PREDICTIONS)
-    .map(({ m, name }, i) => {
-      const probYes = probYesFromReserves(m.account, now);
-      return {
-        kind: "prediction",
-        id: `prediction-${m.publicKey.toBase58()}`,
-        question: name,
-        expiryTs: Number(m.account.endTs.toString()),
-        probYes,
-        marketPda: m.publicKey.toBase58(),
-        // MOCK: shape is seeded; it ends at the real probability. Real source: YES price after
-        // each pm-AMM swap over the last 24h (swap events or reserve snapshots).
-        sparkline: seededWalk(i + 7, probYes, SPARKLINE_POINTS),
-        sentimentPct: MOCK_PREDICTION_SENTIMENT_YES_PCT[i] ?? 50,
-      };
-    });
+    .map(([, { m, name, probYes }], i) => ({
+      kind: "prediction",
+      id: `prediction-${m.publicKey.toBase58()}`,
+      question: name,
+      expiryTs: Number(m.account.endTs.toString()),
+      probYes,
+      marketPda: m.publicKey.toBase58(),
+      // MOCK: shape is seeded; it ends at the real probability. Real source: YES price after
+      // each pm-AMM swap over the last 24h (swap events or reserve snapshots).
+      sparkline: seededWalk(i + 7, probYes, SPARKLINE_POINTS),
+      sentimentPct: MOCK_PREDICTION_SENTIMENT_YES_PCT[i] ?? 50,
+    }));
 }
 
 /**

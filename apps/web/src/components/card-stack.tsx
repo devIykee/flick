@@ -32,6 +32,8 @@ export function CardStack({
   sizeUsd,
   leverage,
   onSwipe,
+  onOpenSize,
+  interactive,
 }: {
   cards: readonly FeedCardData[];
   prices: Partial<Record<MarketSymbol, PythPriceSnapshot>>;
@@ -39,6 +41,10 @@ export function CardStack({
   leverage: number;
   /** A committed swipe on `card`. Trading hooks in here. */
   onSwipe?: (card: FeedCardData, direction: SwipeDirection) => void;
+  /** Long press or size line on the top card. */
+  onOpenSize: (card: FeedCardData) => void;
+  /** False while a sheet is up: arrow keys must not swipe the card underneath. */
+  interactive: boolean;
 }) {
   const [index, setIndex] = useState(0);
   const [exiting, setExiting] = useState<Slot[]>([]);
@@ -68,6 +74,7 @@ export function CardStack({
   }, []);
 
   useEffect(() => {
+    if (!interactive) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
       const direction = ({ ArrowRight: "right", ArrowLeft: "left", ArrowUp: "up" } as const)[
@@ -79,7 +86,7 @@ export function CardStack({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [interactive]);
 
   const render = (slot: Slot, depth: number, isExiting: boolean) => {
     const card = slot.card;
@@ -93,12 +100,14 @@ export function CardStack({
         labels={LABELS[card.kind]}
         onCommit={(direction) => commitTop(slot, direction)}
         onExited={() => removeExited(slot.key)}
+        onLongPress={() => onOpenSize(card)}
       >
         <FeedCard
           card={card}
           price={card.kind === "perp" ? prices[card.symbol] : undefined}
           sizeUsd={sizeUsd}
           leverage={leverage}
+          onSizePress={() => onOpenSize(card)}
         />
       </SwipeCard>
     );

@@ -69,6 +69,13 @@ It should feel like a native iPhone app, not a website. If a judge opens it in S
   - Reduced motion: no rotation, and the exit is an opacity fade.
   - The size line stops pointer-down propagation so pressing it never drags the card.
   - Desktop buttons show only for `(hover: hover) and (pointer: fine)`; arrow keys work everywhere.
+- Sheets (`components/sheet.tsx`): height is `40dvh` / `70dvh` plus the bottom safe area. A press becomes a drag after `6px`, so taps on chips stay taps. Release projects the resting offset with the same deceleration as cards and dismisses past half the sheet height; dragging above fully open rubberbands. Open, close and settle share one bounce-free spring (`0.4s`). The sheet writes a `0..1` progress value every frame; the feed reads it to scale to `0.94` and the scrim to reach `40%` black. The feed's `24px` top radius switches on at the first frame of movement rather than animating, because only transform and opacity animate.
+  - A long press opens the sheet under a finger that is still down; the scrim only dismisses on a press that also started on it, so that release never closes the sheet it just opened.
+  - While closing, the scrim and panel ignore pointers, so the feed is usable at once.
+  - Size sheet edits are a draft: "done" saves them as the default (`localStorage` key `flick_trade_prefs_v1`, validated against the SDK chips, wrapped in try/catch); dismissing discards them.
+  - The perp line shows both sides, `liquidation $X long · $Y short`, from `computeLiquidationPriceUsd` at the live price; predictions show `max payout $X yes · $Y no` from `estimatePredictionMaxPayoutUsd`. The side is not known until the swipe, so both are shown on one line.
+  - The positions empty state's button reads `back to feed`; the spec gives no label.
+  - Pixel-unit springs stop within half a pixel (`restDelta 0.5`, `restSpeed 10`); the invisible sub-pixel tail otherwise kept bounce-free springs running for about twice their visual duration.
 - Double-tap zoom is disabled with `touch-action: manipulation` on `html` plus `maximum-scale=1, user-scalable=no` in the viewport.
 
 ## Screenshots
@@ -86,6 +93,9 @@ Taken with Playwright at `390x844`, `deviceScaleFactor: 2`. Each has a `-grey` t
 | Dragging left (NO / SHORT stamp, red tint) | [07](screenshots/07-drag-short.png) | [07-grey](screenshots/07-drag-short-grey.png) |
 | Dragging up (SKIP stamp) | [08](screenshots/08-drag-skip.png) | [08-grey](screenshots/08-drag-skip-grey.png) |
 | Desktop with short / skip / long buttons (1280x800) | [09](screenshots/09-desktop.png) | — |
+| Size sheet, perp (feed scaled and dimmed behind) | [10](screenshots/10-size-sheet-perp.png) | [10-grey](screenshots/10-size-sheet-perp-grey.png) |
+| Size sheet, prediction (no leverage, max payout) | [11](screenshots/11-size-sheet-prediction.png) | [11-grey](screenshots/11-size-sheet-prediction-grey.png) |
+| Positions sheet, empty | [12](screenshots/12-positions-empty.png) | [12-grey](screenshots/12-positions-empty-grey.png) |
 
 ## Spacing & Geometry
 

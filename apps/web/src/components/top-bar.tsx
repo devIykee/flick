@@ -6,13 +6,14 @@ import { Pressable } from "./pressable";
  * The 48px material bar over the feed: wordmark left, positions right. It pads by the top
  * safe-area inset so it sits under the status bar in standalone mode.
  */
-export function TopBar({ positionCount }: { positionCount: number }) {
+export function TopBar({ positionCount, onPositionsPress }: { positionCount: number; onPositionsPress: () => void }) {
   return (
     <header className="material pt-safe px-safe fixed inset-x-0 top-0 z-20">
       <div className="mx-auto flex h-topbar max-w-feed items-center justify-between px-2">
         <span className="text-title font-semibold tracking-tight">flick</span>
         <Pressable
           aria-label={`positions, ${positionCount} open`}
+          onClick={onPositionsPress}
           className="relative -mr-1.5 flex size-5.5 items-center justify-center"
         >
           <Layers size={20} strokeWidth={1.5} />

@@ -29,12 +29,15 @@ export function FeedCard({
   price,
   sizeUsd,
   leverage,
+  onSizePress,
 }: {
   card: FeedCardData;
   /** Live gated price for perp cards; ignored for predictions. */
   price: PythPriceSnapshot | undefined;
   sizeUsd: number;
   leverage: number;
+  /** Opens the size sheet. */
+  onSizePress: () => void;
 }) {
   const isPerp = card.kind === "perp";
   const paused = isPerp && (price?.isPaused ?? true);
@@ -78,6 +81,7 @@ export function FeedCard({
           className="mt-3 h-6 w-full rounded-full border border-border text-body font-medium"
           // The size line is its own control: pressing it must not start a card drag.
           onPointerDown={(e) => e.stopPropagation()}
+          onClick={onSizePress}
         >
           {sizeLabel(sizeUsd, isPerp ? leverage : null)}
         </Pressable>

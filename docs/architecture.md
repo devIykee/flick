@@ -57,10 +57,11 @@ flowchart TB
 ### Data sources (`apps/web`)
 
 - **Live perp prices:** the browser calls `fetchPythPricesOnChain` (`@flick/sdk`) every second against `NEXT_PUBLIC_SOLANA_RPC_URL`. It reads Pyth's sponsored `PriceUpdateV2` accounts, the same accounts `flick_perps` checks, so "price paused" means the program would reject the trade. Devnet updates these accounts roughly every 30–35s, so perp cards spend part of each cycle paused.
-- **`GET /api/feed`** → `{ cards: FeedCard[], updatedAt }` (types in `apps/web/src/lib/feed-types.ts`). A perp card for SOL, BTC, ETH, each followed by the live Flick pm-AMM market for that asset (unresolved, unexpired, collateral = Flick USDC mint; up to 3).
+- **`GET /api/feed`** → `{ cards: FeedCard[], updatedAt }` (types in `apps/web/src/lib/feed-types.ts`). A perp card for SOL, BTC, ETH, each followed by the live Flick pm-AMM market for that asset (unresolved, unexpired, collateral = Flick USDC mint).
   - Perp cards: `marketId`, a 25-point hourly 24h sparkline and `open24hUsd` from Pyth Hermes history (needs `PYTH_API_KEY`, server-only; without it both are empty and the card hides them).
   - Prediction cards: `question` (market name), `expiryTs` (`end_ts`), `marketPda`, and `probYes` computed from the market's reserves with pm-AMM's math (`Φ((y−x)/L_eff)`, `L_eff = L₀·√(T−t)`).
   - **Mocked (`// MOCK` in source):** sentiment on every card, and the shape of prediction sparklines (they end at the real probability).
+  - One market per perp asset: the deepest (largest `L₀`) unresolved, unexpired market whose name mentions the asset. Markets with `L₀ = 0` are skipped; they cannot be priced or traded.
   - If the pm-AMM read fails the feed returns perps only.
 
 - **`apps/web` (Next.js PWA):** Mobile-first vertical card feed designed for `390x844` iOS Safari / standalone PWA and desktop fallback. Renders exactly four surfaces (Onboarding, Feed, Size Sheet, Positions Sheet), subscribes to live Pyth prices via `@flick/sdk`, and dispatches single-signature trades without blocking the feed.
