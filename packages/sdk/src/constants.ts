@@ -10,14 +10,14 @@ export const DEVNET_USDC_MINT = new PublicKey(
   "3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ"
 );
 
-/** Default placeholder program ID for flick_perps (overridden via env after devnet deploy). */
+/** Deployed devnet program ID for flick_perps. */
 export const DEFAULT_FLICK_PERPS_PROGRAM_ID = new PublicKey(
-  "FLKPrp1111111111111111111111111111111111111"
+  "Dx3TxSdKjXDdBHoizKcLd68WipozJJjZmG6rzmVHe4Rn"
 );
 
-/** Default placeholder program ID for flick_resolver (overridden via env after devnet deploy). */
+/** Deployed devnet program ID for flick_resolver. */
 export const DEFAULT_FLICK_RESOLVER_PROGRAM_ID = new PublicKey(
-  "FLKRsv1111111111111111111111111111111111111"
+  "8Vy8RbpiB43MSSsg38ekXz9FH7GnaBjv5TVoMiH9UzDj"
 );
 
 /** Pyth Solana Receiver program ID on devnet & mainnet. */

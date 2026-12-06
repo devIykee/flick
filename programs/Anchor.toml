@@ -5,12 +5,12 @@ resolution = true
 skip-lint = false
 
 [programs.devnet]
-flick_perps = "FLKPrp1111111111111111111111111111111111111"
-flick_resolver = "FLKRsv1111111111111111111111111111111111111"
+flick_perps = "Dx3TxSdKjXDdBHoizKcLd68WipozJJjZmG6rzmVHe4Rn"
+flick_resolver = "8Vy8RbpiB43MSSsg38ekXz9FH7GnaBjv5TVoMiH9UzDj"
 
 [programs.localnet]
-flick_perps = "FLKPrp1111111111111111111111111111111111111"
-flick_resolver = "FLKRsv1111111111111111111111111111111111111"
+flick_perps = "Dx3TxSdKjXDdBHoizKcLd68WipozJJjZmG6rzmVHe4Rn"
+flick_resolver = "8Vy8RbpiB43MSSsg38ekXz9FH7GnaBjv5TVoMiH9UzDj"
 
 [registry]
 url = "https://api.apr.dev"

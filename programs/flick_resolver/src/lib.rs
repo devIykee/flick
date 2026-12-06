@@ -11,7 +11,7 @@ use anchor_lang::solana_program::{
     program::invoke_signed,
 };
 
-declare_id!("FLKRsv1111111111111111111111111111111111111");
+declare_id!("8Vy8RbpiB43MSSsg38ekXz9FH7GnaBjv5TVoMiH9UzDj");
 
 /// Live `$PREDICT` pm-AMM program ID on Solana devnet & mainnet.
 /// Source: https://predict-pm-amm.dev and `@pm-amm/sdk@0.2.0`.

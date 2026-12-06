@@ -20,7 +20,7 @@ use math::{
 use pyth::read_pyth_price;
 use state::{Market, Pool, Position, MARKET_SEED, POOL_SEED, POSITION_SEED, VAULT_SEED};
 
-declare_id!("FLKPrp1111111111111111111111111111111111111");
+declare_id!("Dx3TxSdKjXDdBHoizKcLd68WipozJJjZmG6rzmVHe4Rn");
 
 /// Anchor discriminator size in bytes.
 const DISCRIMINATOR_LEN: usize = 8;

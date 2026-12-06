@@ -2,7 +2,7 @@
 
 ## 1. `flick_perps`
 
-- **Devnet Program ID:** `FLKPrp1111111111111111111111111111111111111` *(placeholder until devnet deploy; will be updated with deployed address)*
+- **Devnet Program ID:** `Dx3TxSdKjXDdBHoizKcLd68WipozJJjZmG6rzmVHe4Rn`
 - **Source:** `programs/flick_perps/src/`
 
 ### Accounts & PDA Seeds
@@ -54,7 +54,7 @@
 
 ## 2. `flick_resolver`
 
-- **Devnet Program ID:** `FLKRsv1111111111111111111111111111111111111` *(placeholder until devnet deploy)*
+- **Devnet Program ID:** `8Vy8RbpiB43MSSsg38ekXz9FH7GnaBjv5TVoMiH9UzDj`
 - **Target pm-AMM Program ID:** `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y` (`$PREDICT` pm-AMM, devnet & mainnet)
 - **Source:** `programs/flick_resolver/src/lib.rs`
 
