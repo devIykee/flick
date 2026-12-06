@@ -117,3 +117,115 @@ export async function executePredictionSwipe(params: {
   );
   return params.wallet.signAndSend(tx);
 }
+
+/** Unified position row shape for the Positions Sheet (perps + predictions). */
+export interface OpenPositionItem {
+  id: string;
+  kind: "perp" | "predict";
+  title: string;
+  side: "long" | "short" | "yes" | "no";
+  sizeUsd: number;
+  pnlUsd: number;
+  /** Perp fields */
+  marketId?: number;
+  leverage?: number;
+  entryPriceUsd?: number;
+  /** Prediction fields */
+  pmAmmMarketPda?: string;
+  resolved?: boolean;
+  canClaim?: boolean;
+}
+
+/**
+ * Fetches all open `flick_perps` positions for `owner` across SOL (0), BTC (1), ETH (2)
+ * directly from Solana devnet PDAs.
+ */
+export async function fetchOpenPerpPositions(
+  connection: Connection,
+  owner: PublicKey,
+  livePricesUsd: Record<"SOL" | "BTC" | "ETH", number>
+): Promise<OpenPositionItem[]> {
+  const {
+    DEFAULT_FLICK_PERPS_PROGRAM_ID,
+    USDC_PRECISION,
+    computeUnrealizedPnl1e6,
+    getMarketPda,
+    getPositionPda,
+  } = await import("@flick/sdk");
+
+  const defs: Array<{ id: number; sym: "SOL" | "BTC" | "ETH" }> = [
+    { id: 0, sym: "SOL" },
+    { id: 1, sym: "BTC" },
+    { id: 2, sym: "ETH" },
+  ];
+
+  const posPdas = defs.map((d) => {
+    const [mPda] = getMarketPda(d.id, DEFAULT_FLICK_PERPS_PROGRAM_ID);
+    const [pPda] = getPositionPda(mPda, owner, DEFAULT_FLICK_PERPS_PROGRAM_ID);
+    return pPda;
+  });
+
+  const infos = await connection.getMultipleAccountsInfo(posPdas);
+  const out: OpenPositionItem[] = [];
+
+  infos.forEach((info, i) => {
+    if (!info || info.data.length < 114) return;
+    const d = info.data;
+    // Position layout: 8 disc + 32 owner + 32 market + 1 is_long + 8 collateral + 8 size_notional + 1 leverage + 8 entry_price
+    const isLong = d[72] === 1;
+    const sizeNotional1e6 = d.readBigUInt64LE(81);
+    const leverage = d[89];
+    const entryPrice1e6 = d.readBigUInt64LE(90);
+    const sym = defs[i].sym;
+    const curPrice1e6 = BigInt(Math.round((livePricesUsd[sym] || 0) * USDC_PRECISION));
+    const pnl1e6 =
+      curPrice1e6 > 0n
+        ? computeUnrealizedPnl1e6(sizeNotional1e6, entryPrice1e6, curPrice1e6, isLong)
+        : 0n;
+
+    out.push({
+      id: `perp-${defs[i].id}`,
+      kind: "perp",
+      title: sym,
+      side: isLong ? "long" : "short",
+      sizeUsd: Number(sizeNotional1e6) / USDC_PRECISION,
+      pnlUsd: Number(pnl1e6) / USDC_PRECISION,
+      marketId: defs[i].id,
+      leverage,
+      entryPriceUsd: Number(entryPrice1e6) / USDC_PRECISION,
+    });
+  });
+
+  return out;
+}
+
+/**
+ * Claims winning USDC from a resolved `$PREDICT` pm-AMM market (1 winning token = 1 USDC).
+ */
+export async function claimPredictionWinnings(params: {
+  connection: Connection;
+  wallet: FlickWalletContextValue;
+  marketPda: PublicKey;
+  amountMicro: number;
+}): Promise<string> {
+  if (!params.wallet.publicKey) {
+    throw new Error("wallet not ready");
+  }
+  const pmClient = await createReadOnlyPmAmmClient(
+    params.connection,
+    PM_AMM_PROGRAM_ID,
+    DEVNET_USDC_MINT
+  );
+  const ix = await pmClient.ix.claimWinnings({
+    signer: params.wallet.publicKey,
+    market: params.marketPda,
+    amount: params.amountMicro,
+  });
+  return params.wallet.signAndSend(
+    new Transaction().add(
+      ComputeBudgetProgram.setComputeUnitLimit({ units: PM_AMM_COMPUTE_UNITS }),
+      ix
+    )
+  );
+}
+

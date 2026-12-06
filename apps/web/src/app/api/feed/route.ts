@@ -1,12 +1,28 @@
 import { NextResponse } from "next/server";
 import { Connection } from "@solana/web3.js";
 import {
+  DEFAULT_FLICK_PERPS_PROGRAM_ID,
   DEVNET_USDC_MINT,
   PM_AMM_PROGRAM_ID,
   PYTH_FEED_IDS,
   createReadOnlyPmAmmClient,
   fetchPythPricesOnChain,
+  getMarketPda,
 } from "@flick/sdk";
+
+/** Decodes `long_count` and `short_count` from a `flick_perps::Market` account buffer. */
+function decodeMarketSentimentPct(data: Buffer | undefined, fallbackPct: number): number {
+  if (!data || data.length < 130) return fallbackPct;
+  // Market layout: 8 disc + 2 id + (4 + len) symbol + 32 feed + 2+2+2+8+8+8+8+16+8 = offset to long_count
+  const symLen = data.readUInt32LE(10);
+  const offset = 10 + 4 + symLen + 32 + 2 + 2 + 2 + 8 + 8 + 8 + 8 + 16 + 8;
+  if (data.length < offset + 16) return fallbackPct;
+  const longCount = Number(data.readBigUInt64LE(offset));
+  const shortCount = Number(data.readBigUInt64LE(offset + 8));
+  const total = longCount + shortCount;
+  if (total <= 0) return fallbackPct;
+  return Math.min(99, Math.max(1, Math.round((longCount / total) * 100)));
+}
 
 /** Unified card shape consumed by the vertical swipe feed. */
 export interface FeedCard {
@@ -59,7 +75,14 @@ export async function GET() {
   try {
     const rpcUrl = process.env.NEXT_PUBLIC_SOLANA_RPC_URL || DEFAULT_DEVNET_RPC;
     const connection = new Connection(rpcUrl, "confirmed");
-    const pyth = await fetchPythPricesOnChain(connection);
+    const [pyth, marketInfos] = await Promise.all([
+      fetchPythPricesOnChain(connection),
+      connection.getMultipleAccountsInfo([
+        getMarketPda(0, DEFAULT_FLICK_PERPS_PROGRAM_ID)[0],
+        getMarketPda(1, DEFAULT_FLICK_PERPS_PROGRAM_ID)[0],
+        getMarketPda(2, DEFAULT_FLICK_PERPS_PROGRAM_ID)[0],
+      ]),
+    ]);
 
     const sol = pyth.SOL;
     const btc = pyth.BTC;
@@ -75,7 +98,7 @@ export async function GET() {
         isPaused: sol?.isPaused ?? true,
         subtitle: "+2.4% 24h", // MOCK: 24h delta until Pyth Benchmarks historical candle endpoint is wired
         sparkline: buildAnchoredSparkline(sol?.priceUsd ?? 150, 1),
-        longPct: 68, // MOCK: Seeded initial sentiment before on-chain swipe count > 0
+        longPct: decodeMarketSentimentPct(marketInfos[0]?.data, 68),
         perpMarketId: 0,
         pythFeedId: PYTH_FEED_IDS.SOL,
       },
@@ -88,7 +111,7 @@ export async function GET() {
         isPaused: btc?.isPaused ?? true,
         subtitle: "+1.1% 24h", // MOCK: 24h delta until Pyth Benchmarks historical candle endpoint is wired
         sparkline: buildAnchoredSparkline(btc?.priceUsd ?? 95000, 3),
-        longPct: 61, // MOCK: Seeded initial sentiment before on-chain swipe count > 0
+        longPct: decodeMarketSentimentPct(marketInfos[1]?.data, 61),
         perpMarketId: 1,
         pythFeedId: PYTH_FEED_IDS.BTC,
       },
@@ -101,7 +124,7 @@ export async function GET() {
         isPaused: eth?.isPaused ?? true,
         subtitle: "-0.8% 24h", // MOCK: 24h delta until Pyth Benchmarks historical candle endpoint is wired
         sparkline: buildAnchoredSparkline(eth?.priceUsd ?? 3400, 5),
-        longPct: 54, // MOCK: Seeded initial sentiment before on-chain swipe count > 0
+        longPct: decodeMarketSentimentPct(marketInfos[2]?.data, 54),
         perpMarketId: 2,
         pythFeedId: PYTH_FEED_IDS.ETH,
       },

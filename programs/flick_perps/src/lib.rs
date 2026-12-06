@@ -163,7 +163,20 @@ pub mod flick_perps {
         let pyth = read_pyth_price(&ctx.accounts.pyth_price, &market.pyth_feed_id, now)?;
         accrue_funding_inner(market_key, market, pyth.price, now)?;
 
-        let size_notional = collateral
+        let gross_notional = collateral
+            .checked_mul(leverage as u64)
+            .ok_or(FlickPerpsError::MathOverflow)?;
+
+        // Fee rounds UP against trader and stays in the shared pool.
+        let open_fee = compute_fee_ceil(gross_notional, pool.fee_bps)?;
+        let net_collateral = collateral
+            .checked_sub(open_fee)
+            .ok_or(FlickPerpsError::ZeroCollateral)?;
+        require!(net_collateral > 0, FlickPerpsError::ZeroCollateral);
+
+        // Size notional from net_collateral so effective leverage is strictly == leverage (<= 10x)
+        // and entry liquidation price matches the SDK/UI formula exactly.
+        let size_notional = net_collateral
             .checked_mul(leverage as u64)
             .ok_or(FlickPerpsError::MathOverflow)?;
 
@@ -180,11 +193,6 @@ pub mod flick_perps {
             market.max_oi_bps_of_tvl,
         )?;
 
-        // Fee rounds UP against trader and stays in the shared pool.
-        let open_fee = compute_fee_ceil(size_notional, pool.fee_bps)?;
-        let net_collateral = collateral
-            .checked_sub(open_fee)
-            .ok_or(FlickPerpsError::ZeroCollateral)?;
         let mm = compute_maintenance_margin_ceil(size_notional, market.maintenance_margin_bps)?;
         require!(net_collateral > mm, FlickPerpsError::ZeroCollateral);
 
@@ -328,22 +336,28 @@ pub mod flick_perps {
             .checked_sub(close_fee as i128)
             .ok_or(FlickPerpsError::MathOverflow)?;
 
-        let payout: u64 = if equity > 0 {
+        // Cap payout at (position.collateral + pool.total_liquidity) so winning traders can
+        // always exit and never drain other traders' locked margin.
+        let max_solvent_payout = position
+            .collateral
+            .checked_add(pool.total_liquidity)
+            .ok_or(FlickPerpsError::MathOverflow)?;
+        let raw_payout: u64 = if equity > 0 {
             u64::try_from(equity).map_err(|_| error!(FlickPerpsError::MathOverflow))?
         } else {
             0
         };
+        let payout: u64 = raw_payout.min(max_solvent_payout);
 
-        // Update pool TVL by net delta (pool gains when trader loses, pays when trader wins).
+        // Update pool TVL by net delta (pool gains when trader loses, pays up to TVL when trader wins).
         let pool_delta: i128 = (position.collateral as i128)
             .checked_sub(payout as i128)
             .ok_or(FlickPerpsError::MathOverflow)?;
         let new_tvl = (pool.total_liquidity as i128)
             .checked_add(pool_delta)
             .ok_or(FlickPerpsError::MathOverflow)?;
-        require!(new_tvl >= 0, FlickPerpsError::InsufficientPoolLiquidity);
         pool.total_liquidity =
-            u64::try_from(new_tvl).map_err(|_| error!(FlickPerpsError::MathOverflow))?;
+            u64::try_from(new_tvl.max(0)).map_err(|_| error!(FlickPerpsError::MathOverflow))?;
         pool.cumulative_fees = pool
             .cumulative_fees
             .checked_add(close_fee)

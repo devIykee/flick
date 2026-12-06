@@ -120,16 +120,33 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     }
   }, [keypair, refreshBalances]);
 
+  const txQueueRef = useMemo(() => ({ tail: Promise.resolve() }), []);
+
   const signAndSend = useCallback(
     async (tx: Transaction): Promise<string> => {
       if (!keypair) throw new Error("wallet not ready");
-      const sig = await sendAndConfirmTransaction(connection, tx, [keypair], {
-        commitment: "confirmed",
+      let resolveSig!: (sig: string) => void;
+      let rejectSig!: (err: unknown) => void;
+      const resultPromise = new Promise<string>((res, rej) => {
+        resolveSig = res;
+        rejectSig = rej;
       });
-      void refreshBalances();
-      return sig;
+
+      txQueueRef.tail = txQueueRef.tail.then(async () => {
+        try {
+          const sig = await sendAndConfirmTransaction(connection, tx, [keypair], {
+            commitment: "confirmed",
+          });
+          void refreshBalances();
+          resolveSig(sig);
+        } catch (err) {
+          rejectSig(err);
+        }
+      });
+
+      return resultPromise;
     },
-    [connection, keypair, refreshBalances]
+    [connection, keypair, refreshBalances, txQueueRef]
   );
 
   const value = useMemo<FlickWalletContextValue>(
