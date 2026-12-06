@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Next.js / Web
+apps/web/.next/
+apps/web/out/
+apps/web/build/
+.vercel
+
+# Rust / Anchor / Solana
+target/
+.anchor/
+test-ledger/
+**/*.rs.bk
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.json.keypair
+*-keypair.json
+id.json
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
