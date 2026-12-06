@@ -17,16 +17,20 @@ Anchor instruction discriminators are precomputed byte constants instead of Node
 
 ### Pyth Oracle (`src/pyth.ts`)
 
+- `PYTH_PRICE_ACCOUNTS`: `{ SOL, BTC, ETH }` — canonical Pyth Push Oracle shard-0 `PriceUpdateV2` PDAs (`7UVimff...`, `4cSM2e6...`, `42amVS4...`).
 - `evaluatePythPrice(feedId, rawPrice, rawConf, expo, publishTime, nowSecs?) => PythPriceSnapshot`
   Validates raw Pyth fields against `MAX_ORACLE_AGE_SECS = 30` and `MAX_ORACLE_CONF_BPS = 100` (1%). Returns `isPaused: true` with `pauseReason: "stale" | "confidence" | "invalid"` when unsafe.
+- `fetchPythPricesOnChain(connection, accounts?) => Promise<Record<"SOL" | "BTC" | "ETH", PythPriceSnapshot>>`
+  Reads canonical Pyth Push Oracle `PriceUpdateV2` accounts directly from Solana RPC (zero external HTTP dependencies) and runs `evaluatePythPrice`.
 - `fetchPythPrices(feedIds, hermesUrl?) => Promise<Record<string, PythPriceSnapshot>>`
-  Fetches latest prices from Pyth Hermes REST API and runs `evaluatePythPrice` on each feed.
+  Optional Hermes REST fetcher.
 
 ```ts
-import { fetchPythPrices, PYTH_FEED_IDS } from "@flick/sdk";
+import { Connection } from "@solana/web3.js";
+import { fetchPythPricesOnChain } from "@flick/sdk";
 
-const prices = await fetchPythPrices([PYTH_FEED_IDS.SOL, PYTH_FEED_IDS.BTC]);
-if (prices[PYTH_FEED_IDS.SOL].isPaused) {
+const prices = await fetchPythPricesOnChain(new Connection(rpcUrl, "confirmed"));
+if (prices.SOL.isPaused) {
   // UI displays "price paused" and disables swipe commits
 }
 ```
@@ -60,7 +64,7 @@ const maxPayout = estimatePredictionMaxPayoutUsd(10, "yes", 0.5); // 19.6
 - `buildLiquidateIx(params: LiquidateParams) => TransactionInstruction`
 
 ```ts
-import { buildOpenPositionIx } from "@flick/sdk";
+import { buildOpenPositionIx, PYTH_PRICE_ACCOUNTS } from "@flick/sdk";
 
 const ix = buildOpenPositionIx({
   trader: wallet.publicKey,
@@ -68,21 +72,29 @@ const ix = buildOpenPositionIx({
   isLong: true,
   collateralUsd: 10,
   leverage: 5,
-  pythPriceAccount,
+  pythPriceAccount: PYTH_PRICE_ACCOUNTS.SOL,
 });
 ```
 
 ### Predictions (`src/predictions.ts`)
 
-- `createReadOnlyPmAmmClient(connection, programId?, usdcMint?) => PmAmmClient`
+- `createReadOnlyPmAmmClient(connection, programId?, usdcMint?) => Promise<PmAmmClient>`
 - `getResolverConfigPda(pmAmmMarket, resolverProgramId?) => [PublicKey, number]`
+- `getMarketAuthorityPda(pmAmmMarket, resolverProgramId?) => [PublicKey, number]`
 - `buildPredictionSwipeIx(client, signer, marketPda, side, stakeUsd, minOutputMicro?) => Promise<TransactionInstruction>`
-- `buildResolveWithPythIx(pmAmmMarket, pythPriceAccount, resolverProgramId?, pmAmmProgramId?) => TransactionInstruction`
+- `buildResolveWithPythIx(pmAmmMarket, pythPriceAccount, resolverProgramId?, pmAmmProgramId?) => TransactionInstruction` (5 accounts including `market_authority` PDA)
 
 ```ts
 import { Connection } from "@solana/web3.js";
 import { createReadOnlyPmAmmClient, buildPredictionSwipeIx } from "@flick/sdk";
 
-const pm = createReadOnlyPmAmmClient(new Connection(rpcUrl));
+const pm = await createReadOnlyPmAmmClient(new Connection(rpcUrl));
 const ix = await buildPredictionSwipeIx(pm, wallet.publicKey, marketPda, "yes", 10, minOut);
 ```
+
+### Web Execution Helpers (`apps/web/src/lib/flick.ts` + `useFlickWallet()`)
+
+- `useFlickWallet()`: Auto-generated embedded devnet wallet (`localStorage`, Safari Private Browsing safe) with `balancesLoaded`, FIFO HTTP-polling `signAndSend`, and `fundWallet()`.
+- `executePerpSwipe`, `closePerpPosition`: silent single-flick perp open/close.
+- `executePredictionSwipe`: bundles `1_000_000` CU + idempotent YES/NO ATAs + `$PREDICT` pm-AMM swap.
+- `fetchOpenPerpPositions`, `fetchOpenPredictionPositions`, `claimPredictionWinnings`: Positions Sheet reads & winning claims.
