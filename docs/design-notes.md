@@ -66,7 +66,7 @@ Every mechanism in `flick` is grounded in peer-reviewed or published market-micr
 | Short liquidation price | Round **DOWN** | floor division |
 | Execution price (`conf` spread) | Adverse to trader | `+conf` on buy, `-conf` on sell |
 
-### 1.6 Position Netting (upgrade, pending redeploy)
+### 1.6 Position Netting (upgrade)
 
 One `Position` PDA per `(market, trader)` now holds the trader's **net** exposure, the aggregation used by most perp venues.
 
@@ -104,6 +104,7 @@ One `Position` PDA per `(market, trader)` now holds the trader's **net** exposur
 - **Partial close.** `close_n = ⌊size × bps / 10 000⌋`, `close_c = ⌊collateral × bps / 10 000⌋`. The share is settled exactly like a full close; the remainder keeps entry and funding snapshot, and must still satisfy `equity > mm` at the index price.
 - **Trigger condition.** On the Pyth index (not the conf-band fill): long when `p ≥ tp` or `p ≤ sl`; short when `p ≤ tp` or `p ≥ sl`. Execution fills at the conf-band exit like any close, so in a gap a stop fills past its level. Kaminski & Lo (2014, *Journal of Financial Markets* 18) show a stop rule limits exposure rather than guaranteeing a price, and under a random walk adds no expected return. It is a risk tool, not an edge.
 - **Keeper economics.** 0.10 USDC per execution, taken from the owner's payout (capped by it), never from LPs. The app executes the owner's own orders, so they keep the reward.
+- **Order lifetime (pending redeploy).** `position_opened_at` voids an order across reopens, but `unix_timestamp` has one-second resolution. Audit #7 bumped `opened_at` on a same-second flip; a full close then a reopen in the same second still left the order live. `close_position` and `liquidate` now close the order (PDA `["trigger", position]`, checked on-chain) when it is passed, so an order cannot outlive the position it was set on.
 
 ---
 
@@ -138,7 +139,19 @@ One `Position` PDA per `(market, trader)` now holds the trader's **net** exposur
 
 - **Choice limited:** a resolver can pick only among the genuine updates published in those 2 s (Pythnet publishes about every 400 ms).
 - **Data always exists:** on 20 random historical seconds, Hermes returned an update at exactly the requested second.
-- **Works any time after expiry:** `packages/program-tests/scripts/resolve-at-expiry.ts` posts the historical update and resolves in one batch.
+- **Works any time after expiry:** `packages/program-tests/scripts/resolve-at-expiry.ts` posts the historical update and resolves in one batch; `/api/keeper` does the same for every expired market on each run.
+
+### 2.1d Market Terms — Black & Scholes (1973)
+
+`packages/program-tests/scripts/create-markets.ts` sets each market's terms from data rather than by hand, so cards open near a fair price and LPs are not picked off at the first swipe:
+
+- **Strike** = spot rounded to a readable step (SOL $1, BTC $500, ETH $25), so every question opens close to a coin flip.
+- **σ** = annualized stdev of 24 hourly Pyth log-returns (`× √(24·365)`).
+- **Opening probability** = `Φ(d₂)`, `d₂ = (ln(S/K) − σ²τ/2) / (σ√τ)` with zero rates: the risk-neutral probability of finishing above `K` under the same log-normal diffusion pm-AMM assumes (§2.1). Clamped to 5–95%, written to pm-AMM as `initial_price_bps`.
+
+### 2.1e Sentiment Without Swap History (`apps/web`)
+
+pm-AMM emits no swap events (its IDL has only `LZeroSuggestion`) and an RPC cannot read past account states, so a YES-price history cannot be rebuilt. Prediction cards therefore draw the asset's own 24h Pyth line, which is what moves the probability, and sentiment counts wallets holding a non-zero YES vs NO balance. Before any flick the bar is a neutral track reading "no flicks yet" rather than an invented split.
 
 ### 2.2 LMSR Fallback Reference (Not Active)
 

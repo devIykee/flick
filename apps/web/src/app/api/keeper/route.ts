@@ -1,5 +1,7 @@
 import {
   buildExecuteTriggerIx,
+  buildResolveWithPythIx,
+  PM_AMM_PROGRAM_ID,
   DEFAULT_FLICK_PERPS_PROGRAM_ID,
   DEVNET_USDC_MINT,
   fetchPythPricesOnChain,
@@ -11,13 +13,19 @@ import {
   createAssociatedTokenAccountIdempotentInstruction,
   getAssociatedTokenAddressSync,
 } from "@solana/spl-token";
+import { PythSolanaReceiver } from "@pythnetwork/pyth-solana-receiver";
 import { Keypair, PublicKey, Transaction, sendAndConfirmTransaction } from "@solana/web3.js";
 import bs58 from "bs58";
 
+import { keeperKeypair, keypairWallet } from "@/lib/keeper";
 import { PERP_MARKETS } from "@/lib/markets";
+import { fetchResolverTerms, RESOLVER_PROGRAM, type ResolverTerms } from "@/lib/resolver";
+import { hermesConfig } from "@/lib/server-env";
 import { getConnection } from "@/lib/solana";
 
 export const dynamic = "force-dynamic";
+/** Posting Pyth updates and confirming several transactions can take tens of seconds. */
+export const maxDuration = 60;
 
 /** `sha256("account:TriggerOrder")[0..8]`. */
 const TRIGGER_ORDER_DISCRIMINATOR = Buffer.from([236, 61, 42, 190, 152, 12, 106, 116]);
@@ -27,21 +35,54 @@ const PERPS_PROGRAM = new PublicKey(
   process.env.NEXT_PUBLIC_FLICK_PERPS_PROGRAM_ID ?? DEFAULT_FLICK_PERPS_PROGRAM_ID.toBase58()
 );
 
-function keeperKeypair(): Keypair | null {
-  const raw = process.env.KEEPER_SECRET_KEY;
-  if (!raw) return null;
-  try {
-    return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(raw) as number[]));
-  } catch {
-    return null;
+/** Must match `RESOLUTION_WINDOW_SECS` in `programs/flick_resolver`. */
+const RESOLUTION_WINDOW_SECS = 2;
+const PM_AMM_PROGRAM = new PublicKey(process.env.NEXT_PUBLIC_PM_AMM_PROGRAM_ID ?? PM_AMM_PROGRAM_ID.toBase58());
+
+/**
+ * Settles one expired market: fetches the Pyth update published at its expiry second from Hermes
+ * (historical, so this works any time after expiry), posts it through the Pyth receiver
+ * (Wormhole-verified) and calls `resolve_with_pyth` against it. Returns signatures or the reason
+ * it could not.
+ */
+async function resolveMarket(keeper: Keypair, terms: ResolverTerms): Promise<string> {
+  const hermes = hermesConfig();
+  if (!hermes) return "PYTH_API_KEY not set";
+  const res = await fetch(
+    `${hermes.url}/v2/updates/price/${terms.expiryTs}?ids[]=${terms.feedId}&encoding=base64&parsed=true`,
+    { headers: { Authorization: `Bearer ${hermes.apiKey}` }, cache: "no-store" }
+  );
+  if (!res.ok) return `Hermes ${res.status}`;
+  const body = (await res.json()) as { binary: { data: string[] }; parsed: { price: { publish_time: number } }[] };
+  const publishTime = body.parsed[0]?.price.publish_time ?? 0;
+  if (publishTime < terms.expiryTs || publishTime > terms.expiryTs + RESOLUTION_WINDOW_SECS) {
+    return `no Pyth update in [${terms.expiryTs}, ${terms.expiryTs + RESOLUTION_WINDOW_SECS}] (got ${publishTime})`;
   }
+  const receiver = new PythSolanaReceiver({ connection: getConnection(), wallet: keypairWallet(keeper) });
+  const builder = receiver.newTransactionBuilder({ closeUpdateAccounts: true });
+  await builder.addPostPriceUpdates(body.binary.data);
+  await builder.addPriceConsumerInstructions(async (getPriceUpdateAccount) => [
+    {
+      instruction: buildResolveWithPythIx(
+        terms.market,
+        getPriceUpdateAccount(`0x${terms.feedId}`),
+        RESOLVER_PROGRAM,
+        PM_AMM_PROGRAM
+      ),
+      signers: [],
+    },
+  ]);
+  const txs = await builder.buildVersionedTransactions({ computeUnitPriceMicroLamports: 50_000 });
+  const sigs = await receiver.provider.sendAll(txs, { skipPreflight: false });
+  return sigs.join(",");
 }
 
 /**
  * Executes every take-profit / stop-loss order whose price the live on-chain Pyth index has
  * reached. `execute_trigger` is permissionless and pays the caller 0.10 USDC, so this keeps
- * orders working while their owners are offline. Call it every minute from any scheduler with
- * `Authorization: Bearer $CRON_SECRET`.
+ * orders working while their owners are offline. Also resolves every expired, unresolved Flick
+ * prediction market at its expiry price, so winners can claim without anyone running a script.
+ * Call it every few minutes from any scheduler with `Authorization: Bearer $CRON_SECRET`.
  */
 export async function GET(req: Request): Promise<Response> {
   const secret = process.env.CRON_SECRET;
@@ -52,7 +93,8 @@ export async function GET(req: Request): Promise<Response> {
   if (!keeper) return Response.json({ error: "KEEPER_SECRET_KEY not set" }, { status: 500 });
 
   const connection = getConnection();
-  const [orders, prices] = await Promise.all([
+  const now = Math.floor(Date.now() / 1000);
+  const [orders, prices, terms] = await Promise.all([
     connection.getProgramAccounts(PERPS_PROGRAM, {
       filters: [
         { dataSize: TRIGGER_ORDER_SIZE },
@@ -60,6 +102,7 @@ export async function GET(req: Request): Promise<Response> {
       ],
     }),
     fetchPythPricesOnChain(connection),
+    fetchResolverTerms().catch(() => new Map<string, ResolverTerms>()),
   ]);
 
   const markets = new Map(PERP_MARKETS.map((m) => [getMarketPda(m.marketId, PERPS_PROGRAM)[0].toBase58(), m]));
@@ -102,5 +145,17 @@ export async function GET(req: Request): Promise<Response> {
       results.push({ position: position.toBase58(), outcome: err instanceof Error ? err.message.slice(0, 200) : "failed" });
     }
   }
-  return Response.json({ scanned: orders.length, executed: results }, { headers: { "Cache-Control": "no-store" } });
+
+  const resolved: { market: string; outcome: string }[] = [];
+  for (const t of terms.values()) {
+    if (t.resolved || t.expiryTs > now) continue;
+    const outcome = await resolveMarket(keeper, t).catch((err: unknown) =>
+      err instanceof Error ? err.message.slice(0, 200) : "failed"
+    );
+    resolved.push({ market: t.market.toBase58(), outcome });
+  }
+  return Response.json(
+    { scanned: orders.length, executed: results, resolved },
+    { headers: { "Cache-Control": "no-store" } }
+  );
 }

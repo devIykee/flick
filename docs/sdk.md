@@ -109,5 +109,5 @@ const ix = await buildPredictionSwipeIx(pm, wallet.publicKey, marketPda, "yes", 
 - `buildInitInsuranceIx({ payer })`, `buildInitMarketRiskIx({ payer, marketId })` — one-time, permissionless
 - `buildSetRiskParamsIx({ authority, marketId, targetVarPerSec1e18, halfLifeSecs, minCapScaleBps })` — pool authority
 
-`buildOpenPositionIx`, `buildClosePositionIx` and `buildLiquidateIx` now append the `Insurance` and `MarketRisk` accounts. Programs before the upgrade ignore trailing accounts, so the same builders work before and after it.
+`buildOpenPositionIx`, `buildClosePositionIx` and `buildLiquidateIx` now append the `Insurance` and `MarketRisk` accounts. Programs before the upgrade ignore trailing accounts, so the same builders work before and after it. `buildClosePositionIx` also appends the position's `TriggerOrder` PDA, and `buildLiquidateIx` that PDA plus the trader, so the program closes any TP/SL order with the position (a no-op when none exists).
 

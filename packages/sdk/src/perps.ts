@@ -202,6 +202,7 @@ export interface ClosePositionParams {
 
 /**
  * Builds a `flick_perps::close_position` `TransactionInstruction` for the Positions Sheet "close" button.
+ * Always passes the position's `TriggerOrder` PDA so a TP/SL order dies with the position.
  *
  * @param params - Trader, market ID, and Pyth price account.
  */
@@ -227,6 +228,8 @@ export function buildClosePositionIx(params: ClosePositionParams): TransactionIn
       { pubkey: params.pythPriceAccount, isSigner: false, isWritable: false },
       { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
       ...riskAccountMetas(market, programId),
+      // The position's TriggerOrder, closed with it when one exists (a no-op otherwise).
+      { pubkey: getTriggerOrderPda(position, programId)[0], isSigner: false, isWritable: true },
     ],
     data: anchorDiscriminator("close_position"),
   });
@@ -269,6 +272,9 @@ export function buildLiquidateIx(params: LiquidateParams): TransactionInstructio
       { pubkey: params.pythPriceAccount, isSigner: false, isWritable: false },
       { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
       ...riskAccountMetas(market, programId),
+      // The position's TriggerOrder and its owner, who gets the order's rent back.
+      { pubkey: getTriggerOrderPda(position, programId)[0], isSigner: false, isWritable: true },
+      { pubkey: params.trader, isSigner: false, isWritable: true },
     ],
     data: anchorDiscriminator("liquidate"),
   });

@@ -80,7 +80,8 @@ describe("@flick/sdk math & oracle gates", () => {
       pythPriceAccount: pyth,
     });
     assert.equal(closeIx.data.length, 8);
-    assert.equal(closeIx.keys.length, 10);
+    // 8 fixed + insurance + market risk + the trailing TriggerOrder PDA.
+    assert.equal(closeIx.keys.length, 11);
 
     const resolveIx = buildResolveWithPythIx(pmMarket, pyth);
     assert.equal(resolveIx.data.length, 8);

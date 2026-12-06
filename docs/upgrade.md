@@ -7,7 +7,7 @@ Who: the holder of the upgrade authority `5XWy2uxzbMWnfv9smCbSsVhgZvdVtsp1Yor2NM
 ```bash
 cd programs/flick_perps && cargo build-sbf && cd ../flick_resolver && cargo build-sbf && cd ../..
 cargo test --manifest-path programs/Cargo.toml          # 26 Rust unit tests
-pnpm --filter @flick/sdk build && pnpm --filter @flick/program-tests test   # 8 LiteSVM integration tests on the built .so
+pnpm --filter @flick/sdk build && pnpm --filter @flick/program-tests test   # 10 LiteSVM integration tests on the built .so
 ```
 
 Both binaries are SBF v3 (`e_flags = 3`), the same as the programs currently deployed.
@@ -40,12 +40,43 @@ Creates `Insurance` (`["insurance"]`) and `MarketRisk` (`["risk", market]`) for 
 
 Until this runs, the upgraded program rejects trades (the new accounts are required). The web app hides partial close and TP/SL until `Insurance` exists.
 
-## 4. Keepers
+## 4. Keepers and oracle pushes
 
-- **TP/SL:** set `KEEPER_SECRET_KEY` (JSON byte array of a devnet keypair holding some SOL) and `CRON_SECRET` in Vercel, then call `GET /api/keeper` with `Authorization: Bearer $CRON_SECRET` every minute from any scheduler. Vercel's own cron runs at most daily on Hobby, so use an external pinger there. The app also executes the user's own triggers whenever it is open.
-- **Prediction resolution:** after a market's expiry, run
+Set these in Vercel (Production), then redeploy the web app:
+
+| Variable | Value |
+| --- | --- |
+| `PYTH_API_KEY` | Pyth Hermes key (Bearer). Also enables sparklines and 24h change. |
+| `PYTH_HERMES_URL` | `https://hermes.pyth.network` (optional, that is the default) |
+| `KEEPER_SECRET_KEY` | JSON byte array of a fresh devnet keypair (`solana-keygen new -o keeper.json`). Fund it with ~0.05 SOL; the faucet route funds a new address once. It pays for price pushes (≈0.00003 SOL per three-feed push) and resolutions, and earns 0.10 USDC per executed TP/SL. |
+| `CRON_SECRET` | any long random string (`openssl rand -hex 32`) |
+
+Then add the same `CRON_SECRET` as a GitHub Actions repository secret. `.github/workflows/keeper.yml` calls `GET /api/keeper` every 5 minutes (set the repository variable `KEEPER_URL` if the app is not at `flick-lovat.vercel.app`). Trigger it once by hand from the Actions tab to check.
+
+- **TP/SL:** the keeper executes crossed orders; the app also executes the user's own whenever it is open.
+- **Prediction resolution:** the keeper resolves every expired `flick_resolver` market at its expiry price. By hand:
   `PYTH_API_KEY=… KEEPER_KEYPAIR=… pnpm --filter @flick/program-tests exec tsx scripts/resolve-at-expiry.ts <pm-AMM market>`.
-  It posts the Hermes update published at the expiry second and resolves against it in one batch.
+- **Oracle freshness:** `/api/push-prices` keeps the three sponsored Pyth accounts under 30s old while anyone has the app open.
+
+## 5. New markets
+
+```bash
+PYTH_API_KEY=… KEEPER_KEYPAIR=<funded keypair with mock USDC> LIQUIDITY_USD=100 \
+  pnpm --filter @flick/program-tests exec tsx scripts/create-markets.ts SOL:2026-12-11T16:00:00Z BTC:2026-12-11T16:00:00Z
+```
+
+Strike = spot rounded (SOL $1, BTC $500, ETH $25); opening probability = Black-Scholes `Φ(d₂)` with σ from 24 hourly Pyth returns, clamped to 5–95%. pm-AMM rejects markets shorter than about an hour. Live since 2026-12-06:
+
+| Market | Resolves (UTC) | pm-AMM market |
+| --- | --- | --- |
+| will SOL be above $62 by monday 6pm UTC? | Mon Dec 7 18:00 | `Cm9Qx4baiAGqkieTGUeswc6h5QrCrTDzw69yPNuqU5LJ` |
+| will SOL be above $62 by friday 4pm UTC? | Fri Dec 11 16:00 | `3LeiR3bQaQ8tZH2fL7QEcBtw3Yph7dBf1pjGEtpZYknj` |
+| will BTC be above $46,500 by friday 4pm UTC? | Fri Dec 11 16:00 | `AMM6eUaanaFTkpPQ52twq3ew4v9J8nWz9ML5KBcuCT2t` |
+| will ETH be above $1,450 by friday 4pm UTC? | Fri Dec 11 16:00 | `2iocZZGUZisi6Z6wRRSFgePr4cAvjCrmPBQAgiLsHxHD` |
+
+## 6. Pending redeploy: TP/SL order closed with its position
+
+`close_position` and `liquidate` now close the position's `TriggerOrder` when it is passed as a trailing account (`liquidate`: `[trigger_order, owner]`, rent to the owner). The SDK always passes it; the deployed program ignores it, so nothing breaks before the redeploy. Rebuild and redeploy `flick_perps` as in steps 1–2 (`packages/program-tests` covers it: "a close and reopen in the same second does not inherit the old TP/SL").
 
 ## Compatibility
 

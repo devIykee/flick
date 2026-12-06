@@ -434,7 +434,11 @@ test("a stop-loss set on an earlier position cannot close a reopened one", () =>
   assert.equal(h.open(t, true, 10, 5), null);
   h.send([buildSetTriggersIx({ owner: t.publicKey, marketId: 0, takeProfitUsd: 0, stopLossUsd: 99 })], [t]);
   h.tick(5, 100);
-  h.send([buildClosePositionIx({ trader: t.publicKey, marketId: 0, pythPriceAccount: ORACLE, collateralMint: h.mint })], [t]);
+  // A client that predates the trailing TriggerOrder account leaves the order open; the
+  // `position_opened_at` check is what stops it then.
+  const close = buildClosePositionIx({ trader: t.publicKey, marketId: 0, pythPriceAccount: ORACLE, collateralMint: h.mint });
+  close.keys.pop();
+  h.send([close], [t]);
   h.tick(5, 100);
   assert.equal(h.open(t, true, 10, 5), null);
   h.tick(5, 95);
@@ -444,6 +448,52 @@ test("a stop-loss set on an earlier position cannot close a reopened one", () =>
   );
   assert.match(err ?? "", /StaleTrigger|stale/);
   h.send([buildCancelTriggersIx({ owner: t.publicKey, marketId: 0 })], [t]);
+});
+
+test("a close and reopen in the same second does not inherit the old TP/SL", () => {
+  const h = new Harness();
+  const t = Keypair.generate();
+  const keeper = Keypair.generate();
+  h.fund(t.publicKey, 1_000);
+  h.fund(keeper.publicKey, 0);
+  assert.equal(h.open(t, true, 10, 5), null);
+  h.send([buildSetTriggersIx({ owner: t.publicKey, marketId: 0, takeProfitUsd: 0, stopLossUsd: 99 })], [t]);
+  h.tick(5, 100);
+  const orderPda = getTriggerOrderPda(getPositionPda(getMarketPda(0)[0], t.publicKey)[0])[0];
+  const lamportsBefore = h.svm.getBalance(a(t.publicKey)) ?? 0n;
+  // Close and reopen without the clock moving: `opened_at` alone cannot tell them apart.
+  h.send([buildClosePositionIx({ trader: t.publicKey, marketId: 0, pythPriceAccount: ORACLE, collateralMint: h.mint })], [t]);
+  assert.equal(h.data(orderPda), null, "order closed with the position");
+  assert.ok((h.svm.getBalance(a(t.publicKey)) ?? 0n) > lamportsBefore, "order and position rent refunded");
+  assert.equal(h.open(t, true, 10, 5), null);
+  h.tick(0, 95);
+  const err = h.trySend(
+    [buildExecuteTriggerIx({ keeper: keeper.publicKey, owner: t.publicKey, marketId: 0, pythPriceAccount: ORACLE, collateralMint: h.mint })],
+    [keeper]
+  );
+  assert.notEqual(err, null, "no order left to execute");
+  assert.ok(h.position(t.publicKey)?.isLong, "the reopened position is untouched");
+});
+
+test("liquidation closes the position's TP/SL order and refunds its rent to the owner", () => {
+  const h = new Harness();
+  const t = Keypair.generate();
+  const liq = Keypair.generate();
+  h.fund(t.publicKey, 1_000);
+  h.fund(liq.publicKey, 0);
+  assert.equal(h.open(t, true, 10, 10), null);
+  h.send([buildSetTriggersIx({ owner: t.publicKey, marketId: 0, takeProfitUsd: 150, stopLossUsd: 0 })], [t]);
+  const orderPda = getTriggerOrderPda(getPositionPda(getMarketPda(0)[0], t.publicKey)[0])[0];
+  const orderRent = h.svm.getBalance(a(orderPda)) ?? 0n;
+  const ownerBefore = h.svm.getBalance(a(t.publicKey)) ?? 0n;
+  h.tick(10, 90);
+  h.send(
+    [buildLiquidateIx({ liquidator: liq.publicKey, trader: t.publicKey, marketId: 0, pythPriceAccount: ORACLE, collateralMint: h.mint })],
+    [liq]
+  );
+  assert.equal(h.position(t.publicKey), null);
+  assert.equal(h.data(orderPda), null, "order closed");
+  assert.equal((h.svm.getBalance(a(t.publicKey)) ?? 0n) - ownerBefore, orderRent, "owner gets the order rent");
 });
 
 test("a gap past zero equity is covered by insurance instead of LPs", () => {

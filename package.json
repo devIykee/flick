@@ -6,5 +6,10 @@
     "build": "pnpm --filter @flick/sdk build && pnpm --filter @flick/web build",
     "typecheck": "pnpm --filter @flick/sdk build && pnpm -r typecheck",
     "dev": "pnpm --filter @flick/sdk build && pnpm --filter @flick/web dev"
+  },
+  "pnpm": {
+    "overrides": {
+      "@solana/web3.js": "^1.99.0"
+    }
   }
 }
