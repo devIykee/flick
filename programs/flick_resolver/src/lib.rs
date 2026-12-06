@@ -1,14 +1,18 @@
-//! `flick_resolver` — permissionless Pyth oracle adapter for `$PREDICT` pm-AMM markets.
+//! `flick_resolver` — trustless permissionless Pyth oracle adapter for `$PREDICT` pm-AMM markets.
 //!
-//! Markets created on the live `$PREDICT` pm-AMM (`GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`)
-//! with a `ResolverConfig` PDA as their `authority` are resolved permissionlessly at expiry
-//! by reading a validated Pyth `PriceUpdateV2` account (`age <= 30s`, `conf / price <= 1%`)
-//! and CPIing into `pm_amm::resolve_market`.
+//! Solves `$PREDICT` pm-AMM's centralized-resolution limitation with zero human authority:
+//! 1. `create_pyth_market` atomically creates a `$PREDICT` pm-AMM market (`GV1FMG...N16y`)
+//!    whose `authority` is a 0-byte `market_authority` PDA owned by `flick_resolver`, and binds
+//!    its immutable `(pyth_feed_id, strike_price, expiry_ts)` in a `ResolverConfig` PDA.
+//! 2. Once `Clock::unix_timestamp >= expiry_ts`, ANYONE can call `resolve_with_pyth`, which
+//!    validates a Pyth `PriceUpdateV2` account (`age <= 30s`, `age >= -5s`, `conf / price <= 1%`)
+//!    and CPIs into `pm_amm::resolve_market` signed by `market_authority`.
 
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::{
     instruction::{AccountMeta, Instruction},
     program::invoke_signed,
+    system_instruction,
 };
 
 declare_id!("8Vy8RbpiB43MSSsg38ekXz9FH7GnaBjv5TVoMiH9UzDj");
@@ -16,6 +20,9 @@ declare_id!("8Vy8RbpiB43MSSsg38ekXz9FH7GnaBjv5TVoMiH9UzDj");
 /// Live `$PREDICT` pm-AMM program ID on Solana devnet & mainnet.
 /// Source: https://predict-pm-amm.dev and `@pm-amm/sdk@0.2.0`.
 pub const PM_AMM_PROGRAM_ID: Pubkey = pubkey!("GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y");
+
+/// Anchor discriminator for `pm_amm::initialize_market` from `@pm-amm/sdk@0.2.0` IDL.
+pub const PM_AMM_INIT_MARKET_DISCRIMINATOR: [u8; 8] = [35, 35, 189, 193, 155, 48, 170, 203];
 
 /// Anchor discriminator for `pm_amm::resolve_market` from `@pm-amm/sdk@0.2.0` IDL.
 pub const PM_AMM_RESOLVE_DISCRIMINATOR: [u8; 8] = [155, 23, 80, 173, 46, 74, 23, 239];
@@ -39,8 +46,15 @@ pub const BPS_DENOMINATOR: u128 = 10_000;
 /// Target fixed-point exponent (-6, matching 1e6 USD).
 pub const TARGET_PRICE_EXPONENT: i32 = -6;
 
-/// PDA seed for `ResolverConfig`.
+/// PDA seed for `ResolverConfig` data account.
 pub const RESOLVER_SEED: &[u8] = b"resolver";
+
+/// PDA seed for 0-byte System-owned `market_authority` signer PDA.
+pub const AUTHORITY_SEED: &[u8] = b"authority";
+
+/// Maximum temporary rent lamports funded to `market_authority` for pm-AMM account creation
+/// (excess is refunded atomically back to `payer` at end of instruction).
+const MARKET_CREATION_RENT_BUFFER_LAMPORTS: u64 = 50_000_000; // 0.05 SOL
 
 /// Anchor discriminator size in bytes.
 const DISCRIMINATOR_LEN: usize = 8;
@@ -59,30 +73,137 @@ pub enum WinningSide {
 pub mod flick_resolver {
     use super::*;
 
-    /// Registers a Pyth strike/expiry resolution rule for a `$PREDICT` pm-AMM market.
+    /// Atomically creates a trustless Pyth-governed `$PREDICT` pm-AMM market whose sole
+    /// resolution authority is `flick_resolver`'s `market_authority` PDA (zero front-running,
+    /// zero centralized admin key).
     ///
-    /// - **Who can call:** Market creator (pays rent for `ResolverConfig` PDA).
-    /// - **Checks:** `strike_price > 0`, `expiry_ts > now`.
-    pub fn register_market(
-        ctx: Context<RegisterMarket>,
-        pm_amm_market: Pubkey,
+    /// - **Who can call:** Anyone (pays rent for pm-AMM accounts + `ResolverConfig`).
+    /// - **Checks:** `strike_price > 0`, `end_ts > now`, `pm_amm_program == PM_AMM_PROGRAM_ID`,
+    ///   `pm_amm_market` matches derived `[b"market", market_id]` PDA under `PM_AMM_PROGRAM_ID`.
+    pub fn create_pyth_market(
+        ctx: Context<CreatePythMarket>,
+        market_id: u64,
+        end_ts: i64,
+        name: String,
+        initial_price_bps: u16,
         pyth_feed_id: [u8; 32],
         strike_price: u64,
-        expiry_ts: i64,
     ) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
         require!(strike_price > 0, FlickResolverError::InvalidStrike);
-        require!(expiry_ts > now, FlickResolverError::InvalidExpiry);
+        require!(end_ts > now, FlickResolverError::InvalidExpiry);
+        require_keys_eq!(
+            ctx.accounts.pm_amm_program.key(),
+            PM_AMM_PROGRAM_ID,
+            FlickResolverError::InvalidPmAmmProgram
+        );
 
+        let (expected_market, _) =
+            Pubkey::find_program_address(&[b"market", &market_id.to_le_bytes()], &PM_AMM_PROGRAM_ID);
+        require_keys_eq!(
+            ctx.accounts.pm_amm_market.key(),
+            expected_market,
+            FlickResolverError::MarketMismatch
+        );
+
+        let market_key = ctx.accounts.pm_amm_market.key();
+        let auth_bump = ctx.bumps.market_authority;
+        let auth_seeds: &[&[u8]] = &[AUTHORITY_SEED, market_key.as_ref(), &[auth_bump]];
+
+        // 1. Temporarily fund 0-byte `market_authority` PDA so it can pay rent inside pm_amm::initialize_market.
+        let fund_ix = system_instruction::transfer(
+            &ctx.accounts.payer.key(),
+            &ctx.accounts.market_authority.key(),
+            MARKET_CREATION_RENT_BUFFER_LAMPORTS,
+        );
+        anchor_lang::solana_program::program::invoke(
+            &fund_ix,
+            &[
+                ctx.accounts.payer.to_account_info(),
+                ctx.accounts.market_authority.to_account_info(),
+                ctx.accounts.system_program.to_account_info(),
+            ],
+        )?;
+
+        // 2. CPI into `$PREDICT` pm-AMM `initialize_market` with `market_authority` signing as `authority`.
+        let name_bytes = name.as_bytes();
+        let mut ix_data = Vec::with_capacity(8 + 8 + 8 + 4 + name_bytes.len() + 2);
+        ix_data.extend_from_slice(&PM_AMM_INIT_MARKET_DISCRIMINATOR);
+        ix_data.extend_from_slice(&market_id.to_le_bytes());
+        ix_data.extend_from_slice(&end_ts.to_le_bytes());
+        ix_data.extend_from_slice(&(name_bytes.len() as u32).to_le_bytes());
+        ix_data.extend_from_slice(name_bytes);
+        ix_data.extend_from_slice(&initial_price_bps.to_le_bytes());
+
+        let init_ix = Instruction {
+            program_id: PM_AMM_PROGRAM_ID,
+            accounts: vec![
+                AccountMeta::new(ctx.accounts.market_authority.key(), true),
+                AccountMeta::new(ctx.accounts.pm_amm_market.key(), false),
+                AccountMeta::new_readonly(ctx.accounts.collateral_mint.key(), false),
+                AccountMeta::new(ctx.accounts.yes_mint.key(), false),
+                AccountMeta::new(ctx.accounts.no_mint.key(), false),
+                AccountMeta::new(ctx.accounts.vault.key(), false),
+                AccountMeta::new(ctx.accounts.yes_metadata.key(), false),
+                AccountMeta::new(ctx.accounts.no_metadata.key(), false),
+                AccountMeta::new_readonly(ctx.accounts.token_metadata_program.key(), false),
+                AccountMeta::new_readonly(ctx.accounts.system_program.key(), false),
+                AccountMeta::new_readonly(ctx.accounts.token_program.key(), false),
+                AccountMeta::new_readonly(ctx.accounts.rent.key(), false),
+            ],
+            data: ix_data,
+        };
+
+        invoke_signed(
+            &init_ix,
+            &[
+                ctx.accounts.market_authority.to_account_info(),
+                ctx.accounts.pm_amm_market.to_account_info(),
+                ctx.accounts.collateral_mint.to_account_info(),
+                ctx.accounts.yes_mint.to_account_info(),
+                ctx.accounts.no_mint.to_account_info(),
+                ctx.accounts.vault.to_account_info(),
+                ctx.accounts.yes_metadata.to_account_info(),
+                ctx.accounts.no_metadata.to_account_info(),
+                ctx.accounts.token_metadata_program.to_account_info(),
+                ctx.accounts.system_program.to_account_info(),
+                ctx.accounts.token_program.to_account_info(),
+                ctx.accounts.rent.to_account_info(),
+            ],
+            &[auth_seeds],
+        )?;
+
+        // 3. Refund all unused lamports from `market_authority` back to `payer`.
+        let remaining = ctx.accounts.market_authority.lamports();
+        if remaining > 0 {
+            let refund_ix = system_instruction::transfer(
+                &ctx.accounts.market_authority.key(),
+                &ctx.accounts.payer.key(),
+                remaining,
+            );
+            invoke_signed(
+                &refund_ix,
+                &[
+                    ctx.accounts.market_authority.to_account_info(),
+                    ctx.accounts.payer.to_account_info(),
+                    ctx.accounts.system_program.to_account_info(),
+                ],
+                &[auth_seeds],
+            )?;
+        }
+
+        // 4. Record immutable Pyth resolution parameters.
         let config = &mut ctx.accounts.resolver_config;
-        config.pm_amm_market = pm_amm_market;
+        config.pm_amm_market = market_key;
         config.pyth_feed_id = pyth_feed_id;
         config.strike_price = strike_price;
-        config.expiry_ts = expiry_ts;
+        config.expiry_ts = end_ts;
         config.resolved = false;
         config.winning_side = 0;
         config.resolved_price = 0;
         config.bump = ctx.bumps.resolver_config;
+        config.authority_bump = auth_bump;
+
         Ok(())
     }
 
@@ -90,8 +211,8 @@ pub mod flick_resolver {
     /// using a validated Pyth `PriceUpdateV2` price feed.
     ///
     /// - **Who can call:** Anyone once `Clock::unix_timestamp >= config.expiry_ts`.
-    /// - **Checks:** Not yet resolved, `now >= expiry_ts`, Pyth owner + Full verification +
-    ///   feed ID match + `age <= 30s` + `conf / price <= 1%`, `pm_amm_program` ID match.
+    /// - **Checks:** Not yet resolved, `now >= expiry_ts`, `pm_amm_market` owned by `PM_AMM_PROGRAM_ID`,
+    ///   Pyth owner + Full verification + feed ID match + `age <= 30s` + `age >= -5s` + `conf / price <= 1%`.
     pub fn resolve_with_pyth(ctx: Context<ResolveWithPyth>) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
         let config = &mut ctx.accounts.resolver_config;
@@ -100,6 +221,11 @@ pub mod flick_resolver {
         require!(now >= config.expiry_ts, FlickResolverError::MarketNotExpired);
         require_keys_eq!(
             ctx.accounts.pm_amm_program.key(),
+            PM_AMM_PROGRAM_ID,
+            FlickResolverError::InvalidPmAmmProgram
+        );
+        require_keys_eq!(
+            *ctx.accounts.pm_amm_market.owner,
             PM_AMM_PROGRAM_ID,
             FlickResolverError::InvalidPmAmmProgram
         );
@@ -118,7 +244,7 @@ pub mod flick_resolver {
 
         let outcome = evaluate_outcome(pyth_price, config.strike_price);
 
-        // CPI into `$PREDICT` pm-AMM `resolve_market(winning_side)` signed by `resolver_config` PDA.
+        // CPI into `$PREDICT` pm-AMM `resolve_market(winning_side)` signed by `market_authority` PDA.
         let mut ix_data = Vec::with_capacity(9);
         ix_data.extend_from_slice(&PM_AMM_RESOLVE_DISCRIMINATOR);
         ix_data.push(outcome as u8);
@@ -126,22 +252,22 @@ pub mod flick_resolver {
         let cpi_ix = Instruction {
             program_id: PM_AMM_PROGRAM_ID,
             accounts: vec![
-                AccountMeta::new_readonly(config.key(), true),
+                AccountMeta::new_readonly(ctx.accounts.market_authority.key(), true),
                 AccountMeta::new(ctx.accounts.pm_amm_market.key(), false),
             ],
             data: ix_data,
         };
 
         let market_key = config.pm_amm_market;
-        let signer_seeds: &[&[u8]] = &[RESOLVER_SEED, market_key.as_ref(), &[config.bump]];
+        let auth_seeds: &[&[u8]] = &[AUTHORITY_SEED, market_key.as_ref(), &[config.authority_bump]];
 
         invoke_signed(
             &cpi_ix,
             &[
-                config.to_account_info(),
+                ctx.accounts.market_authority.to_account_info(),
                 ctx.accounts.pm_amm_market.to_account_info(),
             ],
-            &[signer_seeds],
+            &[auth_seeds],
         )?;
 
         config.resolved = true;
@@ -252,7 +378,7 @@ pub fn parse_pyth_price(
     u64::try_from(scaled).map_err(|_| error!(FlickResolverError::MathOverflow))
 }
 
-/// On-chain configuration binding a `$PREDICT` pm-AMM market to a Pyth strike/expiry rule.
+/// On-chain configuration binding a `$PREDICT` pm-AMM market to an immutable Pyth strike/expiry rule.
 #[account]
 #[derive(InitSpace)]
 pub struct ResolverConfig {
@@ -270,13 +396,14 @@ pub struct ResolverConfig {
     pub winning_side: u8,
     /// Normalized 1e6 Pyth price recorded at resolution.
     pub resolved_price: u64,
-    /// PDA bump seed.
+    /// `ResolverConfig` PDA bump seed.
     pub bump: u8,
+    /// `market_authority` PDA bump seed.
+    pub authority_bump: u8,
 }
 
 #[derive(Accounts)]
-#[instruction(pm_amm_market: Pubkey)]
-pub struct RegisterMarket<'info> {
+pub struct CreatePythMarket<'info> {
     #[account(mut)]
     pub payer: Signer<'info>,
 
@@ -284,11 +411,48 @@ pub struct RegisterMarket<'info> {
         init,
         payer = payer,
         space = DISCRIMINATOR_LEN + ResolverConfig::INIT_SPACE,
-        seeds = [RESOLVER_SEED, pm_amm_market.as_ref()],
+        seeds = [RESOLVER_SEED, pm_amm_market.key().as_ref()],
         bump,
     )]
     pub resolver_config: Account<'info, ResolverConfig>,
 
+    /// CHECK: 0-byte System-owned PDA that signs `pm_amm::initialize_market` and `pm_amm::resolve_market`.
+    #[account(
+        mut,
+        seeds = [AUTHORITY_SEED, pm_amm_market.key().as_ref()],
+        bump,
+    )]
+    pub market_authority: UncheckedAccount<'info>,
+
+    /// CHECK: Derived `[b"market", market_id]` PDA verified in handler and initialized by `pm_amm`.
+    #[account(mut)]
+    pub pm_amm_market: UncheckedAccount<'info>,
+
+    /// CHECK: SPL collateral mint forwarded to `pm_amm::initialize_market`.
+    pub collateral_mint: UncheckedAccount<'info>,
+    /// CHECK: Forwarded to `pm_amm::initialize_market`.
+    #[account(mut)]
+    pub yes_mint: UncheckedAccount<'info>,
+    /// CHECK: Forwarded to `pm_amm::initialize_market`.
+    #[account(mut)]
+    pub no_mint: UncheckedAccount<'info>,
+    /// CHECK: Forwarded to `pm_amm::initialize_market`.
+    #[account(mut)]
+    pub vault: UncheckedAccount<'info>,
+    /// CHECK: Metaplex metadata account forwarded to `pm_amm::initialize_market`.
+    #[account(mut)]
+    pub yes_metadata: UncheckedAccount<'info>,
+    /// CHECK: Metaplex metadata account forwarded to `pm_amm::initialize_market`.
+    #[account(mut)]
+    pub no_metadata: UncheckedAccount<'info>,
+    /// CHECK: Metaplex Token Metadata program forwarded to `pm_amm::initialize_market`.
+    pub token_metadata_program: UncheckedAccount<'info>,
+    /// CHECK: SPL Token program forwarded to `pm_amm::initialize_market`.
+    pub token_program: UncheckedAccount<'info>,
+    /// CHECK: Rent sysvar forwarded to `pm_amm::initialize_market`.
+    pub rent: UncheckedAccount<'info>,
+    /// CHECK: Verified against `PM_AMM_PROGRAM_ID`.
+    pub pm_amm_program: UncheckedAccount<'info>,
     pub system_program: Program<'info, System>,
 }
 
@@ -301,7 +465,14 @@ pub struct ResolveWithPyth<'info> {
     )]
     pub resolver_config: Account<'info, ResolverConfig>,
 
-    /// CHECK: Target pm-AMM market verified against `resolver_config.pm_amm_market`.
+    /// CHECK: 0-byte authority PDA verified by seeds & bump; signs `pm_amm::resolve_market`.
+    #[account(
+        seeds = [AUTHORITY_SEED, resolver_config.pm_amm_market.as_ref()],
+        bump = resolver_config.authority_bump,
+    )]
+    pub market_authority: UncheckedAccount<'info>,
+
+    /// CHECK: Target pm-AMM market verified against `resolver_config.pm_amm_market` and owner.
     #[account(
         mut,
         constraint = pm_amm_market.key() == resolver_config.pm_amm_market @ FlickResolverError::MarketMismatch,

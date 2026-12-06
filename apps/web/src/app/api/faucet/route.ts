@@ -29,13 +29,20 @@ const DEFAULT_MINT_USDC = 500;
  */
 export async function POST(req: Request) {
   try {
-    const body = (await req.json()) as { wallet?: string; amountUsd?: number };
-    if (!body.wallet) {
+    const body = (await req.json().catch(() => ({}))) as { wallet?: unknown };
+    if (typeof body.wallet !== "string" || !body.wallet.trim()) {
       return NextResponse.json({ error: "wallet required" }, { status: 400 });
     }
 
-    const recipient = new PublicKey(body.wallet);
-    const amountUsd = Math.min(Math.max(Number(body.amountUsd ?? DEFAULT_MINT_USDC), 10), 10_000);
+    let recipient: PublicKey;
+    try {
+      recipient = new PublicKey(body.wallet.trim());
+    } catch {
+      return NextResponse.json({ error: "invalid wallet address" }, { status: 400 });
+    }
+
+    // Public onboarding faucet strictly mints fixed $500 mock USDC (never caller-controlled).
+    const amountUsd = DEFAULT_MINT_USDC;
     const rpcUrl = process.env.NEXT_PUBLIC_SOLANA_RPC_URL || DEFAULT_DEVNET_RPC;
     const connection = new Connection(rpcUrl, "confirmed");
 

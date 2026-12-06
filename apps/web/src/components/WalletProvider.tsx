@@ -14,7 +14,6 @@ import {
   LAMPORTS_PER_SOL,
   PublicKey,
   Transaction,
-  sendAndConfirmTransaction,
 } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { DEVNET_USDC_MINT, USDC_PRECISION } from "@flick/sdk";
@@ -52,11 +51,55 @@ function loadOrCreateKeypair(): Keypair {
       }
     }
   } catch {
-    // Corrupted storage — regenerate cleanly.
+    // Corrupted or blocked storage — generate fresh ephemeral keypair.
   }
   const fresh = Keypair.generate();
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(fresh.secretKey)));
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(fresh.secretKey)));
+  } catch {
+    // Safari Private Browsing / iframe fallback: keep keypair in memory for this session.
+  }
   return fresh;
+}
+
+/**
+ * Confirms a transaction via fast HTTP status polling (immune to iOS Safari PWA WebSocket drops).
+ */
+async function sendAndConfirmViaHttp(
+  connection: Connection,
+  tx: Transaction,
+  signer: Keypair
+): Promise<string> {
+  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
+  tx.recentBlockhash = blockhash;
+  tx.feePayer = signer.publicKey;
+  tx.sign(signer);
+
+  const sig = await connection.sendRawTransaction(tx.serialize(), {
+    skipPreflight: false,
+    preflightCommitment: "confirmed",
+    maxRetries: 3,
+  });
+
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    const { value } = await connection.getSignatureStatuses([sig]);
+    const status = value[0];
+    if (status) {
+      if (status.err) {
+        throw new Error(`transaction failed: ${JSON.stringify(status.err)}`);
+      }
+      if (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized") {
+        return sig;
+      }
+    }
+    const blockHeight = await connection.getBlockHeight("confirmed").catch(() => 0);
+    if (blockHeight > lastValidBlockHeight) {
+      throw new Error("transaction expired before confirmation");
+    }
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  throw new Error("transaction confirmation timed out");
 }
 
 /**
@@ -134,9 +177,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
 
       txQueueRef.tail = txQueueRef.tail.then(async () => {
         try {
-          const sig = await sendAndConfirmTransaction(connection, tx, [keypair], {
-            commitment: "confirmed",
-          });
+          const sig = await sendAndConfirmViaHttp(connection, tx, keypair);
           void refreshBalances();
           resolveSig(sig);
         } catch (err) {

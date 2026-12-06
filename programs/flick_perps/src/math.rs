@@ -219,7 +219,8 @@ pub fn compute_pnl_pool_favored(
         Ok(num / (entry_price as i128))
     } else {
         // Loss: round UP in magnitude (away from zero, favors pool)
-        let abs_loss = ceil_div_u128((-num) as u128, entry_price as u128)?;
+        let neg_num = num.checked_neg().ok_or(FlickPerpsError::MathOverflow)?;
+        let abs_loss = ceil_div_u128(neg_num as u128, entry_price as u128)?;
         let loss_i128 =
             i128::try_from(abs_loss).map_err(|_| error!(FlickPerpsError::MathOverflow))?;
         loss_i128

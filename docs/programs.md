@@ -21,10 +21,11 @@
 | `initialize_pool` | `authority` (admin) | `fee_bps: u16` | `fee_bps <= 500` |
 | `deposit_pool` | `depositor` (anyone) | `amount: u64` | `amount > 0`, vault & mint match |
 | `create_market` | `pool.authority` | `market_id`, `symbol`, `pyth_feed_id`, `max_oi_bps_of_tvl`, `maintenance_margin_bps`, `liquidation_reward_bps`, `kappa_bps_per_hour`, `skew_scale` | `max_oi_bps <= 10_000`, `0 < mm_bps < 10_000`, `liq_reward < mm_bps`, `symbol.len() <= 12` |
+| `set_market_paused` | `pool.authority` | `paused: bool` | Emergency pause on new opens (closes & liquidations stay enabled) |
 | `accrue_funding` | Permissionless | none | Pyth owner, Full verification, feed ID, `age <= 30s`, `conf / price <= 1%` |
-| `open_position` | `trader` | `is_long: bool`, `collateral: u64`, `leverage: u8` | Unpaused, `collateral > 0`, `1 <= leverage <= 10`, Pyth 30s/1%, side OI <= LVR cap, `net_collateral > maintenance_margin` |
-| `close_position` | `position.owner` | none | Pyth 30s/1%, vault balance >= payout; closes `Position` PDA and refunds rent |
-| `liquidate` | Permissionless (`liquidator`) | none | Pyth 30s/1%, `equity < maintenance_margin`; pays liquidator reward, absorbs rest into pool, closes `Position` PDA |
+| `open_position` | `trader` | `is_long: bool`, `collateral: u64`, `leverage: u8` | Unpaused, `collateral > 0`, `1 <= leverage <= 10`, Pyth 30s/1%, side OI <= LVR cap, `net_collateral > maintenance_margin`, `trader_token != vault` |
+| `close_position` | `position.owner` | none | Pyth 30s/1%, `position.market == market`, `trader_token != vault`, payout capped at `collateral + pool.total_liquidity` |
+| `liquidate` | Permissionless (`liquidator`) | none | Pure Pyth index price 30s/1%, `equity < maintenance_margin`, `reward <= position.collateral`, `liquidator_token != vault` |
 
 ### Error Codes (`FlickPerpsError`)
 
@@ -35,7 +36,7 @@
 - `InvalidOracleOwner` — `pyth_price` account not owned by `rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ`
 - `InvalidOracleAccount` — malformed `PriceUpdateV2` or non-Full verification
 - `OracleFeedMismatch` — Pyth `feed_id` != `market.pyth_feed_id`
-- `OraclePriceStale` — `now - publish_time > 30`
+- `OraclePriceStale` — `now - publish_time > 30` or `< -5`
 - `OracleConfidenceTooWide` — `conf * 10_000 > price * 100` (> 1%)
 - `InvalidOraclePrice` — non-positive price or un-normalizable exponent
 - `PositionHealthy` — `equity >= maintenance_margin` on `liquidate`
@@ -62,14 +63,15 @@
 
 | Account | PDA Seeds | Key Fields |
 | --- | --- | --- |
-| `ResolverConfig` | `["resolver", pm_amm_market.key()]` | `pm_amm_market`, `pyth_feed_id`, `strike_price`, `expiry_ts`, `resolved`, `winning_side`, `resolved_price`, `bump` |
+| `ResolverConfig` | `["resolver", pm_amm_market.key()]` | `pm_amm_market`, `pyth_feed_id`, `strike_price`, `expiry_ts`, `resolved`, `winning_side`, `resolved_price`, `bump`, `authority_bump` |
+| `market_authority` (0-byte signer PDA) | `["authority", pm_amm_market.key()]` | System-owned 0-byte PDA that signs `pm_amm::initialize_market` and `pm_amm::resolve_market` |
 
 ### Instructions
 
 | Instruction | Signer / Access | Args | Checks |
 | --- | --- | --- | --- |
-| `register_market` | `payer` | `pm_amm_market`, `pyth_feed_id`, `strike_price`, `expiry_ts` | `strike_price > 0`, `expiry_ts > now` |
-| `resolve_with_pyth` | Permissionless | none | `!resolved`, `now >= expiry_ts`, Pyth owner + Full + feed ID + `age <= 30s` + `conf <= 1%`, CPIs `pm_amm::resolve_market` signed by `ResolverConfig` PDA |
+| `create_pyth_market` | `payer` (anyone) | `market_id`, `end_ts`, `name`, `initial_price_bps`, `pyth_feed_id`, `strike_price` | Atomically creates `$PREDICT` pm-AMM market with `market_authority` PDA as sole resolution authority (zero human key, zero front-running), refunds unused rent, initializes `ResolverConfig` |
+| `resolve_with_pyth` | Permissionless | none | `!resolved`, `now >= expiry_ts`, `pm_amm_market.owner == PM_AMM_PROGRAM_ID`, Pyth owner + Full + feed ID + `-5 <= age <= 30s` + `conf <= 1%`, CPIs `pm_amm::resolve_market` signed by `market_authority` PDA |
 
 ### Events
 

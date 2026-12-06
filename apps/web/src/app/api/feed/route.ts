@@ -10,6 +10,8 @@ import {
   getMarketPda,
 } from "@flick/sdk";
 
+export const dynamic = "force-dynamic";
+
 /** Decodes `long_count` and `short_count` from a `flick_perps::Market` account buffer. */
 function decodeMarketSentimentPct(data: Buffer | undefined, fallbackPct: number): number {
   if (!data || data.length < 130) return fallbackPct;
@@ -154,7 +156,6 @@ export async function GET() {
         const dayStr = endDate.toUTCString().slice(0, 16).toLowerCase();
 
         // Compute live implied YES probability: P = Phi((y - x) / (L_0 * sqrt(T - t)))
-        // Q48 fixed-point fields on pm-AMM Market account (scale = 2^48).
         const Q48 = 2 ** 48;
         const x = Number(m.account.reserveYes?.toString() ?? 0) / Q48;
         const y = Number(m.account.reserveNo?.toString() ?? 0) / Q48;
@@ -164,7 +165,6 @@ export async function GET() {
         let yesProb = 50;
         if (lEff > 0) {
           const z = (y - x) / lEff;
-          // Abramowitz & Stegun 7.1.26 normal CDF approximation
           const ax = Math.abs(z) / Math.SQRT2;
           const t = 1 / (1 + 0.3275911 * ax);
           const poly =
@@ -177,27 +177,39 @@ export async function GET() {
         const decodedName = Array.isArray(m.account.name)
           ? Buffer.from(m.account.name).toString("utf8").replace(/\0+$/, "").trim()
           : String(m.account.name ?? "").trim();
+
+        const upper = decodedName.toUpperCase();
+        const detectedSym: "SOL" | "BTC" | "ETH" = upper.includes("BTC")
+          ? "BTC"
+          : upper.includes("ETH")
+            ? "ETH"
+            : "SOL";
+        const matchedPyth = pyth[detectedSym];
+
         cards.push({
           id: `predict-${m.publicKey.toBase58().slice(0, 8)}`,
           kind: "predict",
           title: decodedName || `will SOL be above $${Math.round((sol?.priceUsd ?? 150) * 1.05)} by fri 4pm UTC?`,
-          symbol: idx === 0 ? "SOL" : idx === 1 ? "BTC" : "ETH",
+          symbol: detectedSym,
           value: yesProb,
-          isPaused: sol?.isPaused ?? false,
+          isPaused: matchedPyth?.isPaused ?? false,
           subtitle: `resolves ${dayStr} UTC`,
           sparkline: buildAnchoredSparkline(yesProb, 7 + idx),
           longPct: yesProb,
           pmAmmMarketPda: m.publicKey.toBase58(),
-          pythFeedId: PYTH_FEED_IDS.SOL,
+          pythFeedId: PYTH_FEED_IDS[detectedSym],
         });
       });
     } catch {
       // Fallback if devnet RPC is unreachable during local offline build
     }
 
-    // Interleave perp and prediction cards so the user experiences both in the first 2 swipes.
+    // Deterministically order prediction cards SOL -> BTC -> ETH and interleave with perps.
+    const symOrder: Record<"SOL" | "BTC" | "ETH", number> = { SOL: 0, BTC: 1, ETH: 2 };
     const perps = cards.filter((c) => c.kind === "perp");
-    const preds = cards.filter((c) => c.kind === "predict");
+    const preds = cards
+      .filter((c) => c.kind === "predict")
+      .sort((a, b) => symOrder[a.symbol] - symOrder[b.symbol]);
     const interleaved: FeedCard[] = [];
     const maxLen = Math.max(perps.length, preds.length);
     for (let i = 0; i < maxLen; i++) {
@@ -205,7 +217,10 @@ export async function GET() {
       if (preds[i]) interleaved.push(preds[i]);
     }
 
-    return NextResponse.json({ cards: interleaved, updatedAt: Date.now() });
+    return NextResponse.json(
+      { cards: interleaved, updatedAt: Date.now() },
+      { headers: { "Cache-Control": "no-store, max-age=0" } }
+    );
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to load feed" },

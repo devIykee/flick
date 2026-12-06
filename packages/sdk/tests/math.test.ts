@@ -78,6 +78,6 @@ describe("@flick/sdk math & oracle gates", () => {
 
     const resolveIx = buildResolveWithPythIx(pmMarket, pyth);
     assert.equal(resolveIx.data.length, 8);
-    assert.equal(resolveIx.keys.length, 4);
+    assert.equal(resolveIx.keys.length, 5);
   });
 });

@@ -122,6 +122,14 @@ pub mod flick_perps {
         Ok(())
     }
 
+    /// Toggles emergency pause on a perpetual market (blocks new opens; closes and liquidations remain active).
+    ///
+    /// - **Who can call:** `pool.authority` only.
+    pub fn set_market_paused(ctx: Context<SetMarketPaused>, paused: bool) -> Result<()> {
+        ctx.accounts.market.paused = paused;
+        Ok(())
+    }
+
     /// Permissionless funding crank updating `market.cumulative_funding_long`
     /// using Pyth index price and OI-skewed mark price (Ackerer et al. 2026).
     ///
@@ -620,6 +628,25 @@ pub struct CreateMarket<'info> {
 }
 
 #[derive(Accounts)]
+pub struct SetMarketPaused<'info> {
+    pub authority: Signer<'info>,
+
+    #[account(
+        seeds = [POOL_SEED],
+        bump = pool.bump,
+        constraint = pool.authority == authority.key() @ FlickPerpsError::Unauthorized,
+    )]
+    pub pool: Account<'info, Pool>,
+
+    #[account(
+        mut,
+        seeds = [MARKET_SEED, &market.market_id.to_le_bytes()],
+        bump = market.bump,
+    )]
+    pub market: Account<'info, Market>,
+}
+
+#[derive(Accounts)]
 pub struct AccrueFunding<'info> {
     #[account(
         mut,
@@ -669,6 +696,7 @@ pub struct OpenPosition<'info> {
 
     #[account(
         mut,
+        constraint = trader_token.key() != vault.key() @ FlickPerpsError::Unauthorized,
         constraint = trader_token.mint == pool.collateral_mint @ FlickPerpsError::Unauthorized,
         constraint = trader_token.owner == trader.key() @ FlickPerpsError::Unauthorized,
     )]
@@ -706,6 +734,7 @@ pub struct ClosePosition<'info> {
         seeds = [POSITION_SEED, market.key().as_ref(), trader.key().as_ref()],
         bump = position.bump,
         constraint = position.owner == trader.key() @ FlickPerpsError::Unauthorized,
+        constraint = position.market == market.key() @ FlickPerpsError::Unauthorized,
     )]
     pub position: Account<'info, Position>,
 
@@ -717,6 +746,7 @@ pub struct ClosePosition<'info> {
 
     #[account(
         mut,
+        constraint = trader_token.key() != vault.key() @ FlickPerpsError::Unauthorized,
         constraint = trader_token.mint == pool.collateral_mint @ FlickPerpsError::Unauthorized,
         constraint = trader_token.owner == trader.key() @ FlickPerpsError::Unauthorized,
     )]
@@ -752,6 +782,7 @@ pub struct Liquidate<'info> {
         close = liquidator,
         seeds = [POSITION_SEED, market.key().as_ref(), position.owner.as_ref()],
         bump = position.bump,
+        constraint = position.market == market.key() @ FlickPerpsError::Unauthorized,
     )]
     pub position: Account<'info, Position>,
 
@@ -763,6 +794,7 @@ pub struct Liquidate<'info> {
 
     #[account(
         mut,
+        constraint = liquidator_token.key() != vault.key() @ FlickPerpsError::Unauthorized,
         constraint = liquidator_token.mint == pool.collateral_mint @ FlickPerpsError::Unauthorized,
     )]
     pub liquidator_token: Account<'info, TokenAccount>,
