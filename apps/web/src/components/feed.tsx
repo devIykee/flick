@@ -9,6 +9,8 @@ import { useCallback, useRef, useState } from "react";
 import { useFlickWallet } from "@/components/WalletProvider";
 import { useFeed } from "@/hooks/use-feed";
 import { useLivePrices } from "@/hooks/use-live-prices";
+import { usePositions } from "@/hooks/use-positions";
+import { useTrader } from "@/hooks/use-trader";
 import { useTradePrefs } from "@/hooks/use-trade-prefs";
 import type { FeedCard } from "@/lib/feed-types";
 import { FEED_SCALE_UNDER_SHEET } from "@/lib/physics";
@@ -38,7 +40,8 @@ export function Feed({
   tutorial: boolean;
   onTutorialDone: () => void;
 }) {
-  const cards = useFeed();
+  const feed = useFeed();
+  const cards = feed?.cards ?? null;
   const prices = useLivePrices();
   const [prefs, setPrefs] = useTradePrefs();
   const [sheet, setSheet] = useState<OpenSheet>(null);
@@ -64,6 +67,15 @@ export function Feed({
     toast.show({ tone: "neutral", text: "not enough devnet funds", action: { label: "get funds", onPress: () => void getFunds() } });
   }, [toast, wallet]);
 
+  const { positions, loaded: positionsLoaded, refresh: refreshPositions } = usePositions(feed?.predictionMarkets ?? null);
+  const trader = useTrader(refreshPositions, needFunds);
+  const onSwipe = useCallback(
+    (card: FeedCard, direction: "left" | "right" | "up") => {
+      if (direction !== "up") trader.trade(card, direction, prefs.sizeUsd, prefs.leverage);
+    },
+    [trader, prefs.sizeUsd, prefs.leverage]
+  );
+
   const progress = useMotionValue(0);
   const scale = useTransform(progress, [0, 1], [1, FEED_SCALE_UNDER_SHEET]);
   const main = useRef<HTMLElement>(null);
@@ -81,7 +93,7 @@ export function Feed({
   return (
     <>
       <motion.main ref={main} className="h-dvh overflow-hidden bg-bg" style={{ scale }}>
-        <TopBar positionCount={0} onPositionsPress={() => setSheet("positions")} />
+        <TopBar positionCount={positions.length} onPositionsPress={() => setSheet("positions")} />
         <div className="feed-frame mx-auto max-w-feed">
           {ready ? (
             <CardStack
@@ -90,6 +102,7 @@ export function Feed({
               sizeUsd={prefs.sizeUsd}
               leverage={prefs.leverage}
               onOpenSize={openSize}
+              onSwipe={onSwipe}
               interactive={sheet === null}
               tradeBlocked={tradeBlocked}
               onNeedFunds={needFunds}
@@ -113,7 +126,16 @@ export function Feed({
           close();
         }}
       />
-      <PositionsSheet open={sheet === "positions"} onClose={close} progress={progress} />
+      <PositionsSheet
+        open={sheet === "positions"}
+        onClose={close}
+        progress={progress}
+        positions={positions}
+        loaded={positionsLoaded}
+        prices={prices}
+        onClosePosition={trader.close}
+        onClaim={trader.claim}
+      />
     </>
   );
 }

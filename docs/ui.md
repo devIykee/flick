@@ -20,7 +20,7 @@ It should feel like a native iPhone app, not a website. If a judge opens it in S
 - Text muted: `#8A8A8F`
 - Long / Yes: `#22C55E`
 - Short / No: `#EF4444`
-- Accent (primary button or link): `#A3E635`
+- Accent (primary button or link): `#A2BFFE` (pastel blue; replaced lime `#A3E635` on 2026-12-06 at the owner's request)
 
 ## Materials
 
@@ -80,6 +80,8 @@ It should feel like a native iPhone app, not a website. If a judge opens it in S
 - The onboarding line is the spec sentence verbatim, broken after "go short." so no sentence splits across lines.
 - Tutorial (`card-stack.tsx`, `swipe-card.tsx`): on the first card while `flick_tutorial_done_v1` is unset and no sheet is open, it cycles right → left → up every `2.2s`. The card nudges past the stamp threshold and back (`0.6s` spring, then settle), so the real tint and stamp show, while a caption with a Lucide arrow names the gesture (`swipe right to go long` / `for yes`, `swipe left to go short` / `for no`, `swipe up to skip`). The first committed swipe, key or button ends it for good. A finger on the card stops the nudge mid-flight. No nudge under reduced motion.
 - Out of funds: with less USDC than the selected size, or less than `0.002` SOL for fees, a left/right swipe returns the card and shows the `not enough devnet funds` toast with `get funds` (accent). That shows `getting devnet funds` with a spinner, then hides, or turns red with `faucet failed. tap to retry.` Skip always works. Unknown balances never block.
+- Trade toasts follow the spec copy: `longing SOL · $10 · 5x` → `longed SOL · $10 · 5x` with `view tx` (devnet explorer, auto-dismiss 3s) or `trade failed. tap to retry.` (stays; tap re-sends the same trade). Shorts read `shorting` / `shorted`; predictions read `betting yes · $10` / `bet yes · $10`. Close and claim use `closing SOL` / `closed SOL` and `claiming $X` / `claimed $X`, with `close failed.` / `claim failed. tap to retry.` A funds error from the chain shows the out-of-funds toast instead.
+- Positions rows: market, side chip (`long`/`short`/`yes`/`no` in green/red), size (perps: collateral and leverage, e.g. `$9.95 · 5x` after the open fee; predictions: shares), live perp PnL recomputed every price tick with `computeUnrealizedPnl1e6`, then `close` (disabled while that market's price is paused, since the program would reject it), `pending`, `claim`, or `lost` for a resolved losing prediction (the spec names no state for that). The badge counts all rows. A list taller than the sheet scrolls, and then only the grabber drags the sheet.
 - Toasts (`components/toast.tsx`): one at a time; a new toast replaces the current one. They slide down from under the status bar on the sheet spring and dismiss by swiping up (projected). Auto-dismiss waits while a finger is on the toast. Tones: material, green (`bg-long`), red (`bg-short`).
 - Double-tap zoom is disabled with `touch-action: manipulation` on `html` plus `maximum-scale=1, user-scalable=no` in the viewport.
 
@@ -105,6 +107,10 @@ Taken with Playwright at `390x844`, `deviceScaleFactor: 2`. Each has a `-grey` t
 | Onboarding, faucet failed | [14](screenshots/14-onboarding-faucet-failed.png) | [14-grey](screenshots/14-onboarding-faucet-failed-grey.png) |
 | Tutorial on the first card (nudging right) | [15](screenshots/15-tutorial.png) | [15-grey](screenshots/15-tutorial-grey.png) |
 | Out of funds toast | [16](screenshots/16-toast-no-funds.png) | [16-grey](screenshots/16-toast-no-funds-grey.png) |
+| Pending trade toast | [17](screenshots/17-toast-pending.png) | [17-grey](screenshots/17-toast-pending-grey.png) |
+| Confirmed trade toast (real devnet tx) | [18](screenshots/18-toast-confirmed.png) | [18-grey](screenshots/18-toast-confirmed-grey.png) |
+| Positions sheet with real rows (SOL long, live PnL; SOL YES pending) | [19](screenshots/19-positions-rows.png) | [19-grey](screenshots/19-positions-rows-grey.png) |
+| Failed trade toast | [20](screenshots/20-toast-failed.png) | [20-grey](screenshots/20-toast-failed-grey.png) |
 
 ## Spacing & Geometry
 

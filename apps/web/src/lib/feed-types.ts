@@ -40,6 +40,11 @@ export type FeedCard = PerpCard | PredictionCard;
 /** `GET /api/feed` body. */
 export interface FeedResponse {
   cards: FeedCard[];
+  /**
+   * Every Flick pm-AMM market (USDC collateral), in any state, so the client can read prediction
+   * holdings, including resolved markets to claim, without scanning the whole pm-AMM program.
+   */
+  predictionMarkets: string[];
   /** Unix ms. */
   updatedAt: number;
 }
