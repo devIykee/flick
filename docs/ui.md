@@ -1,0 +1,185 @@
+# UI Specification
+
+This document is the source of truth for the `apps/web` frontend. Follow every constraint exactly.
+
+## The Bar
+
+It should feel like a native iPhone app, not a website. If a judge opens it in Safari on an iPhone and can tell it's a web page, we failed. No sloppiness. Every pixel and every frame is deliberate.
+
+## Platform & Stack
+
+- **Platform**: Mobile-first web app, installable as a PWA. Design for `390x844`. Must also work on desktop because judges may test there.
+- **Stack**: Next.js + TypeScript + Tailwind. `framer-motion` for gestures and springs. `@number-flow/react` for rolling numbers. `lucide-react` for icons. Solana Wallet Adapter.
+
+## Colors (the only colors allowed)
+
+- Background: `#0A0A0B`
+- Card surface: `#141416`
+- Card border: `#232326`
+- Text primary: `#F5F5F5`
+- Text muted: `#8A8A8F`
+- Long / Yes: `#22C55E`
+- Short / No: `#EF4444`
+- Accent (primary button or link): `#A3E635`
+
+## Materials
+
+- Top bar and bottom sheets use an iOS-style material: `background: rgba(20, 20, 22, 0.72)` with `backdrop-filter: blur(24px) saturate(180%)`.
+- Everything else is solid. No blur on cards.
+
+## Visual Restraint (hard rules, no exceptions)
+
+- No gradients anywhere except the swipe tint overlay. No gradient text, no gradient buttons, no gradient borders, no mesh or aurora backgrounds.
+- No purple, violet, or indigo. No "web3 neon" palette. Only the colors listed above.
+- Color has a job. Green and red mean long/yes and short/no, and nothing else. The accent is used on at most one element per screen. Everything else is greyscale.
+- No glow, no colored shadows, no outer shadows on cards. Depth comes from the surface color and the 1px border only.
+- No decorative elements: no blobs, orbs, particles, grid backgrounds, noise textures, floating shapes, or 3D coins.
+- No emojis as icons. One icon set only: Lucide, `1.5px` stroke, `20px`. Use icons only where text alone is unclear.
+- No glassmorphism beyond the top bar and sheets material.
+- No stock shadcn look: no default `rounded-md` cards stacked with borders and shadows, no badge soup, no default `gray-500` text. Use the tokens above.
+- No marketing copy in the app. No hero sections, no "revolutionizing trading", no taglines inside the product.
+- White space is the design. When unsure, remove something.
+- Test: screenshot any screen and convert it to greyscale. If it still reads clearly, the color use is right. If it looks like a Dribbble shot or a crypto landing page, start over.
+
+## Typography
+
+- Font stack: `-apple-system, "SF Pro Display", "SF Pro Text", Inter, sans-serif` (gives true SF Pro on iPhone).
+- `font-variant-numeric: tabular-nums` on every number.
+- Price / probability: `56px`, weight `700`
+- Market title: `22px`, weight `600`
+- Labels and chips: `13px`, weight `500`, uppercase, `letter-spacing: 0.04em`
+- Body and toasts: `15px`, weight `400`
+- Numbers never jump. Every price and probability change uses a rolling digit transition (`@number-flow/react`).
+
+## Spacing & Geometry
+
+- `8px` grid.
+- Card margin: `16px`.
+- Card corner radius: `24px`.
+
+## Screens (only these four — no other routes)
+
+### a. Onboarding (first visit only)
+
+- One screen. Wordmark `flick`, one line: `"swipe right to go long. swipe left to go short. that's it."`
+- Button: `"connect wallet"` (Phantom, Solflare, Backpack via Wallet Adapter). Devnet.
+- If devnet balance is zero, show one button: `"get devnet funds"`. Then go straight to the feed.
+- A 3-step gesture tutorial overlaid on the first card only: right = long/yes, left = short/no, up = skip. Dismiss on first real swipe. Never show again.
+
+### b. Feed (the whole app)
+
+- One card fills the screen inside the safe area.
+- Top bar (`48px`, material background): `flick` wordmark left. Positions icon right with a badge showing open position count. Nothing else.
+- Card layout, top to bottom:
+  1. Chip: `PERP` or `PREDICT`
+  2. Market title: `SOL` or the prediction question (e.g., `will SOL be above $X by friday 4pm UTC?`)
+  3. Big number: live price (perp) or yes probability as `%` (prediction). Rolls to new values, tints green or red for `300ms` on change.
+  4. `24h` change (perp) or `"resolves fri 4pm UTC"` (prediction), muted.
+  5. Sparkline: 1 line, no axes, no labels, `120px` tall, last 24h.
+  6. Sentiment bar: one horizontal bar split green/red with text like `"68% flicked long"`. This is the only social proof.
+  7. Bottom: current size and leverage as one line, e.g. `"$10 · 5x"`. Tap it to open the size sheet.
+- Desktop / accessibility fallback: three buttons under the card: `"short"` / `"skip"` / `"long"` (or `"no"` / `"skip"` / `"yes"`). Keyboard: Left Arrow, Up Arrow, Right Arrow.
+- Preload the next 2 cards. The next card sits behind the current one, scaled to `0.95`.
+
+### c. Size Sheet (bottom sheet over the feed)
+
+- `40%` screen height.
+- Size chips: `$5`, `$10`, `$25`, `$50`. One selected.
+- Leverage chips (perp cards only): `2x`, `5x`, `10x`. Hidden on prediction cards.
+- One line showing liquidation price for perps, or max payout for predictions.
+- Button: `"done"`. The selection becomes the default for every future swipe until changed.
+- No text inputs. No sliders.
+
+### d. Positions Sheet (bottom sheet over the feed)
+
+- `70%` screen height.
+- One list. Each row: market, side chip (`long`/`short`/`yes`/`no`), size, live PnL in green or red.
+- Perp row: one button `"close"`.
+- Prediction row: shows `"pending"` until resolved, then `"claim"` if won.
+- Empty state: `"no positions. go flick something."` with a button that closes the sheet.
+- No charts, no history tab, no filters.
+
+## Gestures and Motion
+
+- Springs for everything that moves. No linear or fixed-duration easing on gestures, cards, or sheets.
+- Interruptible: any animation can be grabbed mid-flight and redirected. Never lock input while something animates.
+- Drag follows the finger 1:1. Card rotates up to `12deg` at full drag, pivot at bottom center.
+- Tint overlay fades in with drag distance: green on right, red on left, max `35%` opacity.
+- Label stamps in at `20%` drag: `LONG` or `YES` on right, `SHORT` or `NO` on left. Muted `SKIP` on up.
+- Projected commit: decide commit from where the card would land (position + release velocity projection), not raw distance alone. A fast short flick commits. A slow drag released near center springs back. Baseline: commit if projected `x` passes `35%` of screen width.
+- Velocity handoff: when the finger lifts, the spring starts with the release velocity. No dead stop.
+- Card exit: spring, no bounce, flies off in the swipe direction. Next card: spring to full size with slight bounce (`0.15`).
+- Swipe up: skip. No trade. Next card.
+- Long press `400ms` on the card: opens the size sheet.
+- Tap on the card: does nothing. No details screen.
+- Press states: every tappable thing scales to `0.97` on press and springs back.
+- Animate `transform` and `opacity` only. Never animate `width`, `height`, `top`, `left`, or `box-shadow`.
+- Target `60fps` minimum, `120fps` on ProMotion iPhones. Any dropped frame on card exit is a bug.
+- Respect `prefers-reduced-motion`: swap flies and rotations for fades.
+- Haptics: `navigator.vibrate(12)` on commit as an Android bonus only. It does not work on iOS Safari, so the visual commit moment must feel physical on its own. No sound.
+
+## Sheets (iOS behavior, applies to c and d)
+
+- Material background. Grabber pill on top: `36x5px`, radius `3px`, `#3A3A3C`. Top corners `28px` radius.
+- When a sheet opens, the feed behind scales to `0.94`, gets `24px` top radius, and dims to `40%` black. It springs back when the sheet closes.
+- Swipe down to dismiss with velocity projection. Tap the dimmed area to dismiss.
+- Rubberbanding: dragging past the top limit moves at a damped rate, then springs back.
+- No bounce on sheet open or close.
+
+## Trade States (every swipe must show these)
+
+- **Pending**: toast slides down from the top: `"longing SOL · $10 · 5x"` with a small spinner. The feed does not block. The user can keep swiping.
+- **Confirmed**: toast turns green: `"longed SOL · $10 · 5x"` with `"view tx"` linking to Solana Explorer (devnet). Auto-dismiss after `3s`.
+- **Failed**: toast turns red: `"trade failed. tap to retry."` Stays until dismissed. Never fail silently.
+- One toast at a time. New toasts replace old ones.
+
+## Other States
+
+- **Loading feed**: skeleton card with the exact card layout and a subtle shimmer. No spinner.
+- **Price stale** (Pyth age > 30s or conf/price > 1%): grey out the big number, show `"price paused"`, block swipes on that card.
+- **Wallet disconnected**: swipes open the connect wallet modal instead of trading.
+- **Out of funds**: toast `"not enough devnet funds"` with a `"get funds"` button.
+
+## iOS Web Polish (all required)
+
+- `viewport-fit=cover`. `env(safe-area-inset-*)` on top bar and bottom buttons. Use `100dvh`, never `100vh`.
+- `overscroll-behavior: none` on `html` and `body`. No rubber-band page scroll behind the feed.
+- `touch-action: none` on the card. `-webkit-tap-highlight-color: transparent` everywhere.
+- `-webkit-touch-callout: none` and `user-select: none` on cards and buttons. Long press must open our size sheet, not the iOS text menu.
+- Disable double-tap zoom.
+- PWA manifest: `display: "standalone"`, `theme_color: "#0A0A0B"`, `apple-touch-icon`, `apple-mobile-web-app-status-bar-style: "black-translucent"`. It must look right when added to the home screen.
+
+## Copy Rules
+
+- Lowercase in toasts and buttons.
+- Short. No exclamation marks. No emojis.
+- No `"degen"`, `"wagmi"`, `"lfg"`, or other forced slang.
+- Never use `"it's a match"`.
+
+## Hard Cuts (do not build)
+
+- Order book, depth chart, candlestick charts, TradingView
+- Limit orders, stop loss, take profit, advanced order types
+- Market creation by users
+- Search, filters, categories, watchlists
+- Comments, chat, profiles, follows, leaderboards, feeds of other users
+- Settings page, notifications, referrals, points, XP
+- Deposit or withdraw screens beyond the one-time devnet faucet in onboarding
+- Home dashboard or portfolio analytics page
+
+## Quality Checklist
+
+- Tested on a real iPhone in Safari and as a Home Screen app
+- Passes the greyscale test
+- No layout shift on load or on price updates
+- No text selection, callout menu, or zoom anywhere in the feed
+- Every state above is built and reachable
+- Spacing on the `8px` grid, alignment checked, no orphan words in titles
+- Screen-record the core loop; if anything looks off at `0.25x` speed, fix it
+
+## Reference Material
+
+- Apple WWDC18 "Designing Fluid Interfaces": `https://developer.apple.com/videos/play/wwdc2018/803`
+- Apple WWDC23 "Animate with Springs": `https://developer.apple.com/videos/play/wwdc2023/10158`
+- Apple Human Interface Guidelines: sheets, gestures, motion
+- `https://github.com/nathangitter/fluid-interfaces`
