@@ -7,7 +7,8 @@
 
 ## Trust Assumptions & Admin Keys
 
-- **`flick_perps` (`pool.authority`):** Can create new markets and pause markets. Cannot arbitrarily withdraw trader collateral from `vault` (vault transfers are only executed inside `close_position` to `position.owner` and `liquidate` to `liquidator`).
+- **`flick_perps` (`pool.authority`):** `5XWy2uxzbMWnfv9smCbSsVhgZvdVtsp1Yor2NMZzaJ2`. Can create new markets and pause markets (`set_market_paused`). Cannot arbitrarily withdraw trader collateral from `vault` (vault transfers are only executed inside `close_position` to `position.owner` and `liquidate` to `liquidator`).
+- **Dedicated Faucet Mint Authority:** `734ArKwPVRBfVZn1g513hrKPgagTUepmT6XBg9XWvGRH`. Holds *only* SPL `MintTokens` authority on devnet mock USDC (`8Z4XUC...cNiBj`) and gas SOL — isolated from program upgrade and pool admin keys.
 - **`flick_resolver`:** Permissionless. Once `register_market` binds a `pm_amm_market` to `(pyth_feed_id, strike_price, expiry_ts)`, no admin key can override the outcome; resolution depends strictly on the Pyth `PriceUpdateV2` account at `now >= expiry_ts`.
 - **`$PREDICT` pm-AMM upgrade authority:** Controlled by the `$PREDICT` / Spark team on devnet and mainnet.
 
