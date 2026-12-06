@@ -169,14 +169,15 @@ export async function fetchOpenPerpPositions(
   const out: OpenPositionItem[] = [];
 
   infos.forEach((info, i) => {
-    if (!info || info.data.length < 114) return;
+    const def = defs[i];
+    if (!def || !info || info.data.length < 114) return;
     const d = info.data;
     // Position layout: 8 disc + 32 owner + 32 market + 1 is_long + 8 collateral + 8 size_notional + 1 leverage + 8 entry_price
     const isLong = d[72] === 1;
     const sizeNotional1e6 = d.readBigUInt64LE(81);
     const leverage = d[89];
     const entryPrice1e6 = d.readBigUInt64LE(90);
-    const sym = defs[i].sym;
+    const sym = def.sym;
     const curPrice1e6 = BigInt(Math.round((livePricesUsd[sym] || 0) * USDC_PRECISION));
     const pnl1e6 =
       curPrice1e6 > 0n
@@ -184,13 +185,13 @@ export async function fetchOpenPerpPositions(
         : 0n;
 
     out.push({
-      id: `perp-${defs[i].id}`,
+      id: `perp-${def.id}`,
       kind: "perp",
       title: sym,
       side: isLong ? "long" : "short",
       sizeUsd: Number(sizeNotional1e6) / USDC_PRECISION,
       pnlUsd: Number(pnl1e6) / USDC_PRECISION,
-      marketId: defs[i].id,
+      marketId: def.id,
       leverage,
       entryPriceUsd: Number(entryPrice1e6) / USDC_PRECISION,
     });
