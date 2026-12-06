@@ -76,6 +76,11 @@ It should feel like a native iPhone app, not a website. If a judge opens it in S
   - The perp line shows both sides, `liquidation $X long · $Y short`, from `computeLiquidationPriceUsd` at the live price; predictions show `max payout $X yes · $Y no` from `estimatePredictionMaxPayoutUsd`. The side is not known until the swipe, so both are shown on one line.
   - The positions empty state's button reads `back to feed`; the spec gives no label.
   - Pixel-unit springs stop within half a pixel (`restDelta 0.5`, `restSpeed 10`); the invisible sub-pixel tail otherwise kept bounce-free springs running for about twice their visual duration.
+- Onboarding (`components/onboarding.tsx`, `components/app.tsx`): shown when `flick_onboarded_v1` is unset and the wallet has no USDC. The feed is mounted underneath so cards and prices load during onboarding. "get devnet funds" stays disabled until the wallet's first balance read succeeds (`balancesLoaded`), so a funded wallet never flashes it. Success fades onboarding out; failure shows `faucet failed. tap to retry.` above the button. A first visit with a wallet that already holds USDC skips onboarding. Until the flag is read the app shows a plain background, so neither screen flashes in first.
+- The onboarding line is the spec sentence verbatim, broken after "go short." so no sentence splits across lines.
+- Tutorial (`card-stack.tsx`, `swipe-card.tsx`): on the first card while `flick_tutorial_done_v1` is unset and no sheet is open, it cycles right → left → up every `2.2s`. The card nudges past the stamp threshold and back (`0.6s` spring, then settle), so the real tint and stamp show, while a caption with a Lucide arrow names the gesture (`swipe right to go long` / `for yes`, `swipe left to go short` / `for no`, `swipe up to skip`). The first committed swipe, key or button ends it for good. A finger on the card stops the nudge mid-flight. No nudge under reduced motion.
+- Out of funds: with less USDC than the selected size, or less than `0.002` SOL for fees, a left/right swipe returns the card and shows the `not enough devnet funds` toast with `get funds` (accent). That shows `getting devnet funds` with a spinner, then hides, or turns red with `faucet failed. tap to retry.` Skip always works. Unknown balances never block.
+- Toasts (`components/toast.tsx`): one at a time; a new toast replaces the current one. They slide down from under the status bar on the sheet spring and dismiss by swiping up (projected). Auto-dismiss waits while a finger is on the toast. Tones: material, green (`bg-long`), red (`bg-short`).
 - Double-tap zoom is disabled with `touch-action: manipulation` on `html` plus `maximum-scale=1, user-scalable=no` in the viewport.
 
 ## Screenshots
@@ -96,6 +101,10 @@ Taken with Playwright at `390x844`, `deviceScaleFactor: 2`. Each has a `-grey` t
 | Size sheet, perp (feed scaled and dimmed behind) | [10](screenshots/10-size-sheet-perp.png) | [10-grey](screenshots/10-size-sheet-perp-grey.png) |
 | Size sheet, prediction (no leverage, max payout) | [11](screenshots/11-size-sheet-prediction.png) | [11-grey](screenshots/11-size-sheet-prediction-grey.png) |
 | Positions sheet, empty | [12](screenshots/12-positions-empty.png) | [12-grey](screenshots/12-positions-empty-grey.png) |
+| Onboarding (first visit) | [13](screenshots/13-onboarding.png) | [13-grey](screenshots/13-onboarding-grey.png) |
+| Onboarding, faucet failed | [14](screenshots/14-onboarding-faucet-failed.png) | [14-grey](screenshots/14-onboarding-faucet-failed-grey.png) |
+| Tutorial on the first card (nudging right) | [15](screenshots/15-tutorial.png) | [15-grey](screenshots/15-tutorial-grey.png) |
+| Out of funds toast | [16](screenshots/16-toast-no-funds.png) | [16-grey](screenshots/16-toast-no-funds-grey.png) |
 
 ## Spacing & Geometry
 
@@ -183,7 +192,7 @@ Taken with Playwright at `390x844`, `deviceScaleFactor: 2`. Each has a `-grey` t
 
 - **Loading feed**: skeleton card with the exact card layout and a subtle shimmer. No spinner.
 - **Price stale** (Pyth age > 30s or conf/price > 1%): grey out the big number, show `"price paused"`, block swipes on that card.
-- **Wallet disconnected**: swipes open the connect wallet modal instead of trading.
+- **Wallet disconnected**: does not exist any more. The embedded devnet wallet is created on load (`useFlickWallet()`), so there is nothing to connect.
 - **Out of funds**: toast `"not enough devnet funds"` with a `"get funds"` button.
 
 ## iOS Web Polish (all required)

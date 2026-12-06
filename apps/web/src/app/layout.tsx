@@ -1,6 +1,9 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 
+import { ToastProvider } from "@/components/toast";
+import { WalletProvider } from "@/components/WalletProvider";
+
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -42,7 +45,11 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <link rel="preconnect" href="https://cdn.fontshare.com" crossOrigin="anonymous" />
         <link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=satoshi@1&display=swap" />
       </head>
-      <body>{children}</body>
+      <body>
+        <WalletProvider>
+          <ToastProvider>{children}</ToastProvider>
+        </WalletProvider>
+      </body>
     </html>
   );
 }

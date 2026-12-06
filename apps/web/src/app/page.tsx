@@ -1,6 +1,6 @@
-import { Feed } from "@/components/feed";
+import { App } from "@/components/app";
 
-/** The feed route: the whole app lives on this one screen (docs/ui.md, screen b). */
-export default function FeedPage() {
-  return <Feed />;
+/** The only route: onboarding on a first visit, then the feed (docs/ui.md). */
+export default function Page() {
+  return <App />;
 }

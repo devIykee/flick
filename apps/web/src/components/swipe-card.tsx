@@ -74,6 +74,9 @@ export function SwipeCard({
   onCommit,
   onExited,
   onLongPress,
+  tradeBlocked,
+  onTradeBlocked,
+  hint,
 }: {
   ref?: Ref<SwipeCardHandle>;
   children: ReactNode;
@@ -89,6 +92,11 @@ export function SwipeCard({
   /** Exit animation finished; the parent can unmount the card. */
   onExited: () => void;
   onLongPress?: () => void;
+  /** Left/right would trade but can't (not enough funds): the card returns and this fires. */
+  tradeBlocked: boolean;
+  onTradeBlocked: () => void;
+  /** Tutorial: nudge the card this way to preview its tint and stamp. Null = rest. */
+  hint: SwipeDirection | null;
 }) {
   const reduceMotion = useReducedMotion() ?? false;
   const el = useRef<HTMLDivElement>(null);
@@ -159,12 +167,33 @@ export function SwipeCard({
     () => ({
       fling(direction) {
         if (direction !== "up" && !horizontalEnabled) return;
+        if (direction !== "up" && tradeBlocked) return onTradeBlocked();
         const v = FLING_VELOCITY;
         commit(direction, direction === "right" ? v : direction === "left" ? -v : 0, direction === "up" ? -v : 0);
       },
     }),
-    [commit, horizontalEnabled]
+    [commit, horizontalEnabled, tradeBlocked, onTradeBlocked]
   );
+
+  // Tutorial nudge: ease past the stamp threshold and back, so the tint and stamp show without a
+  // commit. A finger landing mid-nudge stops it like any other spring.
+  useEffect(() => {
+    if (!hint || reduceMotion || depth !== 0 || exiting) return;
+    const reach = (STAMP_FRACTION + 0.06) * window.innerWidth;
+    const target = hint === "right" ? { x: reach, y: 0 } : hint === "left" ? { x: -reach, y: 0 } : { x: 0, y: -reach };
+    let cancelled = false;
+    const run = async () => {
+      await Promise.all([animate(x, target.x, SPRING.hint), animate(y, target.y, SPRING.hint)]);
+      if (cancelled || drag.current) return;
+      await new Promise((r) => setTimeout(r, 350));
+      if (cancelled || drag.current) return;
+      await Promise.all([animate(x, 0, SPRING.settle), animate(y, 0, SPRING.settle)]);
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [hint, reduceMotion, depth, exiting, x, y]);
 
   const settle = (vx: number, vy: number) => {
     const fast = Math.hypot(vx, vy) > MOMENTUM_PX_PER_SEC;
@@ -224,7 +253,13 @@ export function SwipeCard({
     const px = x.get() + project(vx);
     const py = y.get() + project(vy);
     const t = threshold();
-    if (horizontalEnabled && Math.abs(px) > t && Math.abs(px) >= -py) return commit(px > 0 ? "right" : "left", vx, vy);
+    if (horizontalEnabled && Math.abs(px) > t && Math.abs(px) >= -py) {
+      if (tradeBlocked) {
+        onTradeBlocked();
+        return settle(vx, vy);
+      }
+      return commit(px > 0 ? "right" : "left", vx, vy);
+    }
     if (-py > t && -py > Math.abs(px)) return commit("up", vx, vy);
     settle(vx, vy);
   };

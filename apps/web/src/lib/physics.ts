@@ -78,6 +78,8 @@ export const SPRING = {
   press: { type: "spring", bounce: 0, visualDuration: 0.15 },
   /** Sheet open / close / settle: no bounce (docs/ui.md). */
   sheet: { type: "spring", bounce: 0, visualDuration: 0.4, ...PX_REST },
+  /** Tutorial nudge out: unhurried so it reads as a demonstration, not a swipe. */
+  hint: { type: "spring", bounce: 0, visualDuration: 0.6, ...PX_REST },
   /** Stamp label snapping in. */
   stamp: { type: "spring", bounce: 0.3, visualDuration: 0.2 },
 } as const satisfies Record<string, Transition>;

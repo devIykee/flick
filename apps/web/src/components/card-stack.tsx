@@ -1,6 +1,7 @@
 "use client";
 
 import type { PythPriceSnapshot } from "@flick/sdk";
+import { ArrowLeft, ArrowRight, ArrowUp } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { FeedCard as FeedCardData, MarketSymbol } from "@/lib/feed-types";
@@ -10,6 +11,9 @@ import { FeedCard } from "./feed-card";
 import { SwipeCard, type SwipeCardHandle, type SwipeDirection } from "./swipe-card";
 
 const DEPTH = 3;
+const HINT_ORDER: readonly SwipeDirection[] = ["right", "left", "up"];
+const HINT_STEP_MS = 2200;
+const HINT_ICONS = { right: ArrowRight, left: ArrowLeft, up: ArrowUp } as const;
 
 interface Slot {
   key: string;
@@ -34,6 +38,10 @@ export function CardStack({
   onSwipe,
   onOpenSize,
   interactive,
+  tradeBlocked,
+  onNeedFunds,
+  tutorial,
+  onTutorialDone,
 }: {
   cards: readonly FeedCardData[];
   prices: Partial<Record<MarketSymbol, PythPriceSnapshot>>;
@@ -45,10 +53,25 @@ export function CardStack({
   onOpenSize: (card: FeedCardData) => void;
   /** False while a sheet is up: arrow keys must not swipe the card underneath. */
   interactive: boolean;
+  /** Not enough funds to trade at the current size: left/right return the card instead. */
+  tradeBlocked: boolean;
+  onNeedFunds: () => void;
+  /** Show the 3-step gesture tutorial on the first card. */
+  tutorial: boolean;
+  /** First real swipe: the tutorial is never shown again. */
+  onTutorialDone: () => void;
 }) {
   const [index, setIndex] = useState(0);
   const [exiting, setExiting] = useState<Slot[]>([]);
   const top = useRef<SwipeCardHandle>(null);
+  const [hintStep, setHintStep] = useState(0);
+  const tutorialOn = tutorial && index === 0 && interactive;
+
+  useEffect(() => {
+    if (!tutorialOn) return;
+    const timer = setInterval(() => setHintStep((s) => (s + 1) % HINT_ORDER.length), HINT_STEP_MS);
+    return () => clearInterval(timer);
+  }, [tutorialOn]);
 
   const n = cards.length;
   const visible: Slot[] = Array.from({ length: Math.min(DEPTH, n) }, (_, depth) => {
@@ -64,9 +87,10 @@ export function CardStack({
     (slot: Slot, direction: SwipeDirection) => {
       setExiting((prev) => [...prev, slot]);
       setIndex((i) => i + 1);
+      if (tutorial) onTutorialDone();
       onSwipe?.(slot.card, direction);
     },
-    [onSwipe]
+    [onSwipe, tutorial, onTutorialDone]
   );
 
   const removeExited = useCallback((key: string) => {
@@ -101,6 +125,9 @@ export function CardStack({
         onCommit={(direction) => commitTop(slot, direction)}
         onExited={() => removeExited(slot.key)}
         onLongPress={() => onOpenSize(card)}
+        tradeBlocked={tradeBlocked}
+        onTradeBlocked={onNeedFunds}
+        hint={tutorialOn && depth === 0 && !isExiting ? (HINT_ORDER[hintStep] ?? null) : null}
       >
         <FeedCard
           card={card}
@@ -119,6 +146,7 @@ export function CardStack({
         {/* One flat list: React scopes keys per array, so a card moving from `visible` to
             `exiting` must stay in the same array to keep its instance and running spring. */}
         {[...exiting.map((slot) => render(slot, 0, true)), ...visible.map((slot, depth) => render(slot, depth, false))]}
+        {tutorialOn && topSlot && <TutorialCaption direction={HINT_ORDER[hintStep] ?? "right"} kind={topSlot.card.kind} />}
       </div>
       {topSlot && (
         <DesktopControls
@@ -128,5 +156,23 @@ export function CardStack({
         />
       )}
     </>
+  );
+}
+
+const CAPTIONS = {
+  perp: { right: "swipe right to go long", left: "swipe left to go short", up: "swipe up to skip" },
+  prediction: { right: "swipe right for yes", left: "swipe left for no", up: "swipe up to skip" },
+} as const;
+
+/** The tutorial's step label, pinned over the card so it stays still while the card nudges. */
+function TutorialCaption({ direction, kind }: { direction: SwipeDirection; kind: FeedCardData["kind"] }) {
+  const Icon = HINT_ICONS[direction];
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-20 z-20 flex justify-center" aria-live="polite">
+      <div className="material flex h-5 items-center gap-1 rounded-full px-2 text-body">
+        <Icon size={20} strokeWidth={1.5} aria-hidden />
+        {CAPTIONS[kind][direction]}
+      </div>
+    </div>
   );
 }

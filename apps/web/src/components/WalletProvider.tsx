@@ -1,5 +1,8 @@
 "use client";
 
+// First: the SDK calls `Buffer.from` at module load, so the global must exist before any SDK import.
+import "@/lib/buffer-polyfill";
+
 import {
   createContext,
   useCallback,
@@ -29,14 +32,16 @@ export interface FlickWalletContextValue {
   publicKey: PublicKey | null;
   solBalance: number;
   usdcBalance: number;
+  /** False until the first successful balance read, so a zero is never mistaken for "unfunded". */
+  balancesLoaded: boolean;
   isFunding: boolean;
   ready: boolean;
   /** Signs and confirms a Solana devnet transaction silently with zero popups. */
   signAndSend: (tx: Transaction) => Promise<string>;
   /** Requests devnet SOL (gas) + mock USDC from `/api/faucet` and refreshes balances. */
   fundWallet: () => Promise<void>;
-  /** Refreshes on-chain SOL and mock USDC balances. */
-  refreshBalances: () => Promise<void>;
+  /** Refreshes on-chain SOL and mock USDC balances; resolves false if the read failed. */
+  refreshBalances: () => Promise<boolean>;
 }
 
 const FlickWalletContext = createContext<FlickWalletContextValue | null>(null);
@@ -113,11 +118,12 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const [keypair, setKeypair] = useState<Keypair | null>(null);
   const [solBalance, setSolBalance] = useState(0);
   const [usdcBalance, setUsdcBalance] = useState(0);
+  const [balancesLoaded, setBalancesLoaded] = useState(false);
   const [isFunding, setIsFunding] = useState(false);
   const [ready, setReady] = useState(false);
 
-  const refreshBalances = useCallback(async () => {
-    if (!keypair) return;
+  const refreshBalances = useCallback(async (): Promise<boolean> => {
+    if (!keypair) return false;
     try {
       const lamports = await connection.getBalance(keypair.publicKey);
       setSolBalance(lamports / LAMPORTS_PER_SOL);
@@ -127,8 +133,11 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       setUsdcBalance(
         tokenAcc ? Number(tokenAcc.value.amount) / USDC_PRECISION : 0
       );
+      setBalancesLoaded(true);
+      return true;
     } catch {
       // Non-fatal RPC read error.
+      return false;
     }
   }, [connection, keypair]);
 
@@ -157,10 +166,20 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     setReady(true);
   }, []);
 
+  // Onboarding waits on the first read, so keep retrying until one succeeds.
   useEffect(() => {
-    if (keypair) {
-      void refreshBalances();
-    }
+    if (!keypair) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const attempt = async (delayMs: number) => {
+      if (cancelled || (await refreshBalances())) return;
+      timer = setTimeout(() => void attempt(Math.min(delayMs * 2, 15_000)), delayMs);
+    };
+    void attempt(1000);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [keypair, refreshBalances]);
 
   const txQueueRef = useMemo(() => ({ tail: Promise.resolve() }), []);
@@ -197,13 +216,14 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       publicKey: keypair?.publicKey ?? null,
       solBalance,
       usdcBalance,
+      balancesLoaded,
       isFunding,
       ready,
       signAndSend,
       fundWallet,
       refreshBalances,
     }),
-    [connection, keypair, solBalance, usdcBalance, isFunding, ready, signAndSend, fundWallet, refreshBalances]
+    [connection, keypair, solBalance, usdcBalance, balancesLoaded, isFunding, ready, signAndSend, fundWallet, refreshBalances]
   );
 
   return (
