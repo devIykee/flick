@@ -45,27 +45,42 @@ export function useFeed(includeMarketPda?: string | null): {
 
     try {
       const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "null") as FeedResponse | null;
-      if (saved && Array.isArray(saved.cards) && Date.now() - saved.updatedAt < MAX_SAVED_AGE_MS) setFeed(saved);
+      const hasPredictions = Boolean(saved?.cards?.some((c) => c.kind === "prediction"));
+      if (saved && Array.isArray(saved.cards) && hasPredictions && Date.now() - saved.updatedAt < MAX_SAVED_AGE_MS) {
+        setFeed(saved);
+      }
     } catch {
       // Storage blocked or corrupt: start from the network.
     }
 
-    const load = async (delayMs: number) => {
+    const load = async (delayMs: number, bypassCache = false) => {
       try {
         const url = includeMarketPda ? `/api/feed?include=${encodeURIComponent(includeMarketPda)}` : "/api/feed";
-        const res = await fetch(url, includeMarketPda ? { cache: "no-store" } : undefined);
+        const res = await fetch(url, includeMarketPda || bypassCache ? { cache: "no-store" } : undefined);
         if (!res.ok) throw new Error(`feed ${res.status}`);
         const text = await res.text();
         const body = JSON.parse(text) as FeedResponse;
-        if (!cancelled) setFeed(body);
-        try {
-          if (text.length < MAX_SAVED_BYTES) window.localStorage.setItem(STORAGE_KEY, text);
-        } catch {
-          // Quota or private mode: the feed still works, it just is not saved.
+        const hasPredictions = body.cards.some((c) => c.kind === "prediction");
+        if (!cancelled) {
+          setFeed((prev) => {
+            // Never replace a healthy feed (with predictions) with a transient perps-only degradation.
+            if (!hasPredictions && prev?.cards.some((c) => c.kind === "prediction")) return prev;
+            return body;
+          });
+        }
+        if (hasPredictions) {
+          try {
+            if (text.length < MAX_SAVED_BYTES) window.localStorage.setItem(STORAGE_KEY, text);
+          } catch {
+            // Quota or private mode: the feed still works, it just is not saved.
+          }
+        } else if (!cancelled) {
+          // Degraded perps-only response: fast-retry in 3s (bypassing browser cache) instead of waiting 30s.
+          timer = setTimeout(() => void load(Math.min(delayMs * 2, MAX_RETRY_MS), true), 3000);
         }
       } catch {
         if (!cancelled) {
-          timer = setTimeout(() => void load(Math.min(delayMs * 2, MAX_RETRY_MS)), delayMs);
+          timer = setTimeout(() => void load(Math.min(delayMs * 2, MAX_RETRY_MS), bypassCache), delayMs);
         }
       }
     };

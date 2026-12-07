@@ -137,19 +137,43 @@ export function CardStack({
     setQueue((q) => [...q.slice(0, index), ...q.slice(index).filter((e) => byId.has(e.id))]);
   }, [byId, index]);
 
-  // Markets that appear in a refresh join a few cards ahead (never the card on screen or the two
-  // already drawn behind it), spaced out, instead of waiting for the whole round to run out.
+  // Markets that appear in a refresh join ahead of the current card. If the feed started with
+  // perps-only (e.g. transient pm-AMM failure on first load) and prediction markets just arrived,
+  // immediately replace the upcoming queue right after the top card so the user sees them next
+  // instead of looping through queued perps.
   const known = useRef<Set<string> | null>(null);
+  const hadPredictions = useRef(false);
   useEffect(() => {
     if (cards.length === 0) return;
+    const nowHasPredictions = cards.some((c) => c.kind === "prediction");
     if (known.current === null) {
       known.current = new Set(cards.map((c) => c.id));
+      hadPredictions.current = nowHasPredictions;
       return;
     }
     const fresh = cards.filter((c) => !known.current!.has(c.id));
     for (const c of cards) known.current.add(c.id);
     if (fresh.length === 0) return;
     const l = lap.current++;
+
+    if (!hadPredictions.current && nowHasPredictions) {
+      hadPredictions.current = true;
+      const now = Date.now() / 1000;
+      const round = rankRound(cards, {
+        now,
+        seen: seen.current,
+        held,
+        valueOf: pricesRef.current,
+      });
+      setQueue((q) => {
+        const current = q[index];
+        const rest = round.filter((c) => c.id !== current?.id);
+        return [...q.slice(0, index + 1), ...rest.map((c) => ({ key: `${c.id}#${l}`, id: c.id }))];
+      });
+      return;
+    }
+
+    hadPredictions.current = hadPredictions.current || nowHasPredictions;
     setQueue((q) => {
       const ahead = q.slice(index + DEPTH);
       fresh.forEach((c, i) => ahead.splice(Math.min(ahead.length, i * NEW_CARD_SPACING), 0, { key: `${c.id}#${l}`, id: c.id }));

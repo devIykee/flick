@@ -533,15 +533,23 @@ async function fetchIncludedCard(pda: string, now: number): Promise<PredictionCa
  * `s-maxage` so Vercel's edge answers most requests without running the function at all.
  */
 const FEED_TTL_MS = 20_000;
-let feedCache: { at: number; body: Promise<FeedResponse> } | null = null;
+let feedCache: { at: number; body: Promise<FeedResponse>; hasPredictions: boolean } | null = null;
 let rebuilding = false;
 
-/** Starts a build; a failed one falls back to `previous` (or is dropped) so no request waits on an error. */
-function startBuild(previous: typeof feedCache): { at: number; body: Promise<FeedResponse> } {
-  const entry = { at: Date.now(), body: buildFeed() };
-  entry.body.catch(() => {
-    if (feedCache === entry) feedCache = previous;
-  });
+/** Starts a build; a failed or degraded (perps-only) one never overwrites a healthy cached feed. */
+function startBuild(previous: typeof feedCache): { at: number; body: Promise<FeedResponse>; hasPredictions: boolean } {
+  const entry = { at: Date.now(), body: buildFeed(), hasPredictions: false };
+  entry.body
+    .then((res) => {
+      entry.hasPredictions = res.cards.some((c) => c.kind === "prediction");
+      if (!entry.hasPredictions && feedCache === entry) {
+        // Don't pin a degraded perps-only response in memory; restore previous healthy cache or let next request retry.
+        feedCache = previous?.hasPredictions ? previous : null;
+      }
+    })
+    .catch(() => {
+      if (feedCache === entry) feedCache = previous;
+    });
   return entry;
 }
 
@@ -554,10 +562,14 @@ export async function GET(req: Request): Promise<Response> {
   } else if (Date.now() - feedCache.at > FEED_TTL_MS && !rebuilding) {
     // Stale-while-revalidate: answer with the last feed now; the fresh one replaces it when built.
     rebuilding = true;
-    const next = startBuild(feedCache);
+    const prev = feedCache;
+    const next = startBuild(prev);
     void next.body
-      .then(() => {
-        feedCache = next;
+      .then((res) => {
+        // Never replace a healthy feed with a transient perps-only degradation.
+        if (res.cards.some((c) => c.kind === "prediction") || !prev.hasPredictions) {
+          feedCache = next;
+        }
       })
       .catch(() => undefined) // a failed rebuild keeps serving the last feed
       .finally(() => {
@@ -565,13 +577,15 @@ export async function GET(req: Request): Promise<Response> {
       });
   }
   const base = await feedCache.body;
+  const hasPreds = base.cards.some((c) => c.kind === "prediction");
   const rawInclude = new URL(req.url).searchParams.get("include")?.trim() ?? null;
   const includePda = rawInclude && rawInclude.length >= 32 && rawInclude.length <= 48 ? rawInclude : null;
 
   if (!includePda || base.cards.some((c) => c.kind === "prediction" && c.marketPda === includePda)) {
     return Response.json(base, {
       headers: {
-        "Cache-Control": includePda ? "no-store" : "public, s-maxage=20, stale-while-revalidate=60",
+        // Never edge-cache a degraded perps-only response so recovery is immediate.
+        "Cache-Control": includePda || !hasPreds ? "no-store" : "public, s-maxage=20, stale-while-revalidate=60",
       },
     });
   }
@@ -592,14 +606,21 @@ export async function GET(req: Request): Promise<Response> {
 async function buildFeed(): Promise<FeedResponse> {
   const now = Math.floor(Date.now() / 1000);
   const perpsRead = perpCards(now);
-  const [perps, prediction] = await Promise.all([
-    perpsRead,
-    // A pm-AMM read failure leaves a perps-only feed rather than no feed.
+  const loadPredictions = () =>
     predictions(
       now,
       perpsRead.then(({ history }) => history),
       null
-    ).catch(() => ({ cards: [] as PredictionCard[], allFlickMarkets: [] as string[] })),
+    );
+  const [perps, prediction] = await Promise.all([
+    perpsRead,
+    // Retry once on transient devnet RPC 429 before degrading to perps-only.
+    loadPredictions()
+      .catch(async () => {
+        await new Promise((r) => setTimeout(r, 500));
+        return loadPredictions();
+      })
+      .catch(() => ({ cards: [] as PredictionCard[], allFlickMarkets: [] as string[] })),
   ]);
 
   // Perps each followed by markets on their asset, then markets on other listed assets. The
