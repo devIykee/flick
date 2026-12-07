@@ -332,12 +332,33 @@ interface WorldMarket {
   yesRedemptionValue?: number | null;
 }
 
-interface WorldEvent {
+export interface WorldEvent {
   ticker: string;
   title: string;
   category?: string | null;
   imageUrl?: string | null;
   markets?: WorldMarket[] | null;
+}
+
+/** Only the fields flick reads: World's full payload is ~3 MB per page of 200 events. */
+function slimEvent(e: WorldEvent): WorldEvent {
+  return {
+    ticker: e.ticker,
+    title: e.title,
+    category: e.category ?? null,
+    imageUrl: e.imageUrl ?? null,
+    markets: (e.markets ?? []).map((m) => ({
+      ticker: m.ticker,
+      title: m.title,
+      yesSubTitle: m.yesSubTitle,
+      status: m.status,
+      closeTime: m.closeTime,
+      yesBid: m.yesBid,
+      yesAsk: m.yesAsk,
+      imageUrl: m.imageUrl ?? null,
+      yesRedemptionValue: m.yesRedemptionValue ?? null,
+    })),
+  };
 }
 
 async function worldEventsPage(status: string, cursor: number | null): Promise<{ events: WorldEvent[]; cursor: number | null }> {
@@ -346,29 +367,40 @@ async function worldEventsPage(status: string, cursor: number | null): Promise<{
   const q = new URLSearchParams({ status, withNestedMarkets: "true", limit: "200", sortBy: "volume24h" });
   if (cursor !== null) q.set("cursor", String(cursor));
   try {
-    const res = await fetch(`${WORLD}/events?${q.toString()}`, { headers: { "x-api-key": key }, next: { revalidate: 300 } });
+    // Too large for Next's 2 MB fetch cache, so it is fetched uncached and kept slimmed in memory.
+    const res = await fetch(`${WORLD}/events?${q.toString()}`, { headers: { "x-api-key": key }, cache: "no-store" });
     if (!res.ok) {
       console.warn(`world ${res.status} /events?status=${status}`);
       return { events: [], cursor: null };
     }
     const body = (await res.json()) as { events?: WorldEvent[]; cursor?: number | null };
-    return { events: body.events ?? [], cursor: body.cursor ?? null };
+    return { events: (body.events ?? []).map(slimEvent), cursor: body.cursor ?? null };
   } catch {
     return { events: [], cursor: null };
   }
 }
 
-/** Up to three pages of World events in one status, most traded first. */
-async function worldEventList(status: string): Promise<WorldEvent[]> {
-  const out: WorldEvent[] = [];
-  let cursor: number | null = null;
-  for (let page = 0; page < WORLD_PAGES; page++) {
-    const r = await worldEventsPage(status, cursor);
-    out.push(...r.events);
-    if (r.cursor === null || r.events.length === 0) break;
-    cursor = r.cursor;
-  }
-  return out;
+/** World event lists per status, slimmed, for 5 minutes per server instance; one load at a time. */
+const WORLD_TTL_MS = 5 * 60_000;
+const worldCache = new Map<string, { at: number; events: Promise<WorldEvent[]> }>();
+
+/** Up to three pages of World events in one status, most traded first (cached in memory). */
+export function worldEventList(status: string): Promise<WorldEvent[]> {
+  const hit = worldCache.get(status);
+  if (hit && Date.now() - hit.at < WORLD_TTL_MS) return hit.events;
+  const events = (async () => {
+    const out: WorldEvent[] = [];
+    let cursor: number | null = null;
+    for (let page = 0; page < WORLD_PAGES; page++) {
+      const r = await worldEventsPage(status, cursor);
+      out.push(...r.events);
+      if (r.cursor === null || r.events.length === 0) break;
+      cursor = r.cursor;
+    }
+    return out;
+  })();
+  worldCache.set(status, { at: Date.now(), events });
+  return events;
 }
 
 /** World prices may be 0..1 or cents, strings or numbers (the docs do not say); mid of bid / ask. */
