@@ -13,6 +13,7 @@ import {
 import {
   createAssociatedTokenAccountIdempotentInstruction,
   createMintToInstruction,
+  createTransferInstruction,
   getAssociatedTokenAddressSync,
   TOKEN_PROGRAM_ID,
 } from "@solana/spl-token";
@@ -205,7 +206,7 @@ function mintAuthority(): Keypair | null {
   }
 }
 
-/** Mints devnet mock USDC to `to` (the keeper, to fund market liquidity). */
+/** Mints devnet mock USDC to `to` (any wallet, creating its ATA idempotently). */
 export async function mintUsdc(to: PublicKey, usd: number): Promise<string> {
   const authority = mintAuthority();
   if (!authority) throw new Error("FAUCET_AUTHORITY_SECRET_KEY not set");
@@ -217,6 +218,28 @@ export async function mintUsdc(to: PublicKey, usd: number): Promise<string> {
       createMintToInstruction(DEVNET_USDC_MINT, ata, authority.publicKey, BigInt(Math.round(usd * USDC_PRECISION)))
     ),
     [authority],
+    { commitment: "confirmed" }
+  );
+}
+
+/** Transfers USDC directly from the keeper's ATA to `to` (creating the recipient's ATA idempotently). */
+export async function transferKeeperUsdc(keeper: Keypair, to: PublicKey, usd: number): Promise<string> {
+  const connection = getConnection();
+  const fromAta = getAssociatedTokenAddressSync(DEVNET_USDC_MINT, keeper.publicKey);
+  const toAta = getAssociatedTokenAddressSync(DEVNET_USDC_MINT, to);
+  const amount = BigInt(Math.round(usd * USDC_PRECISION));
+  const bal = await connection.getTokenAccountBalance(fromAta).catch(() => null);
+  const available = bal ? BigInt(bal.value.amount) : 0n;
+  if (available < amount) {
+    throw new Error(`keeper has $${(Number(available) / USDC_PRECISION).toFixed(2)} USDC, needs $${usd.toFixed(2)}`);
+  }
+  return sendAndConfirmTransaction(
+    connection,
+    new Transaction().add(
+      createAssociatedTokenAccountIdempotentInstruction(keeper.publicKey, toAta, to, DEVNET_USDC_MINT),
+      createTransferInstruction(fromAta, toAta, keeper.publicKey, amount)
+    ),
+    [keeper],
     { commitment: "confirmed" }
   );
 }

@@ -16,7 +16,7 @@ import {
   resolveMirrorMarkets,
   resolveSportsMarkets,
 } from "@/lib/keeper-jobs";
-import { addLiquidity, createMarket, mintUsdc, proposeTerms } from "@/lib/market-admin";
+import { addLiquidity, createMarket, mintUsdc, proposeTerms, transferKeeperUsdc } from "@/lib/market-admin";
 import { pushPrices } from "@/lib/price-push";
 import { fetchResolverTerms } from "@/lib/resolver";
 import { getConnection } from "@/lib/solana";
@@ -143,6 +143,41 @@ export async function POST(req: Request): Promise<Response> {
           return bad(`amount must be 1–${MAX_MINT_USD}`);
         }
         return await record(`mint $${body.usdc} test USDC`, { ok: true, signature: await mintUsdc(keeper.publicKey, body.usdc) });
+      }
+      case "send-usdc": {
+        if (body.source !== "keeper" && body.source !== "mint") {
+          return bad("source must be keeper or mint");
+        }
+        if (!Number.isFinite(body.usdc) || !(body.usdc > 0 && body.usdc <= MAX_MINT_USD)) {
+          return bad(`amount must be 1–${MAX_MINT_USD}`);
+        }
+        let recipientKey: PublicKey;
+        try {
+          recipientKey = new PublicKey(body.recipient);
+        } catch {
+          return bad("invalid recipient wallet address");
+        }
+        if (body.source === "keeper") {
+          if (recipientKey.equals(keeper.publicKey)) {
+            return bad("recipient is already the keeper wallet");
+          }
+          const signature = await transferKeeperUsdc(keeper, recipientKey, body.usdc);
+          return await record(`send $${body.usdc} USDC to ${recipientKey.toBase58().slice(0, 6)}`, {
+            ok: true,
+            source: "keeper",
+            recipient: recipientKey.toBase58(),
+            usdc: body.usdc,
+            signature,
+          });
+        }
+        const signature = await mintUsdc(recipientKey, body.usdc);
+        return await record(`mint $${body.usdc} USDC to ${recipientKey.toBase58().slice(0, 6)}`, {
+          ok: true,
+          source: "mint",
+          recipient: recipientKey.toBase58(),
+          usdc: body.usdc,
+          signature,
+        });
       }
       case "mirror-next":
         return await record("create next mirror market", { ok: true, ...(await ensureMirrorMarkets(keeper)) });

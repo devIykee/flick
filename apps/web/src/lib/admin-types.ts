@@ -108,4 +108,5 @@ export type AdminAction =
   | { action: "fund-keeper"; usdc: number }
   | { action: "sports-next" }
   | { action: "mirror-next" }
-  | { action: "approve-market"; market: string; approved: boolean };
+  | { action: "approve-market"; market: string; approved: boolean }
+  | { action: "send-usdc"; recipient: string; usdc: number; source: "keeper" | "mint" };

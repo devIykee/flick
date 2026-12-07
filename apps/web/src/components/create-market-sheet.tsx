@@ -51,7 +51,9 @@ const STARTING_ODDS = [
   { label: "50% Yes", value: 0.5 },
   { label: "75% Yes", value: 0.75 },
 ] as const;
-const LIQUIDITY_PRESETS = [25, 50, 100] as const;
+const LIQUIDITY_PRESETS = [50, 100, 250] as const;
+const MIN_LIQUIDITY_USD = 10;
+const MAX_LIQUIDITY_USD = 10_000;
 
 interface ProposedTerms {
   symbol: AssetSymbol;
@@ -110,7 +112,8 @@ export function CreateMarketSheet({
   const [customDurationSecs, setCustomDurationSecs] = useState(24 * 3600);
 
   // Shared state
-  const [liquidityUsd, setLiquidityUsd] = useState<number>(50);
+  const [liquidityUsd, setLiquidityUsd] = useState<number>(100);
+  const [customLiquidity, setCustomLiquidity] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<{ mode: CreateMode; result: CreatedMarketResult; openingProb: number } | null>(null);
@@ -171,14 +174,21 @@ export function CreateMarketSheet({
   }, [open, mode, symbol, computedStrike, pythDurationSecs, created]);
 
   const questionBytes = useMemo(() => new TextEncoder().encode(question.trim()).length, [question]);
+  const parsedCustomLiq = customLiquidity.trim() !== "" ? Number(customLiquidity) : null;
+  const effectiveLiquidityUsd = parsedCustomLiq !== null ? parsedCustomLiq : liquidityUsd;
+  const liquidityValid =
+    Number.isFinite(effectiveLiquidityUsd) &&
+    effectiveLiquidityUsd >= MIN_LIQUIDITY_USD &&
+    effectiveLiquidityUsd <= MAX_LIQUIDITY_USD;
   const minSol = mode === "pyth" ? MIN_PYTH_CREATE_SOL : MIN_CUSTOM_CREATE_SOL;
-  const needsUsdc = balances.loaded && balances.usdc < liquidityUsd;
+  const needsUsdc = balances.loaded && liquidityValid && balances.usdc < effectiveLiquidityUsd;
   const needsSol = balances.loaded && balances.sol < minSol;
   const insufficientFunds = needsUsdc || needsSol;
 
   const canSubmit =
     !submitting &&
     !insufficientFunds &&
+    liquidityValid &&
     wallet.publicKey !== null &&
     (mode === "pyth"
       ? pythPreview !== null && !previewLoading
@@ -198,7 +208,7 @@ export function CreateMarketSheet({
           strikeUsd: pythPreview.strikeUsd,
           expiryTs: pythPreview.expiryTs,
           openingProb: pythPreview.openingProb,
-          liquidityUsd,
+          liquidityUsd: effectiveLiquidityUsd,
         });
         void balances.refresh();
         setCreated({ mode: "pyth", result, openingProb: pythPreview.openingProb });
@@ -211,7 +221,7 @@ export function CreateMarketSheet({
           question: question.trim(),
           expiryTs,
           openingProb,
-          liquidityUsd,
+          liquidityUsd: effectiveLiquidityUsd,
         });
         void balances.refresh();
         setCreated({ mode: "custom", result, openingProb });
@@ -446,20 +456,53 @@ export function CreateMarketSheet({
 
                 {/* Seed Liquidity */}
                 <div>
-                  <p className="mb-1 px-0.5 text-[11px] font-semibold tracking-[0.04em] text-muted uppercase">Seed Liquidity (USDC)</p>
+                  <div className="mb-1 flex items-center justify-between px-0.5">
+                    <p className="text-[11px] font-semibold tracking-[0.04em] text-muted uppercase">Seed Liquidity (USDC)</p>
+                    <span className="text-[11px] font-medium text-muted tabular-nums">
+                      {balances.loaded ? `Bal ${usd(balances.usdc)}` : ""}
+                    </span>
+                  </div>
                   <div className="grid grid-cols-3 gap-1">
-                    {LIQUIDITY_PRESETS.map((amt) => (
+                    {LIQUIDITY_PRESETS.map((amt) => {
+                      const active = customLiquidity.trim() === "" && liquidityUsd === amt;
+                      return (
+                        <Pressable
+                          key={amt}
+                          aria-pressed={active}
+                          onClick={() => {
+                            setLiquidityUsd(amt);
+                            setCustomLiquidity("");
+                          }}
+                          className={`h-[36px] rounded-full text-[13px] font-semibold tabular-nums ${
+                            active ? "bg-text text-bg" : "bg-fill text-text"
+                          }`}
+                        >
+                          {`$${amt}`}
+                        </Pressable>
+                      );
+                    })}
+                  </div>
+                  <div className="mt-1 flex items-center gap-1">
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min={MIN_LIQUIDITY_USD}
+                      max={MAX_LIQUIDITY_USD}
+                      step="any"
+                      value={customLiquidity}
+                      onChange={(e) => setCustomLiquidity(e.target.value)}
+                      placeholder="Custom USDC (e.g. 500)"
+                      aria-label="custom seed liquidity usdc"
+                      className="h-[38px] min-w-0 flex-1 rounded-tile border border-border bg-fill px-1.5 text-[14px] text-text tabular-nums placeholder:text-muted/70 focus:border-accent focus:outline-none"
+                    />
+                    {balances.loaded && balances.usdc >= MIN_LIQUIDITY_USD && (
                       <Pressable
-                        key={amt}
-                        aria-pressed={liquidityUsd === amt}
-                        onClick={() => setLiquidityUsd(amt)}
-                        className={`h-[36px] rounded-full text-[13px] font-semibold tabular-nums ${
-                          liquidityUsd === amt ? "bg-text text-bg" : "bg-fill text-text"
-                        }`}
+                        onClick={() => setCustomLiquidity(String(Math.min(MAX_LIQUIDITY_USD, Math.floor(balances.usdc))))}
+                        className="h-[38px] shrink-0 rounded-tile border border-border bg-surface px-1.5 text-[12px] font-semibold text-text"
                       >
-                        {`$${amt}`}
+                        Max
                       </Pressable>
-                    ))}
+                    )}
                   </div>
                 </div>
 
@@ -551,20 +594,53 @@ export function CreateMarketSheet({
 
                 {/* Seed Liquidity */}
                 <div>
-                  <p className="mb-1 px-0.5 text-[11px] font-semibold tracking-[0.04em] text-muted uppercase">Seed Liquidity (USDC)</p>
+                  <div className="mb-1 flex items-center justify-between px-0.5">
+                    <p className="text-[11px] font-semibold tracking-[0.04em] text-muted uppercase">Seed Liquidity (USDC)</p>
+                    <span className="text-[11px] font-medium text-muted tabular-nums">
+                      {balances.loaded ? `Bal ${usd(balances.usdc)}` : ""}
+                    </span>
+                  </div>
                   <div className="grid grid-cols-3 gap-1">
-                    {LIQUIDITY_PRESETS.map((amt) => (
+                    {LIQUIDITY_PRESETS.map((amt) => {
+                      const active = customLiquidity.trim() === "" && liquidityUsd === amt;
+                      return (
+                        <Pressable
+                          key={amt}
+                          aria-pressed={active}
+                          onClick={() => {
+                            setLiquidityUsd(amt);
+                            setCustomLiquidity("");
+                          }}
+                          className={`h-[36px] rounded-full text-[13px] font-semibold tabular-nums ${
+                            active ? "bg-text text-bg" : "bg-fill text-text"
+                          }`}
+                        >
+                          {`$${amt}`}
+                        </Pressable>
+                      );
+                    })}
+                  </div>
+                  <div className="mt-1 flex items-center gap-1">
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min={MIN_LIQUIDITY_USD}
+                      max={MAX_LIQUIDITY_USD}
+                      step="any"
+                      value={customLiquidity}
+                      onChange={(e) => setCustomLiquidity(e.target.value)}
+                      placeholder="Custom USDC (e.g. 500)"
+                      aria-label="custom seed liquidity usdc"
+                      className="h-[38px] min-w-0 flex-1 rounded-tile border border-border bg-fill px-1.5 text-[14px] text-text tabular-nums placeholder:text-muted/70 focus:border-accent focus:outline-none"
+                    />
+                    {balances.loaded && balances.usdc >= MIN_LIQUIDITY_USD && (
                       <Pressable
-                        key={amt}
-                        aria-pressed={liquidityUsd === amt}
-                        onClick={() => setLiquidityUsd(amt)}
-                        className={`h-[36px] rounded-full text-[13px] font-semibold tabular-nums ${
-                          liquidityUsd === amt ? "bg-text text-bg" : "bg-fill text-text"
-                        }`}
+                        onClick={() => setCustomLiquidity(String(Math.min(MAX_LIQUIDITY_USD, Math.floor(balances.usdc))))}
+                        className="h-[38px] shrink-0 rounded-tile border border-border bg-surface px-1.5 text-[12px] font-semibold text-text"
                       >
-                        {`$${amt}`}
+                        Max
                       </Pressable>
-                    ))}
+                    )}
                   </div>
                 </div>
 
@@ -584,13 +660,18 @@ export function CreateMarketSheet({
               </>
             )}
 
-            {/* Funds Warning or Error */}
+            {/* Seed Range or Funds Warning */}
+            {!liquidityValid && (
+              <p className="px-0.5 text-[13px] font-medium text-short">
+                {`Seed liquidity must be between $${MIN_LIQUIDITY_USD} and $${MAX_LIQUIDITY_USD.toLocaleString()}.`}
+              </p>
+            )}
             {insufficientFunds && (
               <div className="inset-group flex items-center justify-between gap-1.5 border border-short/30 px-2 py-1.5">
                 <p className="text-[13px] font-medium text-short">
                   {needsSol
                     ? `Needs ${minSol.toFixed(3)} SOL for rent (you have ${balances.sol.toFixed(3)}).`
-                    : `Needs ${usd(liquidityUsd)} USDC to seed (you have ${usd(balances.usdc)}).`}
+                    : `Needs ${usd(effectiveLiquidityUsd)} USDC to seed (you have ${usd(balances.usdc)}).`}
                 </p>
                 <Pressable
                   onClick={onNeedFunds}
@@ -619,7 +700,7 @@ export function CreateMarketSheet({
                 <span>Deploying to $PREDICT pm-AMM…</span>
               </>
             ) : (
-              <span>{`Launch Market · $${liquidityUsd}`}</span>
+              <span>{liquidityValid ? `Launch Market · $${effectiveLiquidityUsd}` : "Enter Seed Amount"}</span>
             )}
           </Pressable>
         </div>

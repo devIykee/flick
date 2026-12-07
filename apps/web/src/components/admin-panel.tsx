@@ -17,6 +17,7 @@ import {
   PenLine,
   RefreshCw,
   Search,
+  Send,
   ShieldCheck,
   Sparkles,
   Sun,
@@ -103,7 +104,7 @@ function Linkify({ text, accent }: { text: string; accent: string }) {
  * inline odds meters on every market row, and collapsible system diagnostics.
  */
 export function AdminPanel() {
-  const { handleOf } = useHandles();
+  const { handleOf, byHandle } = useHandles();
   const [secret, setSecret] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [status, setStatus] = useState<AdminStatus | null>(null);
@@ -113,6 +114,11 @@ export function AdminPanel() {
   const [tab, setTab] = useState<AdminTab>("overview");
   const [showSystem, setShowSystem] = useState(false);
   const [hoveredKind, setHoveredKind] = useState<AdminMarketKind | null>(null);
+
+  // Send USDC to any wallet (or @username)
+  const [sendRecipient, setSendRecipient] = useState("");
+  const [sendAmount, setSendAmount] = useState("500");
+  const [sendSource, setSendSource] = useState<"keeper" | "mint">("keeper");
 
   // Filters
   const [reviewFilter, setReviewFilter] = useState<ReviewFilter>("pending");
@@ -919,6 +925,151 @@ export function AdminPanel() {
                       </div>
                     </div>
                   </section>
+
+                  {/* Send USDC to Any Wallet (or @username) */}
+                  {(() => {
+                    const rawRecip = sendRecipient.trim();
+                    const isHandleInput = rawRecip.startsWith("@");
+                    const handleKey = isHandleInput ? rawRecip.slice(1).toLowerCase() : "";
+                    const resolvedWallet = isHandleInput ? (byHandle[handleKey] ?? "") : rawRecip;
+                    const walletLooksValid = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(resolvedWallet);
+                    const parsedSendUsd = Number(sendAmount);
+                    const amountValid = Number.isFinite(parsedSendUsd) && parsedSendUsd > 0 && parsedSendUsd <= 50_000;
+                    const keeperBalance = s.keeper?.usdc ?? 0;
+                    const keeperShort = sendSource === "keeper" && amountValid && parsedSendUsd > keeperBalance;
+                    const canSend = !busy && walletLooksValid && amountValid && !keeperShort;
+
+                    return (
+                      <section className={`rounded-[16px] border p-[22px] ${c.card} ${c.border}`}>
+                        <div className="flex flex-wrap items-center justify-between gap-[10px]">
+                          <div>
+                            <h2 className="text-[16px] font-bold tracking-[-0.015em]">Send USDC</h2>
+                            <p className={`mt-[2px] text-[12px] ${c.muted}`}>
+                              Transfer keeper fees or mint devnet USDC straight to any Solana wallet or @username.
+                            </p>
+                          </div>
+                          <div className={`inline-flex rounded-full border p-[3px] ${c.border}`}>
+                            <button
+                              type="button"
+                              onClick={() => setSendSource("keeper")}
+                              className={`rounded-full px-[12px] py-[5px] text-[12px] font-semibold transition-colors ${
+                                sendSource === "keeper" ? c.primaryBtn : c.muted
+                              }`}
+                            >
+                              {`From Keeper (${usdCompact(keeperBalance)})`}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSendSource("mint")}
+                              className={`rounded-full px-[12px] py-[5px] text-[12px] font-semibold transition-colors ${
+                                sendSource === "mint" ? c.primaryBtn : c.muted
+                              }`}
+                            >
+                              Mint Devnet
+                            </button>
+                          </div>
+                        </div>
+
+                        <form
+                          className="mt-[16px] grid gap-[12px] sm:grid-cols-[1fr_150px_auto] sm:items-end"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            if (!canSend) return;
+                            const label = `${sendSource === "keeper" ? "Send" : "Mint"} $${parsedSendUsd} USDC → ${
+                              isHandleInput ? rawRecip : shortAddr(resolvedWallet)
+                            }`;
+                            void act(
+                              {
+                                action: "send-usdc",
+                                recipient: resolvedWallet,
+                                usdc: parsedSendUsd,
+                                source: sendSource,
+                              },
+                              label
+                            ).then((res) => {
+                              if (res) setSendRecipient("");
+                            });
+                          }}
+                        >
+                          <div>
+                            <div className="mb-[6px] flex items-center justify-between">
+                              <label className={`text-[11px] font-semibold tracking-[0.04em] uppercase ${c.muted}`}>
+                                Recipient Wallet or @username
+                              </label>
+                              {isHandleInput && resolvedWallet && (
+                                <span className={`text-[11px] font-semibold tabular-nums ${c.greenText}`}>
+                                  {`→ ${shortAddr(resolvedWallet)}`}
+                                </span>
+                              )}
+                              {isHandleInput && rawRecip.length > 1 && !resolvedWallet && (
+                                <span className={`text-[11px] font-medium ${c.redText}`}>Handle not found</span>
+                              )}
+                            </div>
+                            <input
+                              type="text"
+                              value={sendRecipient}
+                              onChange={(e) => setSendRecipient(e.target.value)}
+                              placeholder="Solana address or @iyke"
+                              spellCheck={false}
+                              autoComplete="off"
+                              className={`h-[40px] w-full rounded-[10px] border px-[12px] text-[13px] focus:outline-none ${c.border} ${c.inputBg}`}
+                            />
+                          </div>
+
+                          <div>
+                            <label className={`mb-[6px] block text-[11px] font-semibold tracking-[0.04em] uppercase ${c.muted}`}>
+                              Amount (USDC)
+                            </label>
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              min={1}
+                              max={50000}
+                              step="any"
+                              value={sendAmount}
+                              onChange={(e) => setSendAmount(e.target.value)}
+                              className={`h-[40px] w-full rounded-[10px] border px-[12px] text-[13px] tabular-nums focus:outline-none ${c.border} ${c.inputBg}`}
+                            />
+                          </div>
+
+                          <button
+                            type="submit"
+                            disabled={!canSend}
+                            className={`inline-flex h-[40px] items-center justify-center gap-[6px] rounded-full px-[18px] text-[13px] font-semibold transition-colors disabled:opacity-45 ${c.greenBtn}`}
+                          >
+                            {busy?.startsWith("Send") || busy?.startsWith("Mint $") ? (
+                              <Loader2 size={14} className="animate-spin" />
+                            ) : (
+                              <Send size={13} />
+                            )}
+                            {sendSource === "keeper" ? "Send USDC" : "Mint USDC"}
+                          </button>
+                        </form>
+
+                        <div className="mt-[12px] flex flex-wrap items-center justify-between gap-[8px]">
+                          <div className="flex flex-wrap items-center gap-[6px]">
+                            {[100, 250, 500, 1000, 5000].map((amt) => (
+                              <button
+                                key={amt}
+                                type="button"
+                                onClick={() => setSendAmount(String(amt))}
+                                className={`rounded-full px-[10px] py-[4px] text-[11px] font-semibold tabular-nums transition-colors ${
+                                  Number(sendAmount) === amt ? c.primaryBtn : c.pillBg
+                                }`}
+                              >
+                                {`$${amt.toLocaleString()}`}
+                              </button>
+                            ))}
+                          </div>
+                          {keeperShort && (
+                            <p className={`text-[12px] font-medium ${c.redText}`}>
+                              {`Keeper only has ${usd(keeperBalance)} — switch to Mint Devnet or lower amount.`}
+                            </p>
+                          )}
+                        </div>
+                      </section>
+                    );
+                  })()}
 
                   {/* Collapsible System Diagnostics (No More File-Cabinet Env Table Clutter!) */}
                   <section className={`rounded-[16px] border ${c.card} ${c.border}`}>

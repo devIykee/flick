@@ -28,7 +28,7 @@ export function applyTheme(theme: ThemeName): void {
   const root = document.documentElement;
   root.dataset.theme = theme;
   try {
-    const savedAdmin = window.localStorage.getItem("flick_admin_mode_v1");
+    const savedAdmin = window.localStorage.getItem("flick_admin_theme");
     if (savedAdmin !== "dark" && savedAdmin !== "light") {
       root.dataset.adminMode = isDarkTheme(theme) ? "dark" : "light";
     }
@@ -43,8 +43,8 @@ export function applyTheme(theme: ThemeName): void {
 /**
  * Inline script for <head>: applies the saved app theme AND admin studio mode before first paint,
  * defaulting to `medium` (and inheriting dark mode on `/admin` whenever the user uses a dark app
- * theme or saved `flick_admin_mode_v1="dark"`) so neither `/` nor `/admin` ever flashes.
+ * theme or saved `flick_admin_theme="dark"`) so neither `/` nor `/admin` ever flashes.
  */
 export const THEME_BOOT_SCRIPT = `try{var s=JSON.parse(localStorage.getItem("flick_settings_v1")||"{}");var c=${JSON.stringify(
   Object.fromEntries(Object.entries(THEMES).map(([k, v]) => [k, v.bg]))
-)};var t=s.theme&&c[s.theme]?s.theme:"${DEFAULT_THEME}";var r=document.documentElement;r.dataset.theme=t;var am=localStorage.getItem("flick_admin_mode_v1");var ad=am==="dark"||(am!=="light"&&(t==="medium-dark"||t==="night"||t==="matcha"));r.dataset.adminMode=ad?"dark":"light";var isAdm=location.pathname.indexOf("/admin")===0;if(isAdm)r.dataset.adminRoute="1";var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("content",isAdm?(ad?"#0c0c0d":"#ffffff"):c[t]);}catch(e){}`;
+)};var t=s.theme&&c[s.theme]?s.theme:"${DEFAULT_THEME}";var r=document.documentElement;r.dataset.theme=t;var am=localStorage.getItem("flick_admin_theme");var ad=am==="dark"||(am!=="light"&&(t==="medium-dark"||t==="night"||t==="matcha"));r.dataset.adminMode=ad?"dark":"light";var isAdm=location.pathname.indexOf("/admin")===0;if(isAdm)r.dataset.adminRoute="1";var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("content",isAdm?(ad?"#0c0c0d":"#ffffff"):c[t]);}catch(e){}`;
