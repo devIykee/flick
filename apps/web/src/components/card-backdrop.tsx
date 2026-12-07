@@ -1,26 +1,87 @@
 "use client";
 
 import Image from "next/image";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ASSET_SOLID } from "@/lib/colors";
 import type { FeedCard } from "@/lib/feed-types";
 
-/** Time after the embed loads before it fades in over the thumbnail (autoplay start-up). */
-const VIDEO_FADE_DELAY_MS = 1200;
+/** Wait briefly after YouTube enters PLAYING state so its initial title/chrome fades out before reveal. */
+const PLAYING_REVEAL_DELAY_MS = 650;
 
 /**
  * Full-bleed atmospheric backdrop behind a feed card:
- * - Sports: muted YouTube highlights loop over thumbnail with clean multi-stop scrim.
+ * - Sports: muted YouTube highlights loop revealed *only* once YouTube's JS API confirms active
+ *   playback (playerState === 1), with overscan cropping so controls, title bar, play button, and
+ *   end-cards never show on mobile or desktop. If iOS blocks autoplay (e.g. Low Power Mode), the
+ *   crisp match thumbnail remains cleanly visible with zero broken player chrome.
  * - Mirrored questions: source market photograph under refined legibility scrim.
  * - Perps & price predictions: calm Apple studio radial lighting tinted by the asset's brand hue
- *   over deep obsidian — zero cluttered watermarks behind the hero price.
+ *   over deep obsidian.
  */
 export function CardBackdrop({ card, active }: { card: FeedCard; active: boolean }) {
   const event = card.kind === "prediction" ? card.event : null;
   const external = card.kind === "prediction" ? card.external : null;
   const vid = event?.highlightsVideoId ?? null;
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const revealTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [playing, setPlaying] = useState(false);
+
+  useEffect(() => {
+    if (!vid || !active) {
+      setPlaying(false);
+      return;
+    }
+
+    const onMessage = (e: MessageEvent) => {
+      if (e.origin !== "https://www.youtube-nocookie.com" && e.origin !== "https://www.youtube.com") return;
+      if (iframeRef.current && e.source !== iframeRef.current.contentWindow) return;
+      if (typeof e.data !== "string") return;
+      try {
+        const msg = JSON.parse(e.data) as { event?: string; info?: number | { playerState?: number } };
+        const state =
+          msg.event === "onStateChange" && typeof msg.info === "number"
+            ? msg.info
+            : msg.event === "infoDelivery" && typeof msg.info === "object" && msg.info !== null
+              ? msg.info.playerState
+              : undefined;
+        if (state === undefined) return;
+        if (revealTimer.current) {
+          clearTimeout(revealTimer.current);
+          revealTimer.current = null;
+        }
+        if (state === 1) {
+          revealTimer.current = setTimeout(() => setPlaying(true), PLAYING_REVEAL_DELAY_MS);
+        } else {
+          setPlaying(false);
+        }
+      } catch {
+        // Ignore non-JSON postMessage frames.
+      }
+    };
+
+    window.addEventListener("message", onMessage);
+    return () => {
+      window.removeEventListener("message", onMessage);
+      if (revealTimer.current) {
+        clearTimeout(revealTimer.current);
+        revealTimer.current = null;
+      }
+    };
+  }, [vid, active]);
+
+  const originParam = typeof window !== "undefined" ? `&origin=${encodeURIComponent(window.location.origin)}` : "";
+
+  const subscribePlayer = () => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win) return;
+    // Register with YouTube's embed widget so it streams `infoDelivery` / `onStateChange` events.
+    win.postMessage(JSON.stringify({ event: "listening", id: 1, channel: "widget" }), "https://www.youtube-nocookie.com");
+    win.postMessage(
+      JSON.stringify({ event: "command", func: "addEventListener", args: ["onStateChange"] }),
+      "https://www.youtube-nocookie.com"
+    );
+  };
 
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden bg-[#0c0c0f]" aria-hidden>
@@ -31,12 +92,14 @@ export function CardBackdrop({ card, active }: { card: FeedCard; active: boolean
           )}
           {vid && active && (
             <iframe
-              src={`https://www.youtube-nocookie.com/embed/${vid}?autoplay=1&mute=1&loop=1&playlist=${vid}&controls=0&playsinline=1&modestbranding=1&rel=0&disablekb=1`}
+              ref={iframeRef}
+              src={`https://www.youtube-nocookie.com/embed/${vid}?autoplay=1&mute=1&loop=1&playlist=${vid}&controls=0&fs=0&iv_load_policy=3&playsinline=1&modestbranding=1&rel=0&disablekb=1&enablejsapi=1${originParam}`}
               title={event.highlightsTitle ? `${event.highlightsTitle} highlights` : "match highlights"}
               allow="autoplay; encrypted-media; picture-in-picture"
               tabIndex={-1}
-              onLoad={() => setTimeout(() => setPlaying(true), VIDEO_FADE_DELAY_MS)}
-              className={`absolute top-1/2 left-1/2 aspect-video h-full min-w-full -translate-x-1/2 -translate-y-1/2 scale-[1.35] transition-opacity duration-700 ${
+              onLoad={subscribePlayer}
+              // Overscan (1.58×) crops YouTube's top title bar and bottom watermark/controls cleanly outside the card.
+              className={`pointer-events-none absolute top-1/2 left-1/2 aspect-video h-full min-w-full -translate-x-1/2 -translate-y-1/2 scale-[1.58] transition-opacity duration-700 ${
                 playing ? "opacity-100" : "opacity-0"
               }`}
             />
