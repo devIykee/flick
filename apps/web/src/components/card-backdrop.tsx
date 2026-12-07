@@ -170,7 +170,7 @@ function TeamBadge({ name, badge }: { name: string; badge: string | null }) {
   );
 }
 
-/** Framed 16:9 photo window for mirrored Polymarket / Panta cards with bottom-left credit pill. */
+/** Framed 16:9 photo window for mirrored World / Polymarket / Panta cards with high-contrast credit pill. */
 export function ExternalMediaBox({ external }: { external: ExternalInfo }) {
   const logo = VENUE_LOGOS[external.source];
   // Panta's terms require exactly "Powered by Panta"; other sources are credited by name.
@@ -182,12 +182,17 @@ export function ExternalMediaBox({ external }: { external: ExternalInfo }) {
       style={{ boxShadow: "inset 0 0 0 1px var(--color-border)" }}
     >
       {external.image && <Image src={external.image} alt="" fill sizes="400px" className="object-cover" unoptimized />}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-[44%]"
+        style={{ background: "linear-gradient(180deg, transparent 0%, rgb(0 0 0 / 0.42) 100%)" }}
+      />
       <a
         href={external.url}
         target="_blank"
         rel="noreferrer"
         onPointerDown={(e) => e.stopPropagation()}
-        className="absolute bottom-1.25 left-1.25 inline-flex items-center gap-0.75 rounded-full bg-black/65 px-1.25 py-[3px] text-[11px] font-semibold text-white backdrop-blur-md"
+        className="absolute bottom-1.25 left-1.25 inline-flex items-center gap-[6px] rounded-full bg-black/80 px-[10px] py-[4px] text-[11px] font-semibold text-white ring-1 ring-white/20 backdrop-blur-md"
       >
         {logo && <Image src={logo} alt="" width={13} height={13} className="size-[13px] rounded-full" />}
         <span>{label}</span>

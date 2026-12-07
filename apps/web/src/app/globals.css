@@ -23,6 +23,8 @@
   --color-grabber: rgb(255 255 255 / 0.24);
   /* Sheet scrim: dims behind sheets. Use as bg-scrim/50. */
   --color-scrim: #000000;
+  --color-black: #000000;
+  --color-white: #ffffff;
   --color-transparent: transparent;
   --color-current: currentColor;
 
