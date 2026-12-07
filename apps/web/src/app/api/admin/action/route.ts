@@ -1,3 +1,4 @@
+import { createReadOnlyPmAmmClient, DEVNET_USDC_MINT, PM_AMM_PROGRAM_ID } from "@flick/sdk";
 import { PublicKey, sendAndConfirmTransaction, Transaction } from "@solana/web3.js";
 
 import { isAuthorized } from "@/lib/admin-auth";
@@ -73,6 +74,27 @@ export async function POST(req: Request): Promise<Response> {
         if (terms.resolved) return bad("already resolved");
         if (terms.expiryTs > Date.now() / 1000) return bad("not expired yet");
         return Response.json({ ok: true, outcome: await resolveMarket(keeper, terms) }, noStore);
+      }
+      case "resolve-keeper-market": {
+        if (body.side !== "yes" && body.side !== "no") return bad("side must be yes or no");
+        let marketKey: PublicKey;
+        try {
+          marketKey = new PublicKey(body.market);
+        } catch {
+          return bad("invalid market address");
+        }
+        const connection = getConnection();
+        const pm = await createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM_ID, DEVNET_USDC_MINT);
+        const market = await pm.fetchMarket(marketKey).catch(() => null);
+        if (!market) return bad("market not found");
+        if (!market.authority.equals(keeper.publicKey)) return bad("keeper is not authority on this market");
+        if (market.resolved) return bad("already resolved");
+        if (Number(market.endTs.toString()) > Date.now() / 1000) return bad("not expired yet");
+        const ix = await pm.ix.resolveMarket({ signer: keeper.publicKey, market: marketKey, side: body.side });
+        const signature = await sendAndConfirmTransaction(connection, new Transaction().add(ix), [keeper], {
+          commitment: "confirmed",
+        });
+        return Response.json({ ok: true, market: body.market, side: body.side, signature }, noStore);
       }
       case "propose-market":
       case "create-market": {

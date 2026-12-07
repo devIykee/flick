@@ -4,6 +4,7 @@ import {
   DEVNET_USDC_MINT,
   fetchPythPricesOnChain,
   getInsurancePda,
+  getMarketAuthorityPda,
   getMarketPda,
   getMarketRiskPda,
   getPoolPda,
@@ -13,22 +14,35 @@ import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { PublicKey } from "@solana/web3.js";
 
 import { isAuthorized } from "@/lib/admin-auth";
-import type { AdminStatus } from "@/lib/admin-types";
+import type { AdminMarketKind, AdminMarketRow, AdminStatus } from "@/lib/admin-types";
 import { fetchCommunityApprovals, isCommunityMarketId } from "@/lib/community-markets";
+import { mirrorSource } from "@/lib/external-markets";
 import type { MarketSymbol } from "@/lib/feed-types";
 import { DEFAULT_KEEPER_ADDRESS, keeperKeypair } from "@/lib/keeper";
 import { fetchTriggerOrders } from "@/lib/keeper-jobs";
 import { PERP_MARKETS } from "@/lib/markets";
 import { decodeInsuranceBalanceUsd, decodeMarket, decodePool, decodeRisk, fundingRatePerHour, oiCapBps } from "@/lib/perp-accounts";
 import { probYesFromReserves } from "@/lib/prediction-price";
-import { fetchResolverTerms } from "@/lib/resolver";
+import { fetchResolverTerms, RESOLVER_PROGRAM } from "@/lib/resolver";
 import { getConnection } from "@/lib/solana";
+import { sportsEventId } from "@/lib/sports";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
 const PERPS = new PublicKey(process.env.NEXT_PUBLIC_FLICK_PERPS_PROGRAM_ID ?? DEFAULT_FLICK_PERPS_PROGRAM_ID.toBase58());
 const tokenAmount = (d: Buffer | undefined) => (d && d.length >= 72 ? Number(d.readBigUInt64LE(64)) / 1e6 : null);
+
+async function batchAccountInfos(keys: PublicKey[]) {
+  const connection = getConnection();
+  const out: (Awaited<ReturnType<typeof connection.getAccountInfo>> | null)[] = [];
+  for (let i = 0; i < keys.length; i += 100) {
+    const slice = keys.slice(i, i + 100);
+    const infos = await connection.getMultipleAccountsInfo(slice).catch(() => slice.map(() => null));
+    out.push(...infos);
+  }
+  return out;
+}
 
 /** Everything the admin panel shows, read from chain in one pass. Admin auth required. */
 export async function GET(req: Request): Promise<Response> {
@@ -80,29 +94,41 @@ export async function GET(req: Request): Promise<Response> {
     });
   });
 
-  const pmByAddress = new Map(allPmMarkets.map((m) => [m.publicKey.toBase58(), m.account]));
+  // All Flick pm-AMM markets (USDC collateral)
+  const flickPm = allPmMarkets.filter((m) => m.account.collateralMint.equals(DEVNET_USDC_MINT));
+  const pmByAddress = new Map(flickPm.map((m) => [m.publicKey.toBase58(), m.account]));
 
-  // Predictions: every resolver market with its live pm-AMM state.
+  // Batch-read all Flick market vaults AND all keyless flick_resolver PDA fee ATAs
   const termList = [...terms.values()].sort((a, b) => b.expiryTs - a.expiryTs);
-  const pmMarkets = termList.map((t) => pmByAddress.get(t.market.toBase58()) ?? null);
-
-  // Community custom markets (Mode B: 5_000_000_000..5_999_999_999) awaiting or having admin review.
-  const rawCommunity = allPmMarkets.filter(
-    (m) => m.account.collateralMint.equals(DEVNET_USDC_MINT) && isCommunityMarketId(BigInt(m.account.marketId.toString()))
+  const resolverFeeAtas = termList.map((t) =>
+    getAssociatedTokenAddressSync(DEVNET_USDC_MINT, getMarketAuthorityPda(t.market, RESOLVER_PROGRAM)[0], true)
   );
+  const [allVaultInfos, resolverFeeInfos] = await Promise.all([
+    batchAccountInfos(flickPm.map((m) => m.account.vault)),
+    batchAccountInfos(resolverFeeAtas),
+  ]);
 
-  const vaultKeys = [
-    ...pmMarkets.map((m, i) => m?.vault ?? termList[i]!.market),
-    ...rawCommunity.map((m) => m.account.vault),
-  ];
-  const vaults = vaultKeys.length > 0 ? await connection.getMultipleAccountsInfo(vaultKeys).catch(() => vaultKeys.map(() => null)) : [];
+  const vaultUsdByMarket = new Map<string, number | null>();
+  let pmAmmLiquidityUsd = 0;
+  flickPm.forEach((entry, i) => {
+    const usd = tokenAmount(allVaultInfos[i]?.data);
+    vaultUsdByMarket.set(entry.publicKey.toBase58(), usd);
+    if (usd !== null) pmAmmLiquidityUsd += usd;
+  });
 
-  const predictions: AdminStatus["predictions"] = termList.map((t, i) => {
-    const m = pmMarkets[i];
+  let resolverPdaFeesUsd = 0;
+  for (const info of resolverFeeInfos) {
+    const amt = tokenAmount(info?.data);
+    if (amt !== null) resolverPdaFeesUsd += amt;
+  }
+
+  const predictions: AdminStatus["predictions"] = termList.map((t) => {
+    const addr = t.market.toBase58();
+    const m = pmByAddress.get(addr);
     const prob = m && !t.resolved ? probYesFromReserves(m, now) : null;
     return {
-      market: t.market.toBase58(),
-      question: m ? Buffer.from(m.name).toString("utf8").replace(/\0+$/, "").trim() : t.market.toBase58(),
+      market: addr,
+      question: m ? Buffer.from(m.name).toString("utf8").replace(/\0+$/, "").trim() : addr,
       symbol: t.symbol,
       strikeUsd: t.strikeUsd,
       expiryTs: t.expiryTs,
@@ -110,34 +136,81 @@ export async function GET(req: Request): Promise<Response> {
       winner: t.winner,
       resolvedPriceUsd: t.resolvedPriceUsd,
       probYes: prob !== null && Number.isFinite(prob) ? prob : null,
-      liquidityUsd: m ? tokenAmount(vaults[i]?.data) : null,
+      liquidityUsd: vaultUsdByMarket.get(addr) ?? null,
     };
   });
 
   const modRank = { pending: 0, approved: 1, hidden: 2 } as const;
-  const communityMarkets: AdminStatus["communityMarkets"] = rawCommunity
-    .map((entry, idx) => {
-      const a = entry.account;
-      const addr = entry.publicKey.toBase58();
-      const expiryTs = Number(a.endTs.toString());
-      const prob = !a.resolved && BigInt(a.lZero.toString()) > 0n ? probYesFromReserves(a, now) : null;
+  const communityMarkets: AdminStatus["communityMarkets"] = [];
+  const allMarkets: AdminMarketRow[] = [];
+  let keeperFeeMarkets = 0;
+  let pmAmmActiveMarkets = 0;
+
+  for (const entry of flickPm) {
+    const a = entry.account;
+    const addr = entry.publicKey.toBase58();
+    const id = BigInt(a.marketId.toString());
+    const term = terms.get(addr);
+    const expiryTs = term?.expiryTs ?? Number(a.endTs.toString());
+    const resolved = Boolean(a.resolved || term?.resolved);
+    const prob = !resolved && BigInt(a.lZero.toString()) > 0n ? probYesFromReserves(a, now) : null;
+    const ws = Number(a.winningSide);
+    const winner: "yes" | "no" | null =
+      term?.winner ?? (resolved ? (ws === 1 ? "yes" : ws === 2 ? "no" : null) : null);
+    const status: AdminMarketRow["status"] = resolved ? "resolved" : expiryTs <= now ? "awaiting resolution" : "live";
+    if (status === "live" && BigInt(a.lZero.toString()) > 0n) pmAmmActiveMarkets += 1;
+
+    const keeperOwned = a.authority.equals(keeperPubkey);
+    if (keeperOwned) keeperFeeMarkets += 1;
+
+    let kind: AdminMarketKind = "other";
+    let moderation: AdminMarketRow["moderation"] = null;
+    if (isCommunityMarketId(id)) {
+      kind = "community";
       const decision = approvals.get(addr);
-      const moderation: "pending" | "approved" | "hidden" =
-        decision === true ? "approved" : decision === false ? "hidden" : "pending";
-      const ws = Number(a.winningSide);
-      return {
+      moderation = decision === true ? "approved" : decision === false ? "hidden" : "pending";
+      communityMarkets.push({
         market: addr,
         question: Buffer.from(a.name).toString("utf8").replace(/\0+$/, "").trim() || addr,
         creator: a.authority.toBase58(),
         expiryTs,
         probYes: prob !== null && Number.isFinite(prob) ? prob : null,
-        liquidityUsd: tokenAmount(vaults[termList.length + idx]?.data),
+        liquidityUsd: vaultUsdByMarket.get(addr) ?? null,
         moderation,
-        marketStatus: a.resolved ? ("resolved" as const) : expiryTs <= now ? ("expired" as const) : ("live" as const),
-        winner: a.resolved ? (ws === 1 ? ("yes" as const) : ws === 2 ? ("no" as const) : null) : null,
-      };
-    })
-    .sort((a, b) => modRank[a.moderation] - modRank[b.moderation] || b.expiryTs - a.expiryTs);
+        marketStatus: resolved ? "resolved" : expiryTs <= now ? "expired" : "live",
+        winner,
+      });
+    } else if (term) {
+      kind = "pyth";
+    } else if (sportsEventId(id) !== null) {
+      kind = "sports";
+    } else {
+      const mSrc = mirrorSource(id);
+      if (mSrc) kind = mSrc.source;
+    }
+
+    allMarkets.push({
+      market: addr,
+      question: Buffer.from(a.name).toString("utf8").replace(/\0+$/, "").trim() || addr,
+      kind,
+      authority: a.authority.toBase58(),
+      keeperOwned,
+      symbol: term?.symbol ?? null,
+      strikeUsd: term?.strikeUsd ?? null,
+      expiryTs,
+      status,
+      winner,
+      resolvedPriceUsd: term?.resolvedPriceUsd ?? null,
+      probYes: prob !== null && Number.isFinite(prob) ? prob : null,
+      liquidityUsd: vaultUsdByMarket.get(addr) ?? null,
+      moderation,
+    });
+  }
+
+  communityMarkets.sort((a, b) => modRank[a.moderation] - modRank[b.moderation] || b.expiryTs - a.expiryTs);
+
+  const statusOrder = { "awaiting resolution": 0, live: 1, resolved: 2 } as const;
+  allMarkets.sort((a, b) => statusOrder[a.status] - statusOrder[b.status] || b.expiryTs - a.expiryTs);
 
   const body: AdminStatus = {
     config: {
@@ -154,6 +227,15 @@ export async function GET(req: Request): Promise<Response> {
       ageSecs: now - p.publishTime,
       paused: p.isPaused,
     })),
+    fees: {
+      keeperUsdcBalance: keeper ? keeperUsdc : null,
+      keeperFeeMarkets,
+      resolverPdaFeesUsd: Math.round(resolverPdaFeesUsd * 100) / 100,
+      pmAmmLiquidityUsd: Math.round(pmAmmLiquidityUsd * 100) / 100,
+      pmAmmActiveMarkets,
+      pmAmmTotalMarkets: flickPm.length,
+      perpsCumulativeFeesUsd: pool?.cumulativeFeesUsd ?? null,
+    },
     perps: {
       poolTvlUsd: pool?.tvlUsd ?? null,
       feeBps: pool?.feeBps ?? null,
@@ -164,6 +246,7 @@ export async function GET(req: Request): Promise<Response> {
     },
     predictions,
     communityMarkets,
+    allMarkets,
     updatedAt: Date.now(),
   };
   return Response.json(body, { headers: { "Cache-Control": "no-store" } });

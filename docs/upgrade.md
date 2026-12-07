@@ -69,15 +69,15 @@ The app also runs a keeper round in the background while people use it (`/api/fe
 - **Verified 2026-12-06:** a test market (`DyPL1e…xuQC`, SOL above $62 at 21:58:00 UTC) was resolved by `/api/keeper` alone: Pyth 61.48 at the expiry second, NO wins ([`4GncHN…KEsy`](https://explorer.solana.com/tx/4GncHNigBbbNoabDK4evaqv8HfmGcHx1oXGsemvUe3XHKu6xKo72r7popG8XCFChiYDtooF1Z9pz4nvvQ5vEKesy?cluster=devnet): post update → `resolve_with_pyth` → `resolve_market` in one transaction).
 - **Oracle freshness:** `/api/push-prices` keeps the three sponsored Pyth accounts under 30s old while anyone has the app open.
 
-## 5. Admin panel
+## 5. Admin Studio (`/admin`)
 
-Open `/admin`, enter `ADMIN_SECRET` (kept in that tab's session storage only). It shows which secrets are set, the keeper wallet, oracle ages, the perp pool, insurance, open TP/SL orders, every resolver market, and the **Community Markets Eligibility Review Queue** (user-created custom questions in `5_000_000_000..5_999_999_999`). Operators can:
+Open `/admin`, enter `ADMIN_SECRET` (kept in that tab's session storage only). Designed in a Medium-inspired editorial layout (with a Light/Dark toggle) organized into five tabs:
 
-- **Approve / Hide community markets (`approve-market`):** reviews each user-posed question, creator wallet, odds, liquidity, and expiry, then writes a keeper-signed SPL Memo v2 decision (`flick:approve:v1:<marketPda>:1|0`) on-chain. Approved markets join the public feed; hidden markets are blocked everywhere (including direct `?include=` links).
-- **Run keeper / push prices / `+ sports` / `+ world`:** trigger keeper rounds, force-push Pyth updates, or create the next sports or mirrored market on demand.
-- **Create, seed, and resolve resolver markets:** pick an asset and UTC expiry ≥ 1h out, preview Black-Scholes terms, create (`0.06 SOL` on hand, ≈ `0.028` kept as rent), add liquidity, mint test USDC to the keeper, or resolve expired markets. Verified on devnet 2026-12-07: `BytUJS…Vbdm` created ([`3WtKoA…viyE`](https://explorer.solana.com/tx/3WtKoAdcJqfyENRfi17TpdZ48FsiaiAoMfEQS7QEkDB1sBMv1g3e5uEvw1c8jy8wu2L5cjK1pZTDDkAB4rj5viyE?cluster=devnet)), seeded, and resolved ([`5cP8KE…3vKX`](https://explorer.solana.com/tx/5cP8KEqTesoqgWF584LmmBVY7KNiCDhwmFDq97ZtFaeBFAN5aJcUTvJ6Eb3LwkTEDxBx1iTpZzaNfpam7DnG3vKX?cluster=devnet)).
-
-Sports markets created on devnet by the production keeper (`5MBpd9…7hvp`) on 2026-12-07: `DxFWrRYJ4vfAyX8JEf4tUAuCXjZBdL6r3tiDMz4Jv3L8` "will Venezia beat Sassuolo?" and `7meo2VqmKHemdRdnie8J7xLybhf5wevTVuRX755oJHHH` "will New Orleans Pelicans beat Golden State Warriors?". Creation then stopped at the keeper's SOL reserve (0.0555 < 0.08), as designed.
+- **Overview:** 4-up KPI strip (Keeper 1% fee wallet balance & fee-earning pool count, pm-AMM vault liquidity & live markets, Perps cumulative fees & TVL/Insurance, Action Needed counts), a complete **Trading Fees & Revenue** breakdown (including exact USDC accrued in keyless `flick_resolver` PDA fee ATAs), Perp OI-to-cap progress bars, Pyth oracle freshness, Keeper SOL runway, and 1-click **Run Keeper / Push Pyth / + Sports / + World-Mirror / Mint $1,000 Test USDC** actions.
+- **Review Queue:** Dedicated moderation stream for user-created Custom Questions (`5_000_000_000..5_999_999_999`) with `Preview Card ↗`, Explorer links, and on-chain keeper-signed SPL Memo v2 **`Approve for Public Feed`** / **`Hide`** (`approve-market`).
+- **All Markets:** Searchable, filterable directory of **every** Flick `$PREDICT` pm-AMM market (`Pyth`, `Sports`, `World`, `Polymarket`, `Panta`, `Community`, `Awaiting Settle`) with 1-click `Resolve Pyth`, manual **`Settle YES` / `Settle NO`** override (`resolve-keeper-market`) for expired keeper-owned Sports/Mirror markets, `+$100` liquidity top-ups, and `Approve` / `Hide`.
+- **Create Market:** Centered composer to preview Black-Scholes `Φ(d₂)` terms and publish trustless `flick_resolver` Pyth markets (`0.06 SOL` on hand, ≈ `0.028` kept as rent). Verified on devnet 2026-12-07: `BytUJS…Vbdm` created ([`3WtKoA…viyE`](https://explorer.solana.com/tx/3WtKoAdcJqfyENRfi17TpdZ48FsiaiAoMfEQS7QEkDB1sBMv1g3e5uEvw1c8jy8wu2L5cjK1pZTDDkAB4rj5viyE?cluster=devnet)), seeded, and resolved ([`5cP8KE…3vKX`](https://explorer.solana.com/tx/5cP8KEqTesoqgWF584LmmBVY7KNiCDhwmFDq97ZtFaeBFAN5aJcUTvJ6Eb3LwkTEDxBx1iTpZzaNfpam7DnG3vKX?cluster=devnet)).
+- **Activity:** Chronological session log with clickable Solana Explorer transaction chips and JSON outputs.
 
 ## 6. New markets (script)
 
