@@ -19,7 +19,8 @@ export function resolvesLabel(expiryTs: number): string {
 }
 
 /** e.g. `68% flicked long`, or the minority-side flip when under half. */
-export function sentimentLabel(pct: number, kind: "perp" | "prediction"): string {
+export function sentimentLabel(pct: number | null, kind: "perp" | "prediction"): string {
+  if (pct === null) return "no flicks yet";
   const [up, down] = kind === "perp" ? ["long", "short"] : ["yes", "no"];
   const rounded = Math.round(pct);
   return rounded >= 50 ? `${rounded}% flicked ${up}` : `${100 - rounded}% flicked ${down}`;

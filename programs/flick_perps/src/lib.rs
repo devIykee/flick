@@ -459,7 +459,10 @@ pub mod flick_perps {
     ///
     /// - **Who can call:** Position owner (`position.owner`).
     /// - **Checks:** Pyth price fresh (<= 30s) & tight (<= 1% conf), vault solvency for payout.
-    pub fn close_position(ctx: Context<ClosePosition>) -> Result<()> {
+    /// - **Remaining accounts (optional):** `[trigger_order]`, the position's `TriggerOrder` PDA,
+    ///   writable. When it exists it is closed with the position (rent to the trader), so a
+    ///   reopen in the same second can never inherit it.
+    pub fn close_position<'info>(ctx: Context<'_, '_, 'info, 'info, ClosePosition<'info>>) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
         let market_key = ctx.accounts.market.key();
         let pool = &mut ctx.accounts.pool;
@@ -489,6 +492,12 @@ pub mod flick_perps {
                 s.payout,
             )?;
         }
+
+        close_trailing_trigger(
+            ctx.remaining_accounts.first(),
+            &position.key(),
+            &ctx.accounts.trader.to_account_info(),
+        )?;
 
         emit!(PositionClosed {
             trader: position.owner,
@@ -733,7 +742,10 @@ pub mod flick_perps {
     /// - **Behavior:** Pays `min(reward, max(0, equity))` to liquidator, absorbs remaining
     ///   collateral into pool TVL, covers any negative equity from the insurance fund, reduces
     ///   OI, and closes the `Position` PDA.
-    pub fn liquidate(ctx: Context<Liquidate>) -> Result<()> {
+    /// - **Remaining accounts (optional):** `[trigger_order, owner]`, the position's
+    ///   `TriggerOrder` PDA and the position owner, both writable. When the order exists it is
+    ///   closed with the position and its rent returned to the owner.
+    pub fn liquidate<'info>(ctx: Context<'_, '_, 'info, 'info, Liquidate<'info>>) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
         let market_key = ctx.accounts.market.key();
         let pool = &mut ctx.accounts.pool;
@@ -811,6 +823,15 @@ pub mod flick_perps {
             )?;
         }
 
+        if let Some(order) = ctx.remaining_accounts.first() {
+            let owner = ctx
+                .remaining_accounts
+                .get(1)
+                .ok_or(FlickPerpsError::Unauthorized)?;
+            require_keys_eq!(owner.key(), position.owner, FlickPerpsError::Unauthorized);
+            close_trailing_trigger(Some(order), &position.key(), owner)?;
+        }
+
         emit!(PositionLiquidated {
             trader: position.owner,
             liquidator: ctx.accounts.liquidator.key(),
@@ -841,6 +862,28 @@ struct Settlement {
 ///
 /// Shortfalls: negative equity is covered to LPs from insurance; a payout above
 /// `collateral + LP liquidity` is topped up from insurance before being capped.
+
+/// Closes `position`'s `TriggerOrder` when the caller passed it, sending its rent to `rent_to`.
+///
+/// The order PDA is keyed by the position PDA, which a reopen reuses. `position_opened_at` voids
+/// an order across reopens, but only at one-second resolution: a close and reopen inside the
+/// same second would otherwise inherit the old TP/SL. Closing the order with the position removes
+/// that case. A missing (never set, or already executed or cancelled) order is a no-op.
+fn close_trailing_trigger<'info>(
+    order: Option<&'info AccountInfo<'info>>,
+    position: &Pubkey,
+    rent_to: &AccountInfo<'info>,
+) -> Result<()> {
+    let Some(order) = order else { return Ok(()) };
+    let (pda, _) = Pubkey::find_program_address(&[TRIGGER_SEED, position.as_ref()], &crate::ID);
+    require_keys_eq!(order.key(), pda, FlickPerpsError::Unauthorized);
+    if order.owner != &crate::ID || order.data_is_empty() {
+        return Ok(());
+    }
+    let account: Account<'info, TriggerOrder> = Account::try_from(order)?;
+    account.close(rent_to.clone())
+}
+
 fn settle_portion(
     pool: &mut Pool,
     market: &mut Market,

@@ -9,9 +9,11 @@
     "typecheck": "pnpm --filter @flick/sdk build && next typegen && tsc --noEmit"
   },
   "dependencies": {
+    "@coral-xyz/anchor": "^0.29.0",
     "@flick/sdk": "workspace:*",
     "@number-flow/react": "^0.6.2",
     "@pm-amm/sdk": "^0.2.0",
+    "@pythnetwork/pyth-solana-receiver": "0.17.0",
     "@solana/spl-token": "^0.4.15",
     "@solana/wallet-adapter-base": "^0.9.27",
     "@solana/wallet-adapter-react": "^0.15.39",
