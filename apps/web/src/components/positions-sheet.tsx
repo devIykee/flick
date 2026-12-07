@@ -15,6 +15,7 @@ import { useEffect, useState } from "react";
 import type { TradePrefs } from "@/hooks/use-trade-prefs";
 import type { TriggerOrder } from "@/hooks/use-trigger-orders";
 import { ASSET_COLORS, addressGradient } from "@/lib/colors";
+import { assetLogo, marketLogo } from "@/lib/logos";
 import type { FeedCard, MarketSymbol, PredictionCard } from "@/lib/feed-types";
 import type { OpenPositionItem } from "@/lib/flick";
 import type { PositionItem } from "@/lib/prediction-positions";
@@ -22,8 +23,8 @@ import { buildShareUrl } from "@/lib/social";
 import { resolutionRule, utcDateTime, type DetailRow } from "@/lib/trade-details";
 
 import { useBalances } from "./balance-provider";
+import { Avatar, signedUsd } from "./market-bits";
 import { Details } from "./details";
-import { signedUsd } from "./market-bits";
 import { Pressable } from "./pressable";
 import { ScrollArea } from "./scroll-area";
 import { SettingsView, settingsTitle, type SettingsPage } from "./settings-view";
@@ -241,16 +242,13 @@ function Row({
   return (
     <li>
       <div className="flex items-center gap-1.5 py-1.5">
-        <span
-          aria-hidden
-          className="flex size-[38px] shrink-0 items-center justify-center rounded-full text-[13px] font-bold text-white uppercase"
-          style={{
-            background: (p.kind === "perp" && ASSET_COLORS[p.title]) || addressGradient(p.title),
-            textShadow: "0 1px 2px rgb(0 0 0 / 0.3)",
-          }}
-        >
-          {p.title.replace(/^will /i, "").slice(0, 1)}
-        </span>
+        {/* The market's real logo (coin, team badge or source image); initials when it has none. */}
+        <Avatar
+          logo={(p.kind === "perp" ? assetLogo(p.title) : null) ?? marketLogo(card)}
+          text={p.title.replace(/^will /i, "").slice(0, 1)}
+          background={(p.kind === "perp" && ASSET_COLORS[p.title]) || addressGradient(p.title)}
+          size={38}
+        />
         <button
           type="button"
           className="min-w-0 flex-1 text-left"

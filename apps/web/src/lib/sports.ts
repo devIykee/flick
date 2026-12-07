@@ -153,6 +153,21 @@ function youtubeId(url: string | null): string | null {
   return m?.[1] ?? null;
 }
 
+/** The first of these YouTube videos that may be embedded on other sites (oEmbed 200), or null. */
+async function firstEmbeddable(ids: readonly string[]): Promise<string | null> {
+  for (const id of ids.slice(0, 4)) {
+    try {
+      const res = await fetch(`https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${id}&format=json`, {
+        next: { revalidate: 86_400 },
+      });
+      if (res.ok) return id;
+    } catch {
+      // An unreachable check counts as not embeddable: the card's still is the safe fallback.
+    }
+  }
+  return null;
+}
+
 const httpsUrl = (url: string | null | undefined): string | null =>
   typeof url === "string" && url.startsWith("https://") ? url : null;
 
@@ -165,7 +180,11 @@ export async function eventMedia(f: Fixture): Promise<EventMedia> {
     get<{ results: RawEvent[] | null }>(`eventslast.php?id=${f.idAway}`, 21_600),
     get<{ tvevent: { strChannel: string; strCountry: string }[] | null }>(`lookuptv.php?id=${f.idEvent}`, 21_600),
   ]);
-  const withVideo = [...(homeLast?.results ?? []), ...(awayLast?.results ?? [])].find((e) => youtubeId(e.strVideo));
+  // Some clubs block playback on other sites, and YouTube then shows an error inside the embed.
+  // oEmbed answers 401 for those videos, so only an embeddable one is ever played.
+  const withVideos = [...(homeLast?.results ?? []), ...(awayLast?.results ?? [])].filter((e) => youtubeId(e.strVideo));
+  const embeddable = await firstEmbeddable(withVideos.map((e) => youtubeId(e.strVideo)!));
+  const withVideo = withVideos.find((e) => youtubeId(e.strVideo) === embeddable);
   return {
     homeBadge: httpsUrl(home?.teams?.[0]?.strBadge),
     awayBadge: httpsUrl(away?.teams?.[0]?.strBadge),

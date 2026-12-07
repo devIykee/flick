@@ -6,6 +6,7 @@ import {
   buildDecreasePositionIx,
   buildExecuteTriggerIx,
   buildSetTriggersIx,
+  getMarketPda,
   PYTH_PRICE_ACCOUNTS,
   USDC_PRECISION,
 } from "@flick/sdk";
@@ -28,7 +29,7 @@ import {
 } from "@/lib/flick";
 import { quoteMinOutputMicro } from "@/lib/prediction-quote";
 import { sendAndConfirm } from "@/lib/send-tx";
-import { crowdContrastLabel } from "@/lib/social";
+import { buildTakeIx, crowdContrastLabel, sanitizeTakeText } from "@/lib/social";
 import { tradeCopy } from "@/lib/trade-copy";
 
 const CONFIRMED_MS = 3000;
@@ -167,8 +168,16 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
 
   /** A committed left/right swipe. */
   const trade = useCallback(
-    (card: FeedCard, direction: Exclude<SwipeDirection, "up">, sizeUsd: number, leverage: number) => {
+    (card: FeedCard, direction: Exclude<SwipeDirection, "up">, sizeUsd: number, leverage: number, take?: string | null) => {
       const copy = tradeCopy(card, direction, sizeUsd, leverage);
+      // An optional take rides in the trade's own transaction (an SPL memo indexed under the
+      // market, lib/social.ts), so it is provably the take of someone who traded.
+      const note = take ? sanitizeTakeText(take) : null;
+      const marketKey = card.kind === "perp" ? getMarketPda(card.marketId)[0] : new PublicKey(card.marketPda);
+      const signer =
+        note && wallet.publicKey
+          ? { ...wallet, signAndSend: (tx: Transaction) => wallet.signAndSend(tx.add(buildTakeIx(wallet.publicKey!, marketKey, note, true))) }
+          : wallet;
       const contrast = crowdContrastLabel(direction, card.kind, card.sentimentPct);
       const done = contrast ? `${copy.done} · ${contrast}` : copy.done;
       const exec =
@@ -176,7 +185,7 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
           ? async () => {
               await ensureFreshPrice(wallet.connection, card.symbol);
               return executePerpSwipe({
-                wallet,
+                wallet: signer,
                 marketId: card.marketId,
                 isLong: direction === "right",
                 collateralUsd: sizeUsd,
@@ -190,7 +199,7 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
               const minOutputMicro = await quoteMinOutputMicro(wallet.connection, marketPda, side, sizeUsd, slippageBps);
               return executePredictionSwipe({
                 connection: wallet.connection,
-                wallet,
+                wallet: signer,
                 marketPda,
                 side,
                 stakeUsd: sizeUsd,

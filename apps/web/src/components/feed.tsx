@@ -22,6 +22,7 @@ import { PERP_MARKETS } from "@/lib/markets";
 import { FEED_SCALE_UNDER_SHEET } from "@/lib/physics";
 
 import { CardStack } from "./card-stack";
+import { ConfirmSheet, type PendingTrade } from "./confirm-sheet";
 import { LeaderboardSheet } from "./leaderboard-sheet";
 import { MarketSheet } from "./market-sheet";
 import { PredictionSheet } from "./prediction-sheet";
@@ -33,7 +34,7 @@ import { useToast } from "./toast";
 import { TopBar } from "./top-bar";
 import { TraderSheet, type TraderMirrorRequest } from "./trader-sheet";
 
-type OpenSheet = "size" | "positions" | "market" | "prediction" | "trader" | "leaderboard" | null;
+type OpenSheet = "size" | "positions" | "market" | "prediction" | "trader" | "leaderboard" | "confirm" | null;
 
 /** SOL kept back for fees; below it a trade cannot be paid for even with USDC. */
 const MIN_SOL_FOR_FEES = 0.002;
@@ -47,12 +48,18 @@ export function Feed({
   tutorial,
   onTutorialDone,
   onReplayTutorial,
+  walletReady,
+  onNeedWallet,
 }: {
   /** Show the gesture tutorial on the first card. */
   tutorial: boolean;
   onTutorialDone: () => void;
   /** Settings → replay tutorial. */
   onReplayTutorial: () => void;
+  /** The user has set up (or funded) a wallet. Browsing never needs one; trading does. */
+  walletReady: boolean;
+  /** Opens wallet setup (passkey or not); the pending trade waits for it. */
+  onNeedWallet: () => void;
 }) {
   const feed = useFeed();
   const cards = feed?.cards ?? null;
@@ -73,9 +80,6 @@ export function Feed({
   const wallet = useFlickWallet();
   const balances = useBalances();
   const toast = useToast();
-  // Unknown balances do not block: the trade itself would fail and say so.
-  const tradeBlocked =
-    balances.loaded && (balances.usdc < prefs.sizeUsd || balances.sol < MIN_SOL_FOR_FEES);
 
   // Parse deep-linked call receipt params (`?card=<id>&ref=<wallet>&side=<side>`).
   useEffect(() => {
@@ -132,12 +136,38 @@ export function Feed({
       setTimeout(() => firing.current.delete(marketId), 15_000);
     }
   }, [prices, positions, triggerOrders.orders, trader]);
-  const onSwipe = useCallback(
-    (card: FeedCard, direction: "left" | "right" | "up") => {
-      if (direction !== "up") trader.trade(card, direction, prefs.sizeUsd, prefs.leverage);
+  // Every trade (swipe, key, button, trading view, size sheet) waits here for confirmation.
+  const [pending, setPending] = useState<PendingTrade | null>(null);
+  const stackCommit = useRef<{ commit: (direction: "left" | "right") => void } | null>(null);
+  const requestTrade = useCallback((trade: PendingTrade) => {
+    setPending(trade);
+    setSheet("confirm");
+  }, []);
+  const confirmTrade = useCallback(
+    (take: string) => {
+      if (!pending) return;
+      if (!walletReady) {
+        setSheet(null);
+        return onNeedWallet();
+      }
+      const { card, direction, sizeUsd, leverage, fromStack } = pending;
+      if (balances.loaded && (balances.usdc < sizeUsd || balances.sol < MIN_SOL_FOR_FEES)) {
+        setSheet(null);
+        return needFunds();
+      }
+      trader.trade(card, direction, sizeUsd, leverage, take);
+      setPending(null);
+      setSheet(null);
+      if (fromStack) stackCommit.current?.commit(direction);
     },
-    [trader, prefs.sizeUsd, prefs.leverage]
+    [pending, walletReady, onNeedWallet, balances, needFunds, trader]
   );
+  // Back from wallet setup with a trade still waiting: show its confirmation again.
+  useEffect(() => {
+    if (walletReady && pending && sheet === null) setSheet("confirm");
+    // Only the moment the wallet becomes ready matters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [walletReady]);
 
   const progress = useMotionValue(0);
   const scale = useTransform(progress, [0, 1], [1, FEED_SCALE_UNDER_SHEET]);
@@ -226,10 +256,11 @@ export function Feed({
               leverage={prefs.leverage}
               onOpenSize={openSize}
               onOpenMarket={openMarket}
-              onSwipe={onSwipe}
               interactive={sheet === null}
-              tradeBlocked={tradeBlocked}
-              onNeedFunds={needFunds}
+              onTradeIntent={(card, direction) =>
+                requestTrade({ card, direction, sizeUsd: prefs.sizeUsd, leverage: prefs.leverage, fromStack: true })
+              }
+              commitRef={stackCommit}
               tutorial={tutorial}
               onTutorialDone={onTutorialDone}
               pinnedCardId={pinnedCardId}
@@ -248,11 +279,9 @@ export function Feed({
         price={marketCard ? prices[marketCard.symbol] : undefined}
         phoenixMark={marketCard ? phoenix[marketCard.symbol] : undefined}
         prefs={prefs}
-        onTrade={(card, direction) => {
-          if (tradeBlocked) return needFunds();
-          trader.trade(card, direction, prefs.sizeUsd, prefs.leverage);
-          close();
-        }}
+        onTrade={(card, direction) =>
+          requestTrade({ card, direction, sizeUsd: prefs.sizeUsd, leverage: prefs.leverage, fromStack: false })
+        }
         onSelectTrader={openTrader}
         onMirrorFade={openMirror}
       />
@@ -263,13 +292,23 @@ export function Feed({
         card={predictionCard}
         spotUsd={predictionCard?.symbol ? spot[predictionCard.symbol]?.priceUsd : undefined}
         prefs={prefs}
-        onTrade={(card, direction) => {
-          if (tradeBlocked) return needFunds();
-          trader.trade(card, direction, prefs.sizeUsd, prefs.leverage);
-          close();
-        }}
+        onTrade={(card, direction) =>
+          requestTrade({ card, direction, sizeUsd: prefs.sizeUsd, leverage: prefs.leverage, fromStack: false })
+        }
         onSelectTrader={openTrader}
         onMirrorFade={openMirror}
+      />
+      <ConfirmSheet
+        open={sheet === "confirm"}
+        onClose={() => {
+          setPending(null);
+          close();
+        }}
+        progress={progress}
+        pending={pending}
+        price={pending?.card.kind === "perp" ? prices[pending.card.symbol] : undefined}
+        walletReady={walletReady}
+        onConfirm={confirmTrade}
       />
       <SizeSheet
         open={sheet === "size"}
@@ -286,12 +325,7 @@ export function Feed({
         onExecuteMirror={(next, side) => {
           setPrefs(next);
           if (!sizeCard) return close();
-          if (balances.loaded && (balances.usdc < next.sizeUsd || balances.sol < MIN_SOL_FOR_FEES)) {
-            close();
-            return needFunds();
-          }
-          trader.trade(sizeCard, side, next.sizeUsd, next.leverage);
-          close();
+          requestTrade({ card: sizeCard, direction: side, sizeUsd: next.sizeUsd, leverage: next.leverage, fromStack: false });
         }}
       />
       <PositionsSheet

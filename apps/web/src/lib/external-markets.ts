@@ -122,13 +122,17 @@ async function polymarketCandidates(nowSecs: number): Promise<ExternalMarket[]> 
     MIRROR_CATEGORIES.map(async ({ tag, label }) => {
       try {
         const res = await fetch(
-          `${GAMMA}/events?active=true&closed=false&limit=6&order=volume24hr&ascending=false&tag_slug=${tag}`,
+          `${GAMMA}/events?active=true&closed=false&limit=15&order=volume24hr&ascending=false&tag_slug=${tag}`,
           { next: { revalidate: 600 } }
         );
         if (!res.ok) return;
         const events = (await res.json()) as { slug: string; markets?: GammaMarket[] }[];
         for (const e of events) {
+          // Events split into many buckets ("360-379 tweets", "exact margin 1-6") make poor cards:
+          // each bucket is a long shot without its siblings. Keep yes/no-style events only.
+          if ((e.markets?.length ?? 0) > MAX_EVENT_MARKETS) continue;
           const best = (e.markets ?? [])
+            .filter((m) => m.question.trim().endsWith("?"))
             .map((m) => parse(m, label, e.slug))
             .filter((m): m is ExternalMarket => m !== null && !m.closed && inWindow(m, nowSecs))
             .sort((a, b) => Math.abs(a.yes - 0.5) - Math.abs(b.yes - 0.5))[0];
@@ -141,6 +145,9 @@ async function polymarketCandidates(nowSecs: number): Promise<ExternalMarket[]> 
   );
   return out;
 }
+
+/** Events with more markets than this are bucketed ranges, not yes/no questions. */
+const MAX_EVENT_MARKETS = 3;
 
 /** Ends 2 h–10 d from now and is still contested (5–95%). */
 function inWindow(m: ExternalMarket, nowSecs: number): boolean {
@@ -182,8 +189,11 @@ async function panta<T>(path: string, revalidate: number): Promise<T | null> {
   if (!key) return null;
   try {
     const res = await fetch(`${PANTA}${path}`, { headers: { "X-Api-Key": key }, next: { revalidate } });
+    // Visible in the deployment's runtime logs: status and path only, never the key.
+    if (!res.ok) console.warn(`panta ${res.status} ${path.split("?")[0]}`);
     return res.ok ? ((await res.json()) as T) : null;
-  } catch {
+  } catch (err) {
+    console.warn(`panta request failed ${path.split("?")[0]}: ${err instanceof Error ? err.message : "error"}`);
     return null;
   }
 }
@@ -191,6 +201,9 @@ async function panta<T>(path: string, revalidate: number): Promise<T | null> {
 /** Category slugs from `GET /categories/` (shape not documented: strings or objects). */
 async function pantaCategories(): Promise<string[]> {
   const body = await panta<unknown>("/categories/", 3600);
+  if (body !== null && !Array.isArray(body) && !Array.isArray((body as { items?: unknown }).items)) {
+    console.warn(`panta categories: unexpected shape, keys ${Object.keys(body as object).join(",")}`);
+  }
   const list = Array.isArray(body) ? body : ((body as { items?: unknown[] } | null)?.items ?? []);
   return list
     .map((c) => (typeof c === "string" ? c : ((c as { slug?: string; id?: string; name?: string }).slug ?? (c as { id?: string }).id ?? (c as { name?: string }).name)))

@@ -72,12 +72,11 @@ export function CardStack({
   positions,
   sizeUsd,
   leverage,
-  onSwipe,
   onOpenSize,
   onOpenMarket,
   interactive,
-  tradeBlocked,
-  onNeedFunds,
+  onTradeIntent,
+  commitRef,
   tutorial,
   onTutorialDone,
   pinnedCardId,
@@ -91,17 +90,19 @@ export function CardStack({
   positions: readonly PositionItem[];
   sizeUsd: number;
   leverage: number;
-  /** A committed swipe on `card`. */
-  onSwipe: (card: FeedCardData, direction: SwipeDirection) => void;
   /** Long press or size line on the top card. */
   onOpenSize: (card: FeedCardData) => void;
   /** Tap on a perp card's chart. */
   onOpenMarket: (card: FeedCardData) => void;
   /** False while a sheet is up: arrow keys must not swipe the card underneath. */
   interactive: boolean;
-  /** Not enough funds to trade at the current size: left/right return the card instead. */
-  tradeBlocked: boolean;
-  onNeedFunds: () => void;
+  /**
+   * A left/right swipe, key or button on `card`. Nothing trades yet: the card springs back and
+   * the feed asks for confirmation (and a wallet or funds when missing).
+   */
+  onTradeIntent: (card: FeedCardData, direction: "left" | "right") => void;
+  /** Filled with `commit(direction)`: flies the top card out once its trade is confirmed. */
+  commitRef: React.RefObject<{ commit: (direction: "left" | "right") => void } | null>;
   /** Show the 3-step gesture tutorial on the first card. */
   tutorial: boolean;
   /** First real swipe: the tutorial is never shown again. */
@@ -169,6 +170,9 @@ export function CardStack({
   }, [cards, queue, index, byId, held, pinnedCardId]);
   const [exiting, setExiting] = useState<Slot[]>([]);
   const top = useRef<SwipeCardHandle>(null);
+  useEffect(() => {
+    commitRef.current = { commit: (direction) => top.current?.fling(direction, true) };
+  }, [commitRef]);
   const [hintStep, setHintStep] = useState(0);
   const tutorialOn = tutorial && index === 0 && interactive;
 
@@ -189,7 +193,7 @@ export function CardStack({
     slot?.card.kind === "perp" && (prices[slot.card.symbol]?.isPaused ?? true);
 
   const commitTop = useCallback(
-    (slot: Slot, direction: SwipeDirection) => {
+    (slot: Slot) => {
       setExiting((prev) => [...prev, slot]);
       setIndex((i) => i + 1);
       const value = pricesRef.current(slot.card);
@@ -198,9 +202,8 @@ export function CardStack({
         saveSeen(seen.current);
       }
       if (tutorial) onTutorialDone();
-      onSwipe(slot.card, direction);
     },
-    [onSwipe, tutorial, onTutorialDone]
+    [tutorial, onTutorialDone]
   );
 
   const removeExited = useCallback((key: string) => {
@@ -263,11 +266,15 @@ export function CardStack({
         exiting={isExiting}
         horizontalEnabled={!topPaused(slot)}
         labels={LABELS[card.kind]}
-        onCommit={(direction) => commitTop(slot, direction)}
+        onCommit={() => commitTop(slot)}
         onExited={() => removeExited(slot.key)}
         onLongPress={() => onOpenSize(card)}
-        tradeBlocked={tradeBlocked}
-        onTradeBlocked={onNeedFunds}
+        // Every left/right goes through the confirmation; only a confirmed trade flies the card.
+        tradeBlocked
+        onTradeBlocked={(direction) => {
+          if (tutorialOn) onTutorialDone();
+          onTradeIntent(card, direction);
+        }}
         hint={tutorialOn && depth === 0 && !isExiting ? (HINT_ORDER[hintStep] ?? null) : null}
       >
         <FeedCard

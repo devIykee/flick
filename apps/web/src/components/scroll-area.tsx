@@ -5,7 +5,7 @@
 export function ScrollArea({ className = "", children }: { className?: string; children: React.ReactNode }) {
   return (
     <div
-      className={`min-h-0 touch-pan-y overflow-y-auto overscroll-contain ${className}`}
+      className={`no-scrollbar min-h-0 touch-pan-y overflow-y-auto overscroll-contain ${className}`}
       onPointerDown={(e) => {
         if (e.currentTarget.scrollHeight > e.currentTarget.clientHeight) e.stopPropagation();
       }}

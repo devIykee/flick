@@ -40,20 +40,36 @@ export function parseTakeMemo(raw: string, expectedMarketKey: string): string | 
 }
 
 /**
- * Builds a 0-custom-contract on-chain Take transaction instruction via SPL Memo v2.
- * Includes `marketKey` as a read-only account so `getSignaturesForAddress(marketKey)` indexes
- * the take right alongside the market's trades.
+ * SPL Memo v1. Unlike v2 it does not require every passed account to sign, so a standalone take
+ * can carry the market's address (read-only) and be found by `getSignaturesForAddress(market)`.
  */
-export function buildTakeIx(signer: PublicKey, marketKey: PublicKey, text: string): TransactionInstruction {
-  const payload = formatTakeMemo(marketKey.toBase58(), text);
-  return new TransactionInstruction({
-    programId: MEMO_PROGRAM_ID,
-    keys: [
-      { pubkey: signer, isSigner: true, isWritable: false },
-      { pubkey: marketKey, isSigner: false, isWritable: false },
-    ],
-    data: Buffer.from(payload, "utf8"),
-  });
+export const MEMO_V1_PROGRAM_ID = new PublicKey("Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo");
+
+/** True for either SPL Memo program, as take parsers must accept both. */
+export function isMemoProgram(programId: PublicKey): boolean {
+  return programId.equals(MEMO_PROGRAM_ID) || programId.equals(MEMO_V1_PROGRAM_ID);
+}
+
+/**
+ * Builds an on-chain Take: an SPL Memo with the take text, no custom program.
+ * - `withTrade`: the take rides in a trade's own transaction, which already touches the market,
+ *   so a Memo v2 signed by the trader is enough.
+ * - standalone: Memo v2 fails ("missing required signature") when given an account that does
+ *   not sign, so the market's address is passed to Memo v1 instead, which indexes the take
+ *   under the market alongside its trades.
+ */
+export function buildTakeIx(signer: PublicKey, marketKey: PublicKey, text: string, withTrade = false): TransactionInstruction {
+  const data = Buffer.from(formatTakeMemo(marketKey.toBase58(), text), "utf8");
+  return withTrade
+    ? new TransactionInstruction({ programId: MEMO_PROGRAM_ID, keys: [{ pubkey: signer, isSigner: true, isWritable: false }], data })
+    : new TransactionInstruction({
+        programId: MEMO_V1_PROGRAM_ID,
+        keys: [
+          { pubkey: signer, isSigner: true, isWritable: false },
+          { pubkey: marketKey, isSigner: false, isWritable: false },
+        ],
+        data,
+      });
 }
 
 /**

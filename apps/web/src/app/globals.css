@@ -318,3 +318,12 @@
   --color-surface: rgb(0 0 0 / 0.35);
   color: var(--color-text);
 }
+
+/* Scrollers inside sheets: scroll by touch, trackpad or wheel without drawing a scrollbar
+   (desktop Windows otherwise draws a grey bar inside every sheet). */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
