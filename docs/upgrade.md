@@ -56,6 +56,7 @@ Then add the same `CRON_SECRET` as a GitHub Actions repository secret. `.github/
 - **TP/SL:** the keeper executes crossed orders; the app also executes the user's own whenever it is open.
 - **Prediction resolution:** the keeper resolves every expired `flick_resolver` market at its expiry price. By hand:
   `PYTH_API_KEY=… KEEPER_KEYPAIR=… pnpm --filter @flick/program-tests exec tsx scripts/resolve-at-expiry.ts <pm-AMM market>`.
+- **Verified 2026-12-06:** a test market (`DyPL1e…xuQC`, SOL above $62 at 21:58:00 UTC) was resolved by `/api/keeper` alone: Pyth 61.48 at the expiry second, NO wins ([`4GncHN…KEsy`](https://explorer.solana.com/tx/4GncHNigBbbNoabDK4evaqv8HfmGcHx1oXGsemvUe3XHKu6xKo72r7popG8XCFChiYDtooF1Z9pz4nvvQ5vEKesy?cluster=devnet): post update → `resolve_with_pyth` → `resolve_market` in one transaction).
 - **Oracle freshness:** `/api/push-prices` keeps the three sponsored Pyth accounts under 30s old while anyone has the app open.
 
 ## 5. New markets
