@@ -3,6 +3,9 @@ import "server-only";
 import type { Wallet } from "@coral-xyz/anchor";
 import { Keypair, Transaction, VersionedTransaction } from "@solana/web3.js";
 
+/** The production keeper (public key), whose sports, mirror, and moderation memos the feed reads. */
+export const DEFAULT_KEEPER_ADDRESS = "5MBpd9sxTziAYRGJPEkoK82jAQnZNDyF9zaFzLxi7hvp";
+
 /**
  * The server keeper wallet (`KEEPER_SECRET_KEY`, JSON byte array). It pays for oracle refreshes
  * and earns TP/SL keeper rewards; it never holds user funds. Devnet only.

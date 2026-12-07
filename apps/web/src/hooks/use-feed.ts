@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import type { FeedResponse } from "@/lib/feed-types";
 
@@ -17,14 +17,27 @@ const MAX_SAVED_BYTES = 400_000;
 /**
  * Loads the card inventory, then refreshes it every 30 s while the page is visible. A returning
  * visitor starts from the last saved feed (if under six hours old), so cards appear at once and
- * the fresh inventory replaces it quietly; live prices come from chain either way. A failed
- * first load keeps the skeleton (or the saved feed) up and retries with backoff; a failed
- * refresh keeps the last good inventory.
- *
- * @returns The feed, or null while loading.
+ * the fresh inventory replaces it quietly; live prices come from chain either way. Supports an
+ * optional `includeMarketPda` so direct Call Receipt links to pending community markets (or a
+ * brand-new market the user just created) render immediately without waiting for `/admin` review.
  */
-export function useFeed(): FeedResponse | null {
+export function useFeed(includeMarketPda?: string | null): {
+  feed: FeedResponse | null;
+  refresh: (overrideInclude?: string | null) => Promise<void>;
+} {
   const [feed, setFeed] = useState<FeedResponse | null>(null);
+
+  const fetchFeed = useCallback(
+    async (overrideInclude?: string | null) => {
+      const target = overrideInclude !== undefined ? overrideInclude : includeMarketPda;
+      const url = target ? `/api/feed?include=${encodeURIComponent(target)}` : "/api/feed";
+      const res = await fetch(url, target ? { cache: "no-store" } : undefined);
+      if (!res.ok) throw new Error(`feed ${res.status}`);
+      const body = (await res.json()) as FeedResponse;
+      setFeed(body);
+    },
+    [includeMarketPda]
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -39,7 +52,8 @@ export function useFeed(): FeedResponse | null {
 
     const load = async (delayMs: number) => {
       try {
-        const res = await fetch("/api/feed");
+        const url = includeMarketPda ? `/api/feed?include=${encodeURIComponent(includeMarketPda)}` : "/api/feed";
+        const res = await fetch(url, includeMarketPda ? { cache: "no-store" } : undefined);
         if (!res.ok) throw new Error(`feed ${res.status}`);
         const text = await res.text();
         const body = JSON.parse(text) as FeedResponse;
@@ -65,7 +79,18 @@ export function useFeed(): FeedResponse | null {
       clearTimeout(timer);
       clearInterval(refresh);
     };
-  }, []);
+  }, [includeMarketPda]);
 
-  return feed;
+  const refresh = useCallback(
+    async (overrideInclude?: string | null) => {
+      try {
+        await fetchFeed(overrideInclude);
+      } catch {
+        // Keep last good feed on transient refresh failure.
+      }
+    },
+    [fetchFeed]
+  );
+
+  return { feed, refresh };
 }

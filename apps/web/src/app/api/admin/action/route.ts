@@ -1,8 +1,9 @@
-import { PublicKey } from "@solana/web3.js";
+import { PublicKey, sendAndConfirmTransaction, Transaction } from "@solana/web3.js";
 
 import { isAuthorized } from "@/lib/admin-auth";
 import { ASSET_SYMBOLS } from "@/lib/assets";
 import type { AdminAction } from "@/lib/admin-types";
+import { buildApproveMarketIx, invalidateApprovalsCache } from "@/lib/community-markets";
 import { keeperKeypair } from "@/lib/keeper";
 import {
   ensureMirrorMarkets,
@@ -16,6 +17,7 @@ import {
 import { addLiquidity, createMarket, mintUsdc, proposeTerms } from "@/lib/market-admin";
 import { pushPrices } from "@/lib/price-push";
 import { fetchResolverTerms } from "@/lib/resolver";
+import { getConnection } from "@/lib/solana";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -108,6 +110,24 @@ export async function POST(req: Request): Promise<Response> {
         return Response.json({ ok: true, ...(await ensureMirrorMarkets(keeper)) }, noStore);
       case "sports-next":
         return Response.json({ ok: true, ...(await ensureSportsMarkets(keeper)) }, noStore);
+      case "approve-market": {
+        if (typeof body.approved !== "boolean") return bad("approved must be boolean");
+        let marketKey: PublicKey;
+        try {
+          marketKey = new PublicKey(body.market);
+        } catch {
+          return bad("invalid market address");
+        }
+        const ix = buildApproveMarketIx(keeper.publicKey, marketKey, body.approved);
+        const signature = await sendAndConfirmTransaction(
+          getConnection(),
+          new Transaction().add(ix),
+          [keeper],
+          { commitment: "confirmed" }
+        );
+        invalidateApprovalsCache();
+        return Response.json({ ok: true, market: body.market, approved: body.approved, signature }, noStore);
+      }
       default:
         return bad("unknown action");
     }

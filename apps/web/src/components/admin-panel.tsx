@@ -372,6 +372,103 @@ export function AdminPanel() {
           </Card>
 
           <div className="md:col-span-3">
+            <Card
+              title={`community markets review (${s.communityMarkets.filter((m) => m.moderation === "pending").length} pending · ${s.communityMarkets.length} total)`}
+            >
+              {s.communityMarkets.length === 0 ? (
+                <p className="text-body text-muted">
+                  no user-created custom question markets yet. when a user submits a custom question via +, it lands here for eligibility review before joining the public feed.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[780px] text-left text-body">
+                    <thead className="text-label text-muted uppercase">
+                      <tr>
+                        <th className="py-1 font-medium">question</th>
+                        <th className="font-medium">creator</th>
+                        <th className="font-medium">ends (UTC)</th>
+                        <th className="font-medium">yes</th>
+                        <th className="font-medium">liquidity</th>
+                        <th className="font-medium">feed status</th>
+                        <th className="font-medium" />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {s.communityMarkets.map((c) => (
+                        <tr key={c.market} className="border-t border-border align-top">
+                          <td className="py-1 pr-2">
+                            <a className="inline-flex items-center gap-0.5" href={explorer("address", c.market)} target="_blank" rel="noreferrer">
+                              {c.question}
+                              <ExternalLink size={14} strokeWidth={1.5} />
+                            </a>
+                            <span className="block text-label text-muted">
+                              {c.marketStatus === "resolved" ? `resolved (${c.winner ?? "?"})` : c.marketStatus}
+                            </span>
+                          </td>
+                          <td className="pr-2 tabular-nums">
+                            <a className="inline-flex items-center gap-0.5 text-muted" href={explorer("address", c.creator)} target="_blank" rel="noreferrer">
+                              {`${c.creator.slice(0, 4)}…${c.creator.slice(-4)}`}
+                              <ExternalLink size={12} strokeWidth={1.5} />
+                            </a>
+                          </td>
+                          <td className="pr-2 tabular-nums">{utcDateTime(c.expiryTs)}</td>
+                          <td className="pr-2 tabular-nums">{c.probYes === null ? "—" : `${(c.probYes * 100).toFixed(1)}%`}</td>
+                          <td className="pr-2 tabular-nums">{c.liquidityUsd === null ? "—" : usd(c.liquidityUsd)}</td>
+                          <td
+                            className={`pr-2 font-medium ${
+                              c.moderation === "approved"
+                                ? "text-long"
+                                : c.moderation === "pending"
+                                  ? "text-accent"
+                                  : "text-short"
+                            }`}
+                          >
+                            {c.moderation === "pending" ? "pending review" : c.moderation}
+                          </td>
+                          <td className="py-1 text-right whitespace-nowrap">
+                            <div className="inline-flex gap-1">
+                              {c.moderation !== "approved" && (
+                                <button
+                                  type="button"
+                                  className="h-5 rounded-full bg-long px-2 text-body font-semibold text-bg disabled:opacity-50"
+                                  disabled={busy !== null}
+                                  onClick={() =>
+                                    void act(
+                                      { action: "approve-market", market: c.market, approved: true },
+                                      `approve "${c.question}"`
+                                    )
+                                  }
+                                >
+                                  approve
+                                </button>
+                              )}
+                              {c.moderation !== "hidden" && (
+                                <button
+                                  type="button"
+                                  className={btn}
+                                  disabled={busy !== null}
+                                  onClick={() =>
+                                    void act(
+                                      { action: "approve-market", market: c.market, approved: false },
+                                      `hide "${c.question}"`
+                                    )
+                                  }
+                                >
+                                  hide
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Card>
+          </div>
+
+          <div className="md:col-span-3">
             <Card title={`prediction markets (${s.predictions.length})`}>
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[720px] text-left text-body">

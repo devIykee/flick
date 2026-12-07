@@ -18,13 +18,14 @@ flowchart TB
     PYTH_S["Pyth on-chain reader\n(<=30s, <=1% conf gate)"]
   end
 
-  subgraph API["apps/web/src/app/api (force-dynamic, no-store)"]
-    FAUCET["/api/faucet\n(0.05 SOL + $500 mock USDC, rate-limited)"]
-    FEED["/api/feed\n(inventory, on-chain stats, 24h history, fixtures)"]
+  subgraph API["apps/web/src/app/api (force-dynamic)"]
+    FAUCET["/api/faucet\n(0.10 SOL + $500 mock USDC, rate-limited)"]
+    FEED["/api/feed\n(SWR inventory + approved community + ?include=)"]
+    CREATE["/api/propose-terms, /api/stats\n(Black-Scholes preview + on-chain traction)"]
     SOCIAL["/api/market, /api/trader,\n/api/leaderboard, /api/og"]
     PUSH["/api/push-prices\n(keeps on-chain Pyth fresh)"]
     KEEPER["/api/keeper (every 5 min)\n(TP/SL, resolutions, new markets)"]
-    ADMIN["/admin + /api/admin/*"]
+    ADMIN["/admin + /api/admin/*\n(community eligibility review)"]
     SPOT["/api/spot, /api/phoenix,\n/api/candles, /api/history"]
   end
 
@@ -41,9 +42,9 @@ flowchart TB
 
   subgraph OnChain["On-Chain Programs (Deployed Devnet)"]
     PERP["flick_perps (Dx3TxS...He4Rn)\n(Shared Pool, Conf-Band, OI Cap, Ackerer Funding)"]
-    PMAMM["$PREDICT pm-AMM\nGV1FMG...N16y"]
+    PMAMM["$PREDICT pm-AMM\nGV1FMG...N16y (incl. User Custom Markets)"]
     RESOLVER["flick_resolver (8Vy8Rb...9UzDj)\n(Trustless 0-byte PDA Pyth CPI Resolver)"]
-    MEMO["SPL Memo v2 (MemoSq...fcHr)\n(100% On-Chain Skin-in-the-Game Takes)"]
+    MEMO["SPL Memo v2 (MemoSq...fcHr)\n(Skin-in-the-Game Takes + Admin Approvals)"]
     PYTH_OC["Pyth Push Oracle Canonical PDAs\nrec5EK...5LtFJ / pythWS...iRsT"]
   end
 

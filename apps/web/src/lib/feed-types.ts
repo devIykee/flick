@@ -114,6 +114,12 @@ export interface PredictionCard extends CardBase {
   /** Wallets holding each side. Null when unread. */
   yesHolders: number | null;
   noHolders: number | null;
+  /** Creator wallet address for user-created custom question markets (Mode B). */
+  creator?: string | null;
+  /** True when created by a user in the custom question namespace (`5_000_000_000+`). */
+  community?: boolean;
+  /** True when loaded directly via deep link before `/admin` approves it for the public feed. */
+  pendingReview?: boolean;
 }
 
 /** One card in the feed. */

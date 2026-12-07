@@ -14,8 +14,9 @@ import { PublicKey } from "@solana/web3.js";
 
 import { isAuthorized } from "@/lib/admin-auth";
 import type { AdminStatus } from "@/lib/admin-types";
+import { fetchCommunityApprovals, isCommunityMarketId } from "@/lib/community-markets";
 import type { MarketSymbol } from "@/lib/feed-types";
-import { keeperKeypair } from "@/lib/keeper";
+import { DEFAULT_KEEPER_ADDRESS, keeperKeypair } from "@/lib/keeper";
 import { fetchTriggerOrders } from "@/lib/keeper-jobs";
 import { PERP_MARKETS } from "@/lib/markets";
 import { decodeInsuranceBalanceUsd, decodeMarket, decodePool, decodeRisk, fundingRatePerHour, oiCapBps } from "@/lib/perp-accounts";
@@ -34,10 +35,12 @@ export async function GET(req: Request): Promise<Response> {
   if (!isAuthorized(req, "admin")) return Response.json({ error: "unauthorized" }, { status: 401 });
   const connection = getConnection();
   const keeper = keeperKeypair();
+  const keeperPubkey = keeper?.publicKey ?? new PublicKey(process.env.KEEPER_ADDRESS ?? DEFAULT_KEEPER_ADDRESS);
   const now = Math.floor(Date.now() / 1000);
   const marketPdas = PERP_MARKETS.map(({ marketId }) => getMarketPda(marketId, PERPS)[0]);
 
-  const [prices, perpInfos, orders, terms, keeperSol, keeperUsdc] = await Promise.all([
+  const pm = await createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM_ID, DEVNET_USDC_MINT);
+  const [prices, perpInfos, orders, terms, keeperSol, keeperUsdc, allPmMarkets, approvals] = await Promise.all([
     fetchPythPricesOnChain(connection),
     connection.getMultipleAccountsInfo([
       getPoolPda(PERPS)[0],
@@ -54,6 +57,8 @@ export async function GET(req: Request): Promise<Response> {
           .then((b) => Number(b.value.amount) / 1e6)
           .catch(() => 0)
       : Promise.resolve(0),
+    pm.fetchAllMarkets().catch(() => []),
+    fetchCommunityApprovals(connection, keeperPubkey, true).catch(() => new Map<string, boolean>()),
   ]);
 
   const pool = perpInfos[0] ? decodePool(perpInfos[0].data) : null;
@@ -75,13 +80,23 @@ export async function GET(req: Request): Promise<Response> {
     });
   });
 
+  const pmByAddress = new Map(allPmMarkets.map((m) => [m.publicKey.toBase58(), m.account]));
+
   // Predictions: every resolver market with its live pm-AMM state.
   const termList = [...terms.values()].sort((a, b) => b.expiryTs - a.expiryTs);
-  const pm = await createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM_ID, DEVNET_USDC_MINT);
-  const pmMarkets = await Promise.all(termList.map((t) => pm.fetchMarket(t.market).catch(() => null)));
-  const vaults = await connection
-    .getMultipleAccountsInfo(pmMarkets.map((m, i) => m?.vault ?? termList[i]!.market))
-    .catch(() => termList.map(() => null));
+  const pmMarkets = termList.map((t) => pmByAddress.get(t.market.toBase58()) ?? null);
+
+  // Community custom markets (Mode B: 5_000_000_000..5_999_999_999) awaiting or having admin review.
+  const rawCommunity = allPmMarkets.filter(
+    (m) => m.account.collateralMint.equals(DEVNET_USDC_MINT) && isCommunityMarketId(BigInt(m.account.marketId.toString()))
+  );
+
+  const vaultKeys = [
+    ...pmMarkets.map((m, i) => m?.vault ?? termList[i]!.market),
+    ...rawCommunity.map((m) => m.account.vault),
+  ];
+  const vaults = vaultKeys.length > 0 ? await connection.getMultipleAccountsInfo(vaultKeys).catch(() => vaultKeys.map(() => null)) : [];
+
   const predictions: AdminStatus["predictions"] = termList.map((t, i) => {
     const m = pmMarkets[i];
     const prob = m && !t.resolved ? probYesFromReserves(m, now) : null;
@@ -98,6 +113,31 @@ export async function GET(req: Request): Promise<Response> {
       liquidityUsd: m ? tokenAmount(vaults[i]?.data) : null,
     };
   });
+
+  const modRank = { pending: 0, approved: 1, hidden: 2 } as const;
+  const communityMarkets: AdminStatus["communityMarkets"] = rawCommunity
+    .map((entry, idx) => {
+      const a = entry.account;
+      const addr = entry.publicKey.toBase58();
+      const expiryTs = Number(a.endTs.toString());
+      const prob = !a.resolved && BigInt(a.lZero.toString()) > 0n ? probYesFromReserves(a, now) : null;
+      const decision = approvals.get(addr);
+      const moderation: "pending" | "approved" | "hidden" =
+        decision === true ? "approved" : decision === false ? "hidden" : "pending";
+      const ws = Number(a.winningSide);
+      return {
+        market: addr,
+        question: Buffer.from(a.name).toString("utf8").replace(/\0+$/, "").trim() || addr,
+        creator: a.authority.toBase58(),
+        expiryTs,
+        probYes: prob !== null && Number.isFinite(prob) ? prob : null,
+        liquidityUsd: tokenAmount(vaults[termList.length + idx]?.data),
+        moderation,
+        marketStatus: a.resolved ? ("resolved" as const) : expiryTs <= now ? ("expired" as const) : ("live" as const),
+        winner: a.resolved ? (ws === 1 ? ("yes" as const) : ws === 2 ? ("no" as const) : null) : null,
+      };
+    })
+    .sort((a, b) => modRank[a.moderation] - modRank[b.moderation] || b.expiryTs - a.expiryTs);
 
   const body: AdminStatus = {
     config: {
@@ -123,6 +163,7 @@ export async function GET(req: Request): Promise<Response> {
       markets,
     },
     predictions,
+    communityMarkets,
     updatedAt: Date.now(),
   };
   return Response.json(body, { headers: { "Cache-Control": "no-store" } });
