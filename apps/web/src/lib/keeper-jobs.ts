@@ -23,6 +23,7 @@ import bs58 from "bs58";
 import { ASSET_SYMBOLS, type AssetSymbol } from "./assets";
 import { keypairWallet } from "./keeper";
 import { addLiquidity, createMarket, mintUsdc, proposeTerms } from "./market-admin";
+import { pushPrices } from "./price-push";
 import { lookupEvent, SPORTS_MARKET_ID_BASE, sportsQuestion, upcomingFixtures } from "./sports";
 import { PERP_MARKETS } from "./markets";
 import { fetchResolverTerms, RESOLVER_PROGRAM, type ResolverTerms } from "./resolver";
@@ -37,6 +38,8 @@ const PERPS_PROGRAM = new PublicKey(
   process.env.NEXT_PUBLIC_FLICK_PERPS_PROGRAM_ID ?? DEFAULT_FLICK_PERPS_PROGRAM_ID.toBase58()
 );
 
+/** Cap on resolutions per keeper run (audit #8). */
+const MAX_RESOLUTIONS_PER_RUN = 5;
 /** Must match `RESOLUTION_WINDOW_SECS` in `programs/flick_resolver`. */
 const RESOLUTION_WINDOW_SECS = 2;
 const PM_AMM_PROGRAM = new PublicKey(process.env.NEXT_PUBLIC_PM_AMM_PROGRAM_ID ?? PM_AMM_PROGRAM_ID.toBase58());
@@ -95,7 +98,14 @@ export function fetchTriggerOrders() {
  */
 export async function executeReachedTriggers(keeper: Keypair): Promise<{ scanned: number; executed: { position: string; outcome: string }[] }> {
   const connection = getConnection();
-  const [orders, prices] = await Promise.all([fetchTriggerOrders(), fetchPythPricesOnChain(connection)]);
+  const [orders, initialPrices] = await Promise.all([fetchTriggerOrders(), fetchPythPricesOnChain(connection)]);
+  // Audit #8: with orders waiting and a devnet Pyth feed stale (>30 s), push fresh verified
+  // updates first, so offline TP/SL execution is never starved by devnet's slow feed cadence.
+  let prices = initialPrices;
+  if (orders.length > 0 && Object.values(prices).some((snap) => snap.isPaused)) {
+    const pushed = await pushPrices(true).catch(() => null);
+    if (pushed?.body.pushed === true) prices = await fetchPythPricesOnChain(connection);
+  }
   const markets = new Map(PERP_MARKETS.map((m) => [getMarketPda(m.marketId, PERPS_PROGRAM)[0].toBase58(), m]));
   const positionInfos = await connection.getMultipleAccountsInfo(
     orders.map((o) => new PublicKey(o.account.data.subarray(40, 72)))
@@ -146,7 +156,10 @@ export async function resolveExpiredMarkets(keeper: Keypair): Promise<{ market: 
   const terms = await fetchResolverTerms();
   const resolved: { market: string; outcome: string }[] = [];
   for (const t of terms.values()) {
-    if (t.resolved || t.expiryTs > now) continue;
+    // Audit #8: bounded per run, and only feeds Flick lists, so spam ResolverConfigs on arbitrary
+    // feeds cannot exhaust the function's time or the keeper's SOL.
+    if (resolved.length >= MAX_RESOLUTIONS_PER_RUN) break;
+    if (t.resolved || t.expiryTs > now || !t.symbol) continue;
     const outcome = await resolveMarket(keeper, t).catch((err: unknown) =>
       err instanceof Error ? err.message.slice(0, 200) : "failed"
     );

@@ -86,9 +86,9 @@ Strike = spot rounded (SOL $1, BTC $500, ETH $25); opening probability = Black-S
 | will BTC be above $46,500 by friday 4pm UTC? | Fri Dec 11 16:00 | `AMM6eUaanaFTkpPQ52twq3ew4v9J8nWz9ML5KBcuCT2t` |
 | will ETH be above $1,450 by friday 4pm UTC? | Fri Dec 11 16:00 | `2iocZZGUZisi6Z6wRRSFgePr4cAvjCrmPBQAgiLsHxHD` |
 
-## 7. Pending redeploy: TP/SL order closed with its position
+## 7. Deployed 2026-12-07 (audit #8): TP/SL order closed with its position
 
-`close_position` and `liquidate` now close the position's `TriggerOrder` when it is passed as a trailing account (`liquidate`: `[trigger_order, owner]`, rent to the owner). The SDK always passes it; the deployed program ignores it, so nothing breaks before the redeploy. Rebuild and redeploy `flick_perps` as in steps 1–2 (`packages/program-tests` covers it: "a close and reopen in the same second does not inherit the old TP/SL").
+`close_position` and `liquidate` now close the position's `TriggerOrder` when it is passed as a trailing account (`liquidate`: `[trigger_order, owner]`, rent to the owner). The SDK always passes it. Deployed in [`34osju…MAHQR7`](https://explorer.solana.com/tx/34osjuqDz7QAsWYThtBE3djSHNnWbreoGMwoyFAXQpKBpmry8hhdtCD834MjAVm5ZuFPW6dUhJ1UTbgeNJMAHQR7?cluster=devnet); on 2026-12-07 the live program data matched `programs/target/deploy/flick_perps.so` byte for byte (sha256 prefix `f19942651244f74a`). `packages/program-tests` covers it: "a close and reopen in the same second does not inherit the old TP/SL".
 
 ## Compatibility
 

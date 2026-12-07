@@ -107,7 +107,7 @@ flowchart TB
 1. In the positions sheet the user taps a perp row, then a chip (e.g. take profit `+10%`). `useTrader().setTriggers` sends `set_triggers`, which stores the prices and the position's `opened_at` in `TriggerOrder` (`["trigger", position]`).
 2. While the app is open, the feed compares each order with the live on-chain Pyth index every second and sends `execute_trigger` with the wallet as keeper once it is crossed.
 3. Otherwise `/api/keeper`, called every 5 minutes by `.github/workflows/keeper.yml`, finds crossed orders with `getProgramAccounts` and executes them with `KEEPER_SECRET_KEY`.
-5. A manual close or a liquidation closes the order too (the SDK passes the `TriggerOrder` PDA as a trailing account; pending redeploy), so a reopen in the same second starts without one.
+5. A manual close or a liquidation closes the order too (the SDK passes the `TriggerOrder` PDA as a trailing account; live since audit #8), so a reopen in the same second starts without one.
 4. `execute_trigger` re-checks the crossing on-chain, settles the position at the conf-band exit, pays the keeper 0.10 USDC from the payout, sends the rest to the owner, and closes both accounts to the owner.
 
 ## Data Flow: One Prediction Swipe

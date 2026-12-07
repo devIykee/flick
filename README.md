@@ -11,7 +11,7 @@ Built for the Solana Foundation **Perps & Prediction Markets** Hackathon (Dec 20
 - **`$PREDICT` pm-AMM:** `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`
 - **Unified Devnet Mock USDC Mint:** `8Z4XUCWgWRiqVwSERyTa6fjoWo3bTvb7nwm2oDZcNiBj`
 
-> **Pending redeploy:** the program upgrade (position netting, volatility-scaled OI caps, insurance fund, partial close, TP/SL, resolution pinned to expiry) is live on devnet since 2026-12-06. One later fix, closing a TP/SL order together with its position, waits for the upgrade authority ([docs/upgrade.md](docs/upgrade.md)); the web app and SDK work before and after it.
+> **Devnet is current:** every program change in `main`, including audit #8's `close_trailing_trigger`, is deployed (`34osju…MAHQR7`; the live `flick_perps` binary matches the build byte for byte). See [docs/upgrade.md](docs/upgrade.md) and [docs/security.md](docs/security.md).
 
 ## Quickstart (Under 5 Commands)
 
