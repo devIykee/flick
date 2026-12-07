@@ -111,7 +111,6 @@ export function AdminPanel() {
   const [busy, setBusy] = useState<string | null>(null);
   const [log, setLog] = useState<LogEntry[]>([]);
   const [tab, setTab] = useState<AdminTab>("overview");
-  const [dark, setDark] = useState(false);
   const [showSystem, setShowSystem] = useState(false);
   const [hoveredKind, setHoveredKind] = useState<AdminMarketKind | null>(null);
 
@@ -130,25 +129,39 @@ export function AdminPanel() {
   const [previewLoading, setPreviewLoading] = useState(false);
 
   useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.adminRoute = "1";
     try {
       setSecret(window.sessionStorage.getItem(SECRET_KEY));
       const savedTheme = window.localStorage.getItem(MODE_KEY);
-      if (savedTheme === "dark") setDark(true);
+      if (savedTheme === "dark" || savedTheme === "light") {
+        root.dataset.adminMode = savedTheme;
+      }
     } catch {
       // Storage blocked.
     }
+    const isDark = root.dataset.adminMode === "dark";
+    document
+      .querySelectorAll('meta[name="theme-color"]')
+      .forEach((m) => m.setAttribute("content", isDark ? "#0c0c0d" : "#ffffff"));
+    return () => {
+      delete root.dataset.adminRoute;
+    };
   }, []);
 
   const toggleDark = () => {
-    setDark((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem(MODE_KEY, next ? "dark" : "light");
-      } catch {
-        // Ignore.
-      }
-      return next;
-    });
+    const root = document.documentElement;
+    const nextDark = root.dataset.adminMode !== "dark";
+    const mode = nextDark ? "dark" : "light";
+    root.dataset.adminMode = mode;
+    document
+      .querySelectorAll('meta[name="theme-color"]')
+      .forEach((m) => m.setAttribute("content", nextDark ? "#0c0c0d" : "#ffffff"));
+    try {
+      window.localStorage.setItem(MODE_KEY, mode);
+    } catch {
+      // Ignore.
+    }
   };
 
   const load = useCallback(async () => {
@@ -263,56 +276,33 @@ export function AdminPanel() {
     setStatus(null);
   };
 
-  // Curated Medium + X Design-Engineer Palette (Satoshi-first, zero file-cabinet clutter)
-  const c = dark
-    ? {
-        bg: "bg-[#0c0c0d]",
-        headerBg: "bg-[#0c0c0d]/95",
-        rail: "bg-[#111113]",
-        card: "bg-[#141416]",
-        cardHover: "hover:border-[#303036]",
-        text: "text-[#f4f4f5]",
-        muted: "text-[#8e8e93]",
-        faint: "text-[#636369]",
-        border: "border-[#232327]",
-        divide: "divide-[#232327]",
-        hoverBg: "hover:bg-[#1b1b1f]",
-        activeNav: "bg-[#1c1c20] text-[#f4f4f5] font-semibold",
-        pillBg: "bg-[#1c1c20] text-[#d4d4d8]",
-        inputBg: "bg-transparent text-[#f4f4f5] placeholder:text-[#636369]",
-        primaryBtn: "bg-[#f4f4f5] text-[#0c0c0d] hover:bg-[#e4e4e7]",
-        outlineBtn: "border border-[#2b2b31] text-[#e4e4e7] hover:bg-[#1b1b1f]",
-        greenBtn: "bg-[#1a8917] text-[#ffffff] hover:bg-[#157513]",
-        greenText: "text-[#34d399]",
-        greenBar: "bg-[#22c55e]",
-        greenBarSoft: "bg-[#22c55e]/25",
-        redText: "text-[#f87171]",
-        amberText: "text-[#fbbf24]",
-      }
-    : {
-        bg: "bg-[#ffffff]",
-        headerBg: "bg-[#ffffff]/95",
-        rail: "bg-[#fafafa]",
-        card: "bg-[#ffffff]",
-        cardHover: "hover:border-[#d4d4d8]",
-        text: "text-[#191919]",
-        muted: "text-[#6b6b6b]",
-        faint: "text-[#9ca3af]",
-        border: "border-[#ececec]",
-        divide: "divide-[#ececec]",
-        hoverBg: "hover:bg-[#f4f4f5]",
-        activeNav: "bg-[#f0f0f0] text-[#191919] font-semibold",
-        pillBg: "bg-[#f4f4f5] text-[#404040]",
-        inputBg: "bg-transparent text-[#191919] placeholder:text-[#9ca3af]",
-        primaryBtn: "bg-[#191919] text-[#ffffff] hover:bg-[#000000]",
-        outlineBtn: "border border-[#e2e2e2] text-[#242424] hover:bg-[#f7f7f7]",
-        greenBtn: "bg-[#1a8917] text-[#ffffff] hover:bg-[#156d12]",
-        greenText: "text-[#1a8917]",
-        greenBar: "bg-[#1a8917]",
-        greenBarSoft: "bg-[#1a8917]/20",
-        redText: "text-[#c94a4a]",
-        amberText: "text-[#b45309]",
-      };
+  // Curated Medium + X Design-Engineer Palette driven by CSS variables (`html[data-admin-mode]`)
+  // so SSR HTML and first paint match the saved mode with zero light-mode flash.
+  const c = {
+    bg: "bg-[var(--adm-bg)]",
+    headerBg: "bg-[var(--adm-header-bg)]",
+    rail: "bg-[var(--adm-rail)]",
+    card: "bg-[var(--adm-card)]",
+    cardHover: "hover:border-[var(--adm-card-hover)]",
+    text: "text-[var(--adm-text)]",
+    muted: "text-[var(--adm-muted)]",
+    faint: "text-[var(--adm-faint)]",
+    border: "border-[var(--adm-border)]",
+    divide: "divide-[var(--adm-border)]",
+    hoverBg: "hover:bg-[var(--adm-hover-bg)]",
+    activeNav: "bg-[var(--adm-active-nav)] text-[var(--adm-text)] font-semibold",
+    pillBg: "bg-[var(--adm-pill-bg)] text-[var(--adm-pill-text)]",
+    inputBg: "bg-transparent text-[var(--adm-text)] placeholder:text-[var(--adm-faint)]",
+    primaryBtn: "bg-[var(--adm-primary-bg)] text-[var(--adm-primary-text)] hover:bg-[var(--adm-primary-hover)]",
+    outlineBtn: "border border-[var(--adm-outline-border)] text-[var(--adm-outline-text)] hover:bg-[var(--adm-outline-hover)]",
+    greenBtn: "bg-[#1a8917] text-[#ffffff] hover:bg-[var(--adm-green-btn-hover)]",
+    greenText: "text-[var(--adm-green-text)]",
+    greenBar: "bg-[var(--adm-green-bar)]",
+    greenBarSoft: "bg-[var(--adm-green-bar-soft)]",
+    redText: "text-[var(--adm-red-text)]",
+    amberText: "text-[var(--adm-amber-text)]",
+    underline: "bg-[var(--adm-text)]",
+  };
 
   const pendingReviews = useMemo(
     () => (status?.communityMarkets ?? []).filter((m) => m.moderation === "pending"),
@@ -407,7 +397,10 @@ export function AdminPanel() {
               aria-label="Toggle theme"
               className={`flex size-[34px] items-center justify-center rounded-full border ${c.border} ${c.muted} ${c.hoverBg}`}
             >
-              {dark ? <Sun size={15} /> : <Moon size={15} />}
+              <>
+                <Sun size={15} className="adm-only-dark" aria-hidden />
+                <Moon size={15} className="adm-only-light" aria-hidden />
+              </>
             </button>
           </div>
 
@@ -548,10 +541,13 @@ export function AdminPanel() {
                 <button
                   type="button"
                   onClick={toggleDark}
-                  aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
+                  aria-label="Toggle theme"
                   className={`flex size-[32px] items-center justify-center rounded-full ${c.muted} ${c.hoverBg}`}
                 >
-                  {dark ? <Sun size={15} /> : <Moon size={15} />}
+                  <>
+                <Sun size={15} className="adm-only-dark" aria-hidden />
+                <Moon size={15} className="adm-only-light" aria-hidden />
+              </>
                 </button>
                 <button
                   type="button"
@@ -587,7 +583,10 @@ export function AdminPanel() {
                 aria-label="Toggle theme"
                 className={`flex size-[32px] items-center justify-center rounded-full ${c.muted} ${c.hoverBg}`}
               >
-                {dark ? <Sun size={15} /> : <Moon size={15} />}
+                <>
+                <Sun size={15} className="adm-only-dark" aria-hidden />
+                <Moon size={15} className="adm-only-light" aria-hidden />
+              </>
               </button>
               <button
                 type="button"
@@ -622,7 +621,7 @@ export function AdminPanel() {
                     </span>
                   )}
                   {active && (
-                    <span className={`absolute inset-x-0 bottom-0 h-[1.5px] ${dark ? "bg-[#f4f4f5]" : "bg-[#191919]"}`} />
+                    <span className={`absolute inset-x-0 bottom-0 h-[1.5px] ${c.underline}`} />
                   )}
                 </button>
               );
@@ -1012,7 +1011,7 @@ export function AdminPanel() {
                           {`${f} (${count})`}
                           {active && (
                             <span
-                              className={`absolute inset-x-0 bottom-[-1px] h-[1.5px] ${dark ? "bg-[#f4f4f5]" : "bg-[#191919]"}`}
+                              className={`absolute inset-x-0 bottom-[-1px] h-[1.5px] ${c.underline}`}
                             />
                           )}
                         </button>
@@ -1175,7 +1174,7 @@ export function AdminPanel() {
                           {f.label}
                           {active && (
                             <span
-                              className={`absolute inset-x-0 bottom-[-1px] h-[1.5px] ${dark ? "bg-[#f4f4f5]" : "bg-[#191919]"}`}
+                              className={`absolute inset-x-0 bottom-[-1px] h-[1.5px] ${c.underline}`}
                             />
                           )}
                         </button>
