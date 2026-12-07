@@ -4,39 +4,46 @@ import { ExternalLink } from "lucide-react";
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 
-import { ASSET_SOLID } from "@/lib/colors";
+import { ASSET_SOLID, addressGradient } from "@/lib/colors";
 import type { EventInfo, ExternalInfo } from "@/lib/feed-types";
 import { VENUE_LOGOS } from "@/lib/logos";
 
-/** Wait briefly after YouTube enters PLAYING state so its initial title/chrome fades out before reveal. */
-const PLAYING_REVEAL_DELAY_MS = 650;
+/** Delay after iframe load before revealing muted video (long enough for YouTube fade-in to clear). */
+const FALLBACK_REVEAL_MS = 1100;
+const PLAYING_REVEAL_MS = 450;
 
 /**
  * Framed 16:9 media window inside a sports prediction card:
- * - Muted YouTube highlights loop revealed *only* once YouTube's JS API confirms active playback
- *   (playerState === 1), with 1.58× overscan cropping so controls, title bar, play button, and
- *   end-cards never show.
- * - Team crests + VS overlay neatly centered over a clean dark scrim, with a compact `Highlights`
- *   pill in the bottom-right corner.
+ * - Plays muted YouTube highlights cleanly with 1.58× overscan crop so top title bar & bottom
+ *   controls are clipped outside the frame.
+ * - Uses YouTube JS API when available to hide immediately on error/pause/end, with a smart
+ *   load fallback so mobile Safari never gets stuck hidden on `youtube-nocookie` handshake quirks.
+ * - Falls back to a refined Apple Sports ambient stadium wash if no highlight clip exists.
  */
 export function SportsMediaBox({ event, active }: { event: EventInfo; active: boolean }) {
   const vid = event.highlightsVideoId;
   const iframeRef = useRef<HTMLIFrameElement>(null);
-  const revealTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const blockedRef = useRef(false);
   const [playing, setPlaying] = useState(false);
 
   useEffect(() => {
-    if (!vid || !active) {
-      setPlaying(false);
-      return;
-    }
+    blockedRef.current = false;
+    setPlaying(false);
+    if (!vid || !active) return;
 
     const onMessage = (e: MessageEvent) => {
-      if (e.origin !== "https://www.youtube-nocookie.com" && e.origin !== "https://www.youtube.com") return;
+      if (e.origin !== "https://www.youtube.com" && e.origin !== "https://www.youtube-nocookie.com") return;
       if (iframeRef.current && e.source !== iframeRef.current.contentWindow) return;
       if (typeof e.data !== "string") return;
       try {
         const msg = JSON.parse(e.data) as { event?: string; info?: number | { playerState?: number } };
+        if (msg.event === "onError") {
+          blockedRef.current = true;
+          if (timerRef.current) clearTimeout(timerRef.current);
+          setPlaying(false);
+          return;
+        }
         const state =
           msg.event === "onStateChange" && typeof msg.info === "number"
             ? msg.info
@@ -44,46 +51,53 @@ export function SportsMediaBox({ event, active }: { event: EventInfo; active: bo
               ? msg.info.playerState
               : undefined;
         if (state === undefined) return;
-        if (revealTimer.current) {
-          clearTimeout(revealTimer.current);
-          revealTimer.current = null;
-        }
+        if (timerRef.current) clearTimeout(timerRef.current);
         if (state === 1) {
-          revealTimer.current = setTimeout(() => setPlaying(true), PLAYING_REVEAL_DELAY_MS);
-        } else {
+          timerRef.current = setTimeout(() => setPlaying(true), PLAYING_REVEAL_MS);
+        } else if (state === 2 || state === 0) {
+          blockedRef.current = true;
           setPlaying(false);
         }
       } catch {
-        // Ignore non-JSON postMessage frames.
+        // Ignore non-JSON postMessage payloads.
       }
     };
 
     window.addEventListener("message", onMessage);
     return () => {
       window.removeEventListener("message", onMessage);
-      if (revealTimer.current) {
-        clearTimeout(revealTimer.current);
-        revealTimer.current = null;
-      }
+      if (timerRef.current) clearTimeout(timerRef.current);
     };
   }, [vid, active]);
 
   const originParam = typeof window !== "undefined" ? `&origin=${encodeURIComponent(window.location.origin)}` : "";
 
-  const subscribePlayer = () => {
+  const handleLoad = () => {
     const win = iframeRef.current?.contentWindow;
-    if (!win) return;
-    win.postMessage(JSON.stringify({ event: "listening", id: 1, channel: "widget" }), "https://www.youtube-nocookie.com");
-    win.postMessage(
-      JSON.stringify({ event: "command", func: "addEventListener", args: ["onStateChange"] }),
-      "https://www.youtube-nocookie.com"
-    );
+    if (win) {
+      win.postMessage(JSON.stringify({ event: "listening", id: 1, channel: "widget" }), "https://www.youtube.com");
+      win.postMessage(
+        JSON.stringify({ event: "command", func: "addEventListener", args: ["onStateChange"] }),
+        "https://www.youtube.com"
+      );
+      win.postMessage(
+        JSON.stringify({ event: "command", func: "addEventListener", args: ["onError"] }),
+        "https://www.youtube.com"
+      );
+    }
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      if (!blockedRef.current) setPlaying(true);
+    }, FALLBACK_REVEAL_MS);
   };
 
   return (
     <div
-      className="relative aspect-[16/9] w-full shrink overflow-hidden rounded-[18px] bg-[#0e0e12]"
-      style={{ boxShadow: "inset 0 0 0 1px rgb(255 255 255 / 0.1)" }}
+      className="relative aspect-[16/9] w-full shrink overflow-hidden rounded-[18px] bg-[#101116]"
+      style={{
+        background: vid ? "#101116" : addressGradient(`${event.home}-${event.away}`),
+        boxShadow: "inset 0 0 0 1px var(--color-border)",
+      }}
     >
       {vid && (
         <Image
@@ -97,11 +111,11 @@ export function SportsMediaBox({ event, active }: { event: EventInfo; active: bo
       {vid && active && (
         <iframe
           ref={iframeRef}
-          src={`https://www.youtube-nocookie.com/embed/${vid}?autoplay=1&mute=1&loop=1&playlist=${vid}&controls=0&fs=0&iv_load_policy=3&playsinline=1&modestbranding=1&rel=0&disablekb=1&enablejsapi=1${originParam}`}
+          src={`https://www.youtube.com/embed/${vid}?autoplay=1&mute=1&loop=1&playlist=${vid}&controls=0&fs=0&iv_load_policy=3&playsinline=1&modestbranding=1&rel=0&disablekb=1&enablejsapi=1${originParam}`}
           title={event.highlightsTitle ? `${event.highlightsTitle} highlights` : "match highlights"}
           allow="autoplay; encrypted-media; picture-in-picture"
           tabIndex={-1}
-          onLoad={subscribePlayer}
+          onLoad={handleLoad}
           className={`pointer-events-none absolute top-1/2 left-1/2 aspect-video h-full min-w-full -translate-x-1/2 -translate-y-1/2 scale-[1.58] transition-opacity duration-700 ${
             playing ? "opacity-100" : "opacity-0"
           }`}
@@ -110,12 +124,12 @@ export function SportsMediaBox({ event, active }: { event: EventInfo; active: bo
       <div
         className="pointer-events-none absolute inset-0"
         style={{
-          background: "linear-gradient(180deg, rgb(0 0 0 / 0.38) 0%, rgb(0 0 0 / 0.52) 55%, rgb(0 0 0 / 0.72) 100%)",
+          background: "linear-gradient(180deg, rgb(0 0 0 / 0.34) 0%, rgb(0 0 0 / 0.48) 55%, rgb(0 0 0 / 0.72) 100%)",
         }}
       />
       <div className="pointer-events-none relative flex h-full items-center justify-around px-2">
         <TeamBadge name={event.home} badge={event.homeBadge} />
-        <span className="flex size-[30px] items-center justify-center rounded-full bg-black/45 text-[11px] font-bold tracking-wider text-white/90 uppercase ring-1 ring-white/20 backdrop-blur-md">
+        <span className="flex size-[28px] items-center justify-center rounded-full bg-black/45 text-[11px] font-bold tracking-wider text-white/90 uppercase ring-1 ring-white/20 backdrop-blur-md">
           vs
         </span>
         <TeamBadge name={event.away} badge={event.awayBadge} />
@@ -156,10 +170,7 @@ function TeamBadge({ name, badge }: { name: string; badge: string | null }) {
   );
 }
 
-/**
- * Framed 16:9 photo window for mirrored Polymarket / Panta prediction cards, with a clean
- * source credit badge tucked in the bottom-left corner (keeps cards native in every theme).
- */
+/** Framed 16:9 photo window for mirrored Polymarket / Panta cards with bottom-left credit pill. */
 export function ExternalMediaBox({ external }: { external: ExternalInfo }) {
   const logo = VENUE_LOGOS[external.source];
   const label = external.source === "panta" ? "Powered by Panta" : "via polymarket";
@@ -192,7 +203,7 @@ export function CardAmbient({ symbol }: { symbol: string | null }) {
       aria-hidden
       className="pointer-events-none absolute inset-0"
       style={{
-        background: `radial-gradient(95% 55% at 92% 0%, ${tint}22 0%, transparent 65%)`,
+        background: `radial-gradient(90% 50% at 92% 0%, ${tint}18 0%, transparent 62%)`,
       }}
     />
   );

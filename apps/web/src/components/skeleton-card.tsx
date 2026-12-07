@@ -28,10 +28,7 @@ export function SkeletonCard() {
 
       <div className="flex flex-col gap-1.5">
         <div className={`${block} h-[5px] w-full`} />
-        <div className="flex gap-1">
-          <div className={`${block} h-[42px] flex-1`} />
-          <div className={`${block} h-[42px] w-[96px]`} />
-        </div>
+        <div className={`${block} h-[42px] w-full`} />
       </div>
     </div>
   );

@@ -2,26 +2,22 @@
 
 import { computeUnrealizedPnl1e6, USDC_PRECISION, type PythPriceSnapshot } from "@flick/sdk";
 import NumberFlow from "@number-flow/react";
-import { BarChart2, ChevronDown, ChevronRight, Tv } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import Image from "next/image";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
 import { ASSETS, formatUsd } from "@/lib/assets";
 import { sizeLabel } from "@/lib/format";
 import type { SinceSeen } from "@/lib/feed-order";
-import type { EventInfo, FeedCard as FeedCardData } from "@/lib/feed-types";
+import type { FeedCard as FeedCardData } from "@/lib/feed-types";
 import { assetLogo } from "@/lib/logos";
 import type { PositionItem } from "@/lib/prediction-positions";
-import type { VenueQuote } from "@/lib/venues";
 
 import { CardAmbient, ExternalMediaBox, SportsMediaBox } from "./card-backdrop";
 import { Pressable } from "./pressable";
 import { SentimentBar } from "./sentiment-bar";
 import { useSettings } from "./settings-provider";
 import { Sparkline } from "./sparkline";
-
-const MOVING = 0.05;
-const CLOSING_SOON_H = 3;
 
 const PERCENT_0 = { style: "percent", maximumFractionDigits: 0 } as const;
 const CHANGE = { style: "percent", signDisplay: "always", minimumFractionDigits: 2, maximumFractionDigits: 2 } as const;
@@ -111,49 +107,6 @@ function countdown(secs: number): string {
   return h > 0 ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}m ${String(s).padStart(2, "0")}s`;
 }
 
-function agoShort(secs: number): string {
-  return secs < 3600 ? `${Math.max(1, Math.round(secs / 60))}m` : secs < 86_400 ? `${Math.round(secs / 3600)}h` : `${Math.round(secs / 86_400)}d`;
-}
-
-function sinceLabel(card: FeedCardData, since: SinceSeen | null): string | null {
-  if (!since || since.agoSecs < 60) return null;
-  const d =
-    card.kind === "perp"
-      ? `${since.delta >= 0 ? "+" : "−"}${(Math.abs(since.delta) * 100).toFixed(2)}%`
-      : `${since.delta >= 0 ? "+" : "−"}${Math.abs(since.delta).toFixed(0)} pts`;
-  return `${d} since ${agoShort(since.agoSecs)} ago`;
-}
-
-function Chip({ children, tone = "neutral" }: { children: string; tone?: "neutral" | "accent" | "live" }) {
-  const cls =
-    tone === "accent"
-      ? "bg-accent/16 text-accent"
-      : tone === "live"
-        ? "bg-long/16 text-long"
-        : "bg-fill text-muted";
-  return (
-    <span className={`inline-flex h-[24px] shrink-0 items-center rounded-full px-1.25 text-[11px] font-semibold tracking-[0.04em] whitespace-nowrap uppercase ${cls}`}>
-      {children}
-    </span>
-  );
-}
-
-function RangeBar({ low, high, value }: { low: number; high: number; value: number }) {
-  const t = high > low ? Math.min(1, Math.max(0, (value - low) / (high - low))) : 0.5;
-  return (
-    <div className="flex items-center gap-1.5 text-[12px] font-medium text-muted tabular-nums">
-      <span>{formatUsd(low)}</span>
-      <div className="relative h-[3px] flex-1 rounded-full bg-fill">
-        <span
-          className="absolute top-1/2 size-[8px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-text"
-          style={{ left: `${t * 100}%` }}
-        />
-      </div>
-      <span>{formatUsd(high)}</span>
-    </div>
-  );
-}
-
 function PositionTag({ card, position, live }: { card: FeedCardData; position: PositionItem; live: number }) {
   if (card.kind === "perp" && position.entryPriceUsd && live > 0) {
     const pnl =
@@ -167,31 +120,30 @@ function PositionTag({ card, position, live }: { card: FeedCardData; position: P
       ) / USDC_PRECISION;
     const up = pnl >= 0;
     return (
-      <span className={`inline-flex h-[24px] shrink-0 items-center gap-0.5 rounded-full px-1.25 text-[12px] font-semibold whitespace-nowrap tabular-nums ${up ? "bg-long/16 text-long" : "bg-short/16 text-short"}`}>
+      <span className={`text-[12px] font-semibold whitespace-nowrap tabular-nums ${up ? "text-long" : "text-short"}`}>
         {`${position.side} ${up ? "+" : "−"}$${Math.abs(pnl).toFixed(2)}`}
       </span>
     );
   }
   return (
-    <span className="inline-flex h-[24px] shrink-0 items-center rounded-full bg-accent/16 px-1.25 text-[12px] font-semibold whitespace-nowrap text-accent tabular-nums">
+    <span className="text-[12px] font-semibold whitespace-nowrap text-accent tabular-nums">
       {`${position.sizeUsd.toFixed(1)} ${position.side}`}
     </span>
   );
 }
 
 /**
- * Theme-native Apple Feed Card:
- * - Crisp `bg-surface` card respecting every theme (`night`, `paper`, `sky`, `butter`, `matcha`)
- * - Sports highlights and Polymarket/Panta photos live inside a clean framed 16:9 `18px`-radius
- *   media window (zero YouTube controls, never covering the whole card)
- * - Smooth Bezier Apple Stocks sparklines for perps & price predictions
- * - Unmistakable `$10 · 5x ⌄` and `Chart ›` footer pills
+ * Calm, decluttered Apple-style Feed Card (5 clear layers only):
+ * 1. Top line: 1 category chip + plain countdown / position status
+ * 2. Header: Ticker + name (or crisp question) with quiet `›` detail signifier
+ * 3. Focal visual: Framed 16:9 media (sports/external) OR smooth Bezier sparkline (perps/price)
+ * 4. Hero number + 1 calm context line (no badge soup or redundant Yes/No chips)
+ * 5. Footer: subtle sentiment bar + single `$10 · 5x ⌄` pill
  */
 export function FeedCard({
   card,
   price,
   spotUsd,
-  since,
   position,
   active = false,
   onOpen,
@@ -222,22 +174,11 @@ export function FeedCard({
   const event = card.kind === "prediction" ? card.event : null;
   const external = card.kind === "prediction" ? card.external : null;
   const venues = card.kind === "prediction" ? card.venues : [];
-  const priceGap = card.kind === "prediction" ? card.gap : null;
-
-  const chips = [
-    isPerp ? "Perp" : event ? event.sport : external ? external.category : "Predict",
-    ...(priceGap ? [`Gap ${Math.round(priceGap.edge * 100)}¢`] : []),
-    ...(change24h !== null && Math.abs(change24h) >= MOVING ? ["Moving"] : []),
-    ...(secsLeft !== null && secsLeft > 0 && secsLeft < CLOSING_SOON_H * 3600 ? ["Closing soon"] : []),
-  ];
-
-  const sinceText = sinceLabel(card, since ?? null);
   const strike = card.kind === "prediction" ? card.strikeUsd : null;
   const gap = strike !== null && spotUsd ? (strike - spotUsd) / spotUsd : null;
   const yes = card.kind === "prediction" ? card.probYes : 0;
-  const yesCents = Math.round(yes * 100);
-  const noCents = 100 - yesCents;
 
+  const category = isPerp ? "Perp" : event ? event.sport : external ? external.category : "Predict";
   const range = isPerp && card.sparkline.length > 1 ? [...card.sparkline, ...(live > 0 && !paused ? [live] : [])] : [];
   const sparkTone = isPerp
     ? change24h === null
@@ -249,197 +190,138 @@ export function FeedCard({
       ? "up"
       : "neutral";
 
+  const firstVenue = venues[0];
+
   return (
     <article className="card-rim relative isolate h-full overflow-hidden rounded-card bg-surface text-text">
       {!event && !external && <CardAmbient symbol={card.symbol} />}
 
       <div className="relative flex h-full flex-col justify-between p-2.5">
-        {/* Top Metadata + Title */}
-        <div>
+        {/* 1 & 2. Quiet Top Row + Clean Header */}
+        <div onPointerDown={tapHandler(onOpen)}>
           <div className="flex items-center justify-between gap-1">
-            <div className="flex min-w-0 items-center gap-0.75 overflow-hidden">
-              {chips.map((c, idx) => (
-                <Chip key={c} tone={idx === 0 ? "neutral" : c.startsWith("Gap") ? "accent" : "live"}>
-                  {c}
-                </Chip>
-              ))}
-            </div>
+            <span className="inline-flex h-[24px] items-center rounded-full bg-fill px-1.25 text-[11px] font-semibold tracking-[0.04em] text-muted uppercase">
+              {category}
+            </span>
             {position ? (
               <PositionTag card={card} position={position} live={live} />
             ) : secsLeft !== null ? (
-              <span className="inline-flex h-[24px] shrink-0 items-center rounded-full bg-fill px-1.25 text-[12px] font-medium whitespace-nowrap text-muted tabular-nums">
+              <span className="text-[12px] font-medium text-muted tabular-nums">
                 {secsLeft > 0 ? `${countdown(secsLeft)} left` : "Resolving"}
               </span>
             ) : null}
           </div>
 
           {sharedBy && (
-            <p className="mt-1 inline-flex items-center rounded-full bg-accent/16 px-1.25 py-[2px] text-[12px] font-semibold text-accent">
-              {`Shared by ${sharedBy}`}
-            </p>
+            <p className="mt-1 text-[12px] font-medium text-accent">{`Shared by ${sharedBy}`}</p>
           )}
 
           {isPerp ? (
-            <div className="mt-2 flex items-center gap-1.5">
-              {assetLogo(card.symbol) && (
-                <span className="flex size-[40px] shrink-0 items-center justify-center rounded-full bg-fill p-[3px] ring-1 ring-border">
-                  <Image src={assetLogo(card.symbol)!} alt="" width={34} height={34} className="size-[34px] rounded-full" />
-                </span>
-              )}
-              <div className="min-w-0">
-                <h2 className="text-[22px] leading-[25px] font-bold tracking-[-0.025em] text-text">{card.symbol}</h2>
-                <p className="text-[13px] font-medium text-muted">{`${ASSETS[card.symbol].name} Perpetual`}</p>
+            <div className="mt-2 flex items-center justify-between gap-1">
+              <div className="flex min-w-0 items-center gap-1.5">
+                {assetLogo(card.symbol) && (
+                  <span className="flex size-[38px] shrink-0 items-center justify-center rounded-full bg-fill p-[3px] ring-1 ring-border">
+                    <Image src={assetLogo(card.symbol)!} alt="" width={32} height={32} className="size-[32px] rounded-full" />
+                  </span>
+                )}
+                <div className="min-w-0">
+                  <h2 className="text-[22px] leading-[24px] font-bold tracking-[-0.025em] text-text">{card.symbol}</h2>
+                  <p className="text-[13px] font-medium text-muted">{ASSETS[card.symbol].name}</p>
+                </div>
               </div>
+              {onOpen && <ChevronRight size={18} strokeWidth={2} className="shrink-0 text-muted/60" aria-hidden />}
             </div>
           ) : (
-            <h2 className="mt-1.75 text-[21px] leading-[26px] font-bold tracking-[-0.025em] text-balance text-text">
-              {card.question}
-            </h2>
+            <div className="mt-1.75 flex items-start justify-between gap-1">
+              <h2 className="text-[21px] leading-[26px] font-bold tracking-[-0.025em] text-balance text-text">
+                {card.question}
+              </h2>
+              {onOpen && <ChevronRight size={18} strokeWidth={2} className="mt-0.5 shrink-0 text-muted/60" aria-hidden />}
+            </div>
           )}
         </div>
 
-        {/* Center Interactive Data Canvas — framed media for sports/external, smooth sparkline for prices */}
+        {/* 3 & 4. Focal Visual + Hero Number (1 clean subtitle only) */}
         {event ? (
-          <div className="flex min-h-0 flex-1 flex-col justify-center gap-1.5 py-1.5" onPointerDown={tapHandler(onOpen)}>
+          <div className="flex min-h-0 flex-1 flex-col justify-center gap-2 py-1.5" onPointerDown={tapHandler(onOpen)}>
             <SportsMediaBox event={event} active={active} />
             <div>
               <BigNumber value={yes} format={PERCENT_0} paused={false} suffix={`${event.home} to win`} />
-              <div className="mt-1 flex flex-wrap items-center gap-1">
-                <span className="rounded-full bg-long/16 px-1.25 py-[3px] text-[12px] font-semibold text-long tabular-nums">
-                  {`Yes ${yesCents}¢`}
-                </span>
-                <span className="rounded-full bg-short/16 px-1.25 py-[3px] text-[12px] font-semibold text-short tabular-nums">
-                  {`No ${noCents}¢`}
-                </span>
-                <span className="text-[12px] font-medium text-muted">{event.league}</span>
-              </div>
-              {venues.length > 0 && <p className="mt-0.75 truncate text-[12px] text-muted tabular-nums">{venueLine(venues)}</p>}
-              <WatchLine event={event} />
+              <p className="mt-0.5 truncate text-[13px] font-medium text-muted tabular-nums">
+                {event.league}
+                {firstVenue ? ` · ${firstVenue.venue} ${Math.round(firstVenue.yes * 100)}%` : ""}
+              </p>
             </div>
           </div>
         ) : external ? (
-          <div className="flex min-h-0 flex-1 flex-col justify-center gap-1.75 py-1.5" onPointerDown={tapHandler(onOpen)}>
+          <div className="flex min-h-0 flex-1 flex-col justify-center gap-2 py-1.5" onPointerDown={tapHandler(onOpen)}>
             <ExternalMediaBox external={external} />
             <div>
               <BigNumber value={yes} format={PERCENT_0} paused={false} suffix="chance of Yes" />
-              <div className="mt-1 flex flex-wrap items-center gap-1">
-                <span className="rounded-full bg-long/16 px-1.25 py-[3px] text-[12px] font-semibold text-long tabular-nums">
-                  {`Yes ${yesCents}¢`}
-                </span>
-                <span className="rounded-full bg-short/16 px-1.25 py-[3px] text-[12px] font-semibold text-short tabular-nums">
-                  {`No ${noCents}¢`}
-                </span>
-                <span className="text-[12px] font-medium text-muted">Pays $1</span>
-              </div>
-              {venues.length > 0 && <p className="mt-0.75 truncate text-[12px] text-muted tabular-nums">{venueLine(venues)}</p>}
+              <p className="mt-0.5 truncate text-[13px] font-medium text-muted tabular-nums">
+                {firstVenue ? `${firstVenue.venue} ${Math.round(firstVenue.yes * 100)}% · ` : ""}
+                Pays $1 if right
+              </p>
             </div>
           </div>
         ) : (
-          <div className="flex min-h-0 flex-1 flex-col justify-center gap-1.5 py-2" onPointerDown={tapHandler(onOpen)}>
+          <div className="flex min-h-0 flex-1 flex-col justify-center gap-2 py-2" onPointerDown={tapHandler(onOpen)}>
             <div>
               {isPerp ? (
                 <BigNumber value={live} format={priceFormat(card.open24hUsd ?? live)} paused={paused} />
               ) : (
                 <BigNumber value={card.probYes} format={PERCENT_0} paused={false} suffix="chance of Yes" />
               )}
-
-              <div className="mt-1 flex min-h-[24px] flex-wrap items-center gap-1 text-[13px] font-medium tabular-nums">
+              <p className="mt-0.5 min-h-[20px] truncate text-[14px] font-medium tabular-nums">
                 {isPerp ? (
                   paused ? (
-                    <span className="rounded-full bg-fill px-1.25 py-[2px] text-[12px] text-muted">Price paused</span>
+                    <span className="text-muted">Price paused</span>
                   ) : change24h !== null ? (
-                    <span
-                      className={`inline-flex items-center rounded-full px-1.25 py-[2px] text-[12px] font-semibold ${
-                        change24h >= 0 ? "bg-long/16 text-long" : "bg-short/16 text-short"
-                      }`}
-                    >
-                      {change24h >= 0 ? "▲ " : "▼ "}
-                      <NumberFlow value={Math.abs(change24h)} format={CHANGE} locales="en-US" suffix=" 24h" />
+                    <span className={change24h >= 0 ? "text-long" : "text-short"}>
+                      <NumberFlow value={change24h} format={CHANGE} locales="en-US" />
+                      <span className="text-muted"> past 24h</span>
                     </span>
                   ) : null
                 ) : strike !== null && spotUsd ? (
-                  <span className="text-[13px] text-text/80">
+                  <span className="text-muted">
                     {`${card.symbol} ${formatUsd(spotUsd)} · `}
                     {gap !== null && gap <= 0 ? (
-                      <span className="font-semibold text-long">{`above ${formatUsd(strike)} (+${(Math.abs(gap) * 100).toFixed(1)}%)`}</span>
+                      <span className="text-long">{`above ${formatUsd(strike)}`}</span>
                     ) : (
-                      <span className="text-muted">{`needs +${((gap ?? 0) * 100).toFixed(1)}% to ${formatUsd(strike)}`}</span>
+                      <span>{`+${((gap ?? 0) * 100).toFixed(1)}% to ${formatUsd(strike)}`}</span>
                     )}
                   </span>
-                ) : null}
-
-                {sinceText && <span className="text-[12px] text-muted">{`· ${sinceText}`}</span>}
-              </div>
+                ) : (
+                  <span className="text-muted">Pays $1 if right</span>
+                )}
+              </p>
             </div>
 
-            <div className="my-1 flex h-[108px] min-h-[52px] shrink">
+            <div className="flex h-[116px] min-h-[56px] shrink">
               <Sparkline
                 points={range.length > 0 ? range : card.sparkline}
                 reference={strike}
-                referenceLabel={strike !== null ? `Strike ${formatUsd(strike)}` : null}
+                referenceLabel={strike !== null ? formatUsd(strike) : null}
                 tone={sparkTone}
               />
             </div>
-
-            {isPerp ? (
-              range.length > 1 && <RangeBar low={Math.min(...range)} high={Math.max(...range)} value={live > 0 ? live : range[range.length - 1]!} />
-            ) : (
-              <div className="flex items-center gap-1">
-                <span className="rounded-full bg-long/16 px-1.25 py-[3px] text-[12px] font-semibold text-long tabular-nums">
-                  {`Yes ${yesCents}¢`}
-                </span>
-                <span className="rounded-full bg-short/16 px-1.25 py-[3px] text-[12px] font-semibold text-short tabular-nums">
-                  {`No ${noCents}¢`}
-                </span>
-                <span className="ml-auto text-[12px] font-medium text-muted">Pays $1 / share</span>
-              </div>
-            )}
           </div>
         )}
 
-        {/* Footer: Crowd Sentiment + Explicit Theme-Aware Controls */}
+        {/* 5. Calm Footer: Crowd Bar + Single Size Control */}
         <div className="flex flex-col gap-1.5">
           <SentimentBar pct={card.sentimentPct} kind={card.kind} blind={settings.blindMode} />
-          <div className="flex items-center gap-1">
-            <Pressable
-              aria-label="change trade size and leverage"
-              className="flex h-[42px] flex-1 items-center justify-center gap-0.75 rounded-full bg-fill px-2 text-[14px] font-semibold text-text"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={onSizePress}
-            >
-              <span className="tabular-nums">{sizeLabel(sizeUsd, isPerp ? leverage : null)}</span>
-              <ChevronDown size={15} strokeWidth={2.2} className="text-muted" aria-hidden />
-            </Pressable>
-            {onOpen && (
-              <Pressable
-                aria-label="open chart, holders and takes"
-                className="flex h-[42px] items-center justify-center gap-0.75 rounded-full bg-fill px-2 text-[13px] font-semibold text-text"
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={onOpen}
-              >
-                <BarChart2 size={14} strokeWidth={2} className="text-muted" aria-hidden />
-                <span>Chart</span>
-                <ChevronRight size={14} strokeWidth={2.2} className="text-muted" aria-hidden />
-              </Pressable>
-            )}
-          </div>
+          <Pressable
+            aria-label="change trade size and leverage"
+            className="flex h-[42px] w-full items-center justify-center gap-0.75 rounded-full bg-fill text-[14px] font-semibold text-text"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={onSizePress}
+          >
+            <span className="tabular-nums">{sizeLabel(sizeUsd, isPerp ? leverage : null)}</span>
+            <ChevronDown size={15} strokeWidth={2.2} className="text-muted" aria-hidden />
+          </Pressable>
         </div>
       </div>
     </article>
-  );
-}
-
-function venueLine(venues: readonly VenueQuote[]): string {
-  return venues.map((v) => `${v.venue} ${Math.round(v.yes * 100)}¢`).join(" · ");
-}
-
-function WatchLine({ event }: { event: EventInfo }) {
-  const first = event.tv[0];
-  if (!first) return null;
-  return (
-    <p className="mt-0.75 flex items-center gap-0.5 truncate text-[12px] text-muted">
-      <Tv size={13} strokeWidth={1.8} className="shrink-0" aria-hidden />
-      <span className="truncate">{first.country ? `${first.channel} (${first.country})` : first.channel}</span>
-    </p>
   );
 }
