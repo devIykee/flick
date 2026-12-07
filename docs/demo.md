@@ -38,3 +38,33 @@ Runs 10 LiteSVM tests against the built `flick_perps.so`: position add and flip,
 7. **Positions:** tap the stack icon. Tap a row for its details; perps also get `close 25%` / `close 50%` and take-profit / stop-loss chips; `close` settles PnL and funding; resolved winners show `claim`.
 8. **Wallet and settings:** in the positions sheet's bottom bar, the balance opens the wallet (balances, activity, `secure with passkey`, key export for Solflare) and the gear opens settings (themes, defaults, transaction speed, slippage, haptics, network status).
 9. **Operators:** `/admin` with `ADMIN_SECRET`: keeper and oracle health, push prices, run the keeper, create a price or sports market, add liquidity, resolve.
+
+## Demo Video Script (≈ 2:50)
+
+Record the phone screen (or Chrome device mode at 390×844) on https://flick-lovat.vercel.app, with voice over. The judging question is "could this be a real product that people will actually use?", so every scene shows a real devnet transaction or real data, never a mock.
+
+### Before recording
+
+- [ ] Keeper wallet funded (≥ 0.5 SOL) and the app opened a few minutes earlier, so background keeper rounds have created sports and Polymarket / Panta markets. Check `/admin` → run keeper if the feed has only price cards.
+- [ ] A fresh browser profile (to show onboarding), plus a second profile that already holds a position (for the positions scene).
+- [ ] Phone on Do Not Disturb, brightness up, notifications off. Sound on: the highlights play muted, so the voice is the only audio.
+
+### Shot list
+
+| Time | On screen | Voice over |
+| --- | --- | --- |
+| 0:00–0:12 | The feed scrolling: SOL card with the Solana logo, a football match with highlights playing, a Polymarket question with its photo. | "This is flick. Perps and prediction markets on Solana, as a feed. Every card is a market, and every swipe is a real trade." |
+| 0:12–0:30 | Fresh profile: onboarding → **create passkey** → Face ID / fingerprint → funds arrive. | "No wallet app, no seed phrase. One tap creates a passkey, and the passkey *is* your wallet. Sign in on any device and you get the same wallet back. It's funded with devnet USDC to play with." |
+| 0:30–0:50 | SOL perp card. Swipe right → **pending** toast → **confirmed** with the explorer link. | "See SOL moving? Swipe right to go long, left to short. That's a real position on our perps program, priced by Pyth. Confirmed in about a second." |
+| 0:50–1:15 | Tap the middle of the SOL card → trading view: candles, open interest, **holders** with live PnL, **feed** of recent trades, then **about**. | "Tap any card for the full picture: candles, open interest, who's holding this market and how they're doing, and every trade as it lands. All of it read straight from the chain." |
+| 1:15–1:35 | A price prediction: "will ETH be above $1,450 by Friday?" Tap → strike line on the candles → **yes 48¢**. | "Predictions work the same way. Will ETH be above $1,450 on Friday? The line is the strike. Tap yes, and you own shares that pay a dollar if you're right. At expiry the market settles itself from Pyth. Nobody holds an admin key." |
+| 1:35–1:55 | A football card with highlights behind the badges; then a Polymarket-mirrored question with "via polymarket", the price-gap chip, and Panta's "Powered by Panta". | "Real fixtures too, with the latest highlights and where to watch. Questions from Polymarket and Panta flow in automatically, and when another venue prices the same question differently, flick shows the gap." |
+| 1:55–2:10 | Swipe up a few times (on desktop, a trackpad swipe or ↓). | "Not interested? Swipe up. The feed ranks what you haven't seen and what moved since you last looked, so it never loops." |
+| 2:10–2:30 | Positions sheet: a perp row → **close 50%**, then set a take-profit; wallet view with QR code. | "Your positions are one tap away. Close part of one, set a take-profit or stop-loss, and the keeper executes it even when the app is closed. Your wallet has a QR code to receive, and you can export to Solflare." |
+| 2:30–2:50 | Settings themes flick by; end on the feed. Title card: **flick: swipe to trade · flick-lovat.vercel.app · github.com/devIykee/flick**. | "Five themes, real research behind every number on the card, and it's all open source. flick. Swipe to trade." |
+
+### If something goes wrong while recording
+
+- **"price is updating" toast:** the on-chain Pyth price is older than 20 s. Wait 3 seconds and swipe again; the app pushes a fresh price itself.
+- **No sports or Polymarket cards:** `/admin` → **run keeper** two or three times (one market of each kind per round).
+- **Trade failed:** check the toast. "not enough SOL for fees" means tap get funds in the wallet. Anything else: open the explorer link from the wallet's activity.

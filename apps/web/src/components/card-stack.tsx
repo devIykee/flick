@@ -18,6 +18,9 @@ import { SwipeCard, type SwipeCardHandle, type SwipeDirection } from "./swipe-ca
 const DEPTH = 3;
 const HINT_ORDER: readonly SwipeDirection[] = ["right", "left", "up"];
 const HINT_STEP_MS = 2200;
+/** Vertical wheel / trackpad travel that skips a card, and the quiet time that ends one gesture. */
+const WHEEL_SKIP_PX = 60;
+const WHEEL_IDLE_MS = 350;
 const HINT_ICONS = { right: ArrowRight, left: ArrowLeft, up: ArrowUp } as const;
 
 interface Slot {
@@ -192,15 +195,46 @@ export function CardStack({
     if (!interactive) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
-      const direction = ({ ArrowRight: "right", ArrowLeft: "left", ArrowUp: "up" } as const)[
-        e.key as "ArrowRight" | "ArrowLeft" | "ArrowUp"
+      // Up and down both mean "next" (swipe up = skip), as on TikTok's desktop feed.
+      const direction = ({ ArrowRight: "right", ArrowLeft: "left", ArrowUp: "up", ArrowDown: "up" } as const)[
+        e.key as "ArrowRight" | "ArrowLeft" | "ArrowUp" | "ArrowDown"
       ];
       if (!direction) return;
       e.preventDefault();
       top.current?.fling(direction);
     };
+    // Trackpad two-finger swipes and mouse wheels arrive as wheel events. A trackpad flick fires
+    // dozens of them (momentum), so: add up vertical delta, skip once past WHEEL_SKIP_PX, then
+    // ignore wheel input until it has been quiet for WHEEL_IDLE_MS. Sideways scrolling never
+    // trades: a long or short always needs a deliberate drag, key or button.
+    let acc = 0;
+    let locked = false;
+    let idle: ReturnType<typeof setTimeout> | undefined;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey) return; // pinch-zoom
+      e.preventDefault();
+      clearTimeout(idle);
+      idle = setTimeout(() => {
+        acc = 0;
+        locked = false;
+      }, WHEEL_IDLE_MS);
+      if (locked || Math.abs(e.deltaY) < Math.abs(e.deltaX)) return;
+      // deltaMode 1 = lines (classic mouse wheels): roughly 40 px each.
+      acc += e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
+      if (acc > WHEEL_SKIP_PX) {
+        locked = true;
+        top.current?.fling("up");
+      } else if (acc < -WHEEL_SKIP_PX) {
+        locked = true; // there is no previous card; swallow the gesture
+      }
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("wheel", onWheel);
+      clearTimeout(idle);
+    };
   }, [interactive]);
 
   const render = (slot: Slot, depth: number, isExiting: boolean) => {
@@ -236,7 +270,7 @@ export function CardStack({
           sizeUsd={sizeUsd}
           leverage={leverage}
           onSizePress={() => onOpenSize(card)}
-          onChartPress={() => onOpenMarket(card)}
+          onOpen={() => onOpenMarket(card)}
         />
       </SwipeCard>
     );

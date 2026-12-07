@@ -10,13 +10,15 @@ import { TIMEFRAMES, type Candle, type Timeframe } from "@/app/api/candles/route
 import type { MarketActivity } from "@/app/api/market/route";
 import type { TradePrefs } from "@/hooks/use-trade-prefs";
 import { ASSETS, formatUsd } from "@/lib/assets";
-import { ASSET_COLORS, ASSET_SOLID, addressGradient } from "@/lib/colors";
+import { ASSET_SOLID, addressGradient } from "@/lib/colors";
+import { assetLogo } from "@/lib/logos";
 import type { PerpCard } from "@/lib/feed-types";
 import { priceFormat } from "@/lib/format";
 import { ago, fundingLabel, usd, usdCompact } from "@/lib/trade-details";
 
 import { CandleChart } from "./candle-chart";
 import { Details } from "./details";
+import { Avatar, explorer, shortAddress as short, SideBadge, signedUsd as signed, Tabs } from "./market-bits";
 import { Pressable } from "./pressable";
 import { ScrollArea } from "./scroll-area";
 import { Sheet } from "./sheet";
@@ -27,31 +29,6 @@ const HEIGHT_FRACTION = 0.92;
 const ICON = { size: 20, strokeWidth: 1.5 } as const;
 const ACTIVITY_POLL_MS = 10_000;
 type Tab = "holders" | "feed" | "about";
-
-const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
-const explorer = (kind: "tx" | "address", id: string) => `https://explorer.solana.com/${kind}/${id}?cluster=devnet`;
-const signed = (v: number) => `${v >= 0 ? "+" : "−"}${usd(Math.abs(v))}`;
-
-/** A round avatar: an asset's brand colour, or a gradient unique to a wallet address. */
-function Monogram({ text, background, size = "size-5" }: { text: string; background: string; size?: string }) {
-  return (
-    <span
-      className={`flex ${size} shrink-0 items-center justify-center rounded-full text-label font-bold text-white uppercase`}
-      style={{ background, textShadow: "0 1px 2px rgb(0 0 0 / 0.35)" }}
-    >
-      {text}
-    </span>
-  );
-}
-
-/** "5x long" with the side's colour and its word, so it reads without colour too. */
-function SideBadge({ isLong, leverage }: { isLong: boolean; leverage: number }) {
-  return (
-    <span className={`rounded-full px-0.5 text-label font-semibold ${isLong ? "bg-long/15 text-long" : "bg-short/15 text-short"}`}>
-      {`${leverage}x ${isLong ? "long" : "short"}`}
-    </span>
-  );
-}
 
 /**
  * The full market view behind a perp card (tap the card's chart), laid out like a trading app:
@@ -172,7 +149,7 @@ export function MarketSheet({
             style={{ background: `radial-gradient(120% 100% at 0% 0%, ${ASSET_SOLID[card.symbol] ?? "#8E8E93"}38 0%, transparent 70%)` }}
           />
           <div className="relative flex shrink-0 items-center gap-1 px-2 pb-1">
-            <Monogram text={card.symbol.slice(0, 1)} background={ASSET_COLORS[card.symbol] ?? "#8E8E93"} size="size-6" />
+            <Avatar logo={assetLogo(card.symbol)} text={card.symbol.slice(0, 1)} size={48} />
             <div className="min-w-0 flex-1">
               <p className="flex items-center gap-0.5 text-title font-bold">
                 {card.symbol}
@@ -230,20 +207,12 @@ export function MarketSheet({
                 </Pressable>
               </div>
 
-              <div role="tablist" className="flex border-b border-border px-2">
-                {(["holders", "feed", "about"] as Tab[]).map((k) => (
-                  <button
-                    key={k}
-                    role="tab"
-                    type="button"
-                    aria-selected={tab === k}
-                    onClick={() => setTab(k)}
-                    className={`-mb-px h-5 flex-1 border-b-2 text-body font-medium ${tab === k ? "border-accent text-text" : "border-transparent text-muted"}`}
-                  >
-                    {k === "holders" && activity ? `holders (${holders.length})` : k}
-                  </button>
-                ))}
-              </div>
+              <Tabs
+                tabs={["holders", "feed", "about"] as const}
+                value={tab}
+                onChange={setTab}
+                label={(k) => (k === "holders" && activity ? `holders (${holders.length})` : k)}
+              />
 
               <div role="tabpanel" className="px-2">
                 {tab !== "about" && !activity && (
@@ -263,11 +232,11 @@ export function MarketSheet({
                         return (
                           <li key={h.owner}>
                             <a href={explorer("address", h.owner)} target="_blank" rel="noreferrer" className="flex items-center gap-1 py-1">
-                              <Monogram text={h.owner.slice(0, 2)} background={addressGradient(h.owner)} />
+                              <Avatar text={h.owner.slice(0, 2)} background={addressGradient(h.owner)} />
                               <span className="min-w-0 flex-1">
                                 <span className="flex items-center gap-0.5 text-body font-medium">
                                   {h.owner === me ? "you" : short(h.owner)}
-                                  <SideBadge isLong={h.isLong} leverage={h.leverage} />
+                                  <SideBadge up={h.isLong}>{`${h.leverage}x ${h.isLong ? "long" : "short"}`}</SideBadge>
                                 </span>
                                 <span className="block text-label text-muted tabular-nums">{`avg. entry ${formatUsd(h.entryUsd)}`}</span>
                               </span>
@@ -292,12 +261,12 @@ export function MarketSheet({
                       {activity.trades.map((t) => (
                         <li key={t.signature}>
                           <a href={explorer("tx", t.signature)} target="_blank" rel="noreferrer" className="flex items-center gap-1 py-1">
-                            <Monogram text={t.trader.slice(0, 2)} background={addressGradient(t.trader)} />
+                            <Avatar text={t.trader.slice(0, 2)} background={addressGradient(t.trader)} />
                             <span className="min-w-0 flex-1">
                               <span className="flex flex-wrap items-center gap-0.5 text-body">
                                 <span className="font-medium">{t.trader === me ? "you" : short(t.trader)}</span>
                                 <span className="text-muted">{t.action}</span>
-                                {t.isLong !== null && t.leverage !== null && <SideBadge isLong={t.isLong} leverage={t.leverage} />}
+                                {t.isLong !== null && t.leverage !== null && <SideBadge up={t.isLong}>{`${t.leverage}x ${t.isLong ? "long" : "short"}`}</SideBadge>}
                               </span>
                               <span className="block text-label text-muted">{t.time ? ago(t.time) : "just now"}</span>
                             </span>

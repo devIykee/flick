@@ -28,6 +28,10 @@ The Solana "Perps and Prediction Markets" hackathon (submissions close Tue 8 Dec
 | Candles in the market view, fallback sparklines | Coinbase public candles (no key) | `/api/candles`, `/api/feed` | Display only; execution uses Pyth |
 | Phoenix mark price | Phoenix API | `/api/phoenix` | Market view and perp cards |
 
+## Logos
+
+The coin logos (SOL, BTC, ETH, PYTH, DOGE, XRP, HYPE, USDC) come from CoinGecko's public API. The venue icons (Polymarket, Phoenix, World, Panta) come from each venue's own site. All are bundled in `apps/web/public/logos/` and used only to identify the asset or venue next to its own data. Panta's mark appears with the exact words "Powered by Panta", as its terms require.
+
 ## Fees on flick's markets
 
 - Perps: the 0.10% fee stays in the pool (80% to LPs, 20% to insurance); the program has no withdrawal instruction, so no wallet can take it out.

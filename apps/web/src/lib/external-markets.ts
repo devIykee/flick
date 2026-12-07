@@ -54,6 +54,8 @@ export interface ExternalMarket {
   closed: boolean;
   /** Set once the source has settled it. */
   winner: "yes" | "no" | null;
+  /** Polymarket's CLOB token id for YES, for its price history (`/api/history`); null for Panta. */
+  historyToken: string | null;
 }
 
 interface GammaMarket {
@@ -68,6 +70,17 @@ interface GammaMarket {
   active?: boolean;
   volume24hr?: number;
   events?: { slug: string }[];
+  /** JSON array string: [YES token id, NO token id]. */
+  clobTokenIds?: string;
+}
+
+function firstToken(ids: string | undefined): string | null {
+  try {
+    const first = (JSON.parse(ids ?? "[]") as string[])[0];
+    return first && /^\d+$/.test(first) ? first : null;
+  } catch {
+    return null;
+  }
 }
 
 function parse(m: GammaMarket, category: string, eventSlug?: string): ExternalMarket | null {
@@ -95,6 +108,7 @@ function parse(m: GammaMarket, category: string, eventSlug?: string): ExternalMa
     url: `https://polymarket.com/event/${eventSlug ?? m.events?.[0]?.slug ?? m.slug}`,
     closed,
     winner: closed && (yes === 1 || yes === 0) ? (yes === 1 ? "yes" : "no") : null,
+    historyToken: firstToken(m.clobTokenIds),
   };
 }
 
@@ -213,6 +227,7 @@ function fromPanta(m: PantaMarket, winner: "yes" | "no" | null): ExternalMarket 
     url: "https://panta.market",
     closed,
     winner,
+    historyToken: null,
   };
 }
 

@@ -167,8 +167,9 @@
   --color-border: #223429;
   --color-text: #eef5ef;
   --color-muted: #93a89a;
-  --color-long: #4ade80;
-  --color-short: #f87171;
+  --color-long: #86efac;
+  --color-short: #fecaca;
+  --color-accent: #c7d7fe;
   --color-accent: #f6e27f;
   --color-on-accent: #1a1606;
   --color-grabber: #33493b;
@@ -246,4 +247,23 @@
   button {
     cursor: pointer;
   }
+}
+
+/*
+ * Cards with a full-bleed image or artwork (every feed card): light text in every theme, over a
+ * black scrim of at least 65%. Blended in sRGB, 65% black over a pure white pixel leaves 0.35
+ * (relative luminance ≈ 0.10), so even there #ffffff text is 7.0:1, #dadade 5.0:1, long #86efac
+ * 5.0:1, short #fecaca 4.8:1 and accent #c7d7fe 4.9:1 (WCAG 2.2 SC 1.4.3 asks 4.5:1). Real photos
+ * are darker than white, so actual contrast is higher. See design-notes §3.10.
+ */
+.media-card {
+  --color-text: #ffffff;
+  --color-muted: #dadade;
+  --color-border: rgb(255 255 255 / 0.22);
+  --color-long: #86efac;
+  --color-short: #fecaca;
+  --color-accent: #c7d7fe;
+  --color-surface: rgb(0 0 0 / 0.35);
+  color: var(--color-text);
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.45);
 }

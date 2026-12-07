@@ -5,7 +5,8 @@ import NumberFlow, { type Format } from "@number-flow/react";
 import Image from "next/image";
 import { useEffect, useState } from "react";
 
-import { formatUsd } from "@/lib/assets";
+import { ASSETS, formatUsd } from "@/lib/assets";
+import { assetLogo, VENUE_LOGOS } from "@/lib/logos";
 import type { SinceSeen } from "@/lib/feed-order";
 import type { ExternalInfo, FeedCard as FeedCardData } from "@/lib/feed-types";
 import type { VenueQuote } from "@/lib/venues";
@@ -13,7 +14,8 @@ import { priceFormat, sizeLabel } from "@/lib/format";
 import type { PositionItem } from "@/lib/prediction-positions";
 
 import { BigNumber } from "./big-number";
-import { EventMedia, WatchLine } from "./event-media";
+import { CardBackdrop } from "./card-backdrop";
+import { Matchup, WatchLine } from "./event-media";
 import { Pressable } from "./pressable";
 import { SentimentBar } from "./sentiment-bar";
 import { Sparkline } from "./sparkline";
@@ -30,23 +32,47 @@ const MOVING = 0.05;
 /** Hours left that earn the "closing soon" chip. */
 const CLOSING_SOON_H = 3;
 
-/** "polymarket 62% · world 60%": other venues' prices for the same question. */
-function venueLine(venues: readonly VenueQuote[]): string {
-  return venues.map((v) => `${v.venue} ${Math.round(v.yes * 100)}%`).join(" · ");
+/** `62%`, with `<1%` / `>99%` at the ends so a long shot never reads as impossible. */
+function chance(p: number): string {
+  if (p > 0 && p < 0.01) return "<1%";
+  if (p < 1 && p > 0.99) return ">99%";
+  return `${Math.round(p * 100)}%`;
 }
 
-/** The source's picture for a real-world question, under a scrim, with where it comes from. */
-function ExternalMedia({ external }: { external: ExternalInfo }) {
+/** "polymarket 62% · world 60%": other venues' prices for the same question. */
+function venueLine(venues: readonly VenueQuote[]): string {
+  return venues.map((v) => `${v.venue} ${chance(v.yes)}`).join(" · ");
+}
+
+/** Where a mirrored question comes from, with the venue's logo ("Powered by Panta" per Panta's terms). */
+function SourceCredit({ external }: { external: ExternalInfo }) {
   return (
-    <div className="relative h-21 min-h-10 w-full shrink overflow-hidden rounded-[16px] border border-border bg-bg">
-      {external.image && <Image src={external.image} alt="" fill sizes="400px" className="object-cover opacity-80" unoptimized />}
-      <div className="absolute inset-0 bg-scrim/35" aria-hidden />
-      <span className="absolute bottom-1 left-1 rounded-full bg-scrim/60 px-1 text-label font-medium text-on-media">
-        {/* Panta's terms require exactly "Powered by Panta" next to its data. */}
-        {external.source === "panta" ? "Powered by Panta" : `via ${external.source}`}
-      </span>
-    </div>
+    <span className="flex h-2.5 items-center gap-0.5 text-label font-medium text-muted">
+      <Image src={VENUE_LOGOS[external.source] ?? ""} alt="" width={16} height={16} className="size-2 rounded-[4px] bg-white/90 object-contain" />
+      {external.source === "panta" ? "Powered by Panta" : `via ${external.source}`}
+    </span>
   );
+}
+
+/**
+ * Calls `onTap` for a tap (under 8 px of movement and 350 ms) and nothing for a drag, so the
+ * middle of a card opens the trading view without stealing swipes. The card captures the
+ * pointer, so the release is read on window.
+ */
+function tapHandler(onTap: (() => void) | undefined) {
+  return (e: React.PointerEvent) => {
+    if (!onTap) return;
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    const t0 = performance.now();
+    window.addEventListener(
+      "pointerup",
+      (up) => {
+        if (Math.hypot(up.clientX - x0, up.clientY - y0) < 8 && performance.now() - t0 < 350) onTap();
+      },
+      { once: true }
+    );
+  };
 }
 
 /** Re-renders every second while mounted, for countdowns. */
@@ -143,7 +169,7 @@ export function FeedCard({
   since,
   position,
   active = false,
-  onChartPress,
+  onOpen,
   sizeUsd,
   leverage,
   onSizePress,
@@ -159,8 +185,8 @@ export function FeedCard({
   position?: PositionItem;
   /** Top card: plays its highlights. */
   active?: boolean;
-  /** Tap on a perp's chart: opens the full market view. */
-  onChartPress?: () => void;
+  /** Tap in the middle of the card: opens its trading view. */
+  onOpen?: () => void;
   sizeUsd: number;
   leverage: number;
   /** Opens the size sheet. */
@@ -192,7 +218,9 @@ export function FeedCard({
   const range = isPerp && card.sparkline.length > 1 ? [...card.sparkline, ...(live > 0 && !paused ? [live] : [])] : [];
 
   return (
-    <article className="flex h-full flex-col overflow-hidden rounded-card border border-border bg-surface p-3">
+    <article className="media-card relative isolate h-full overflow-hidden rounded-card border border-border">
+      <CardBackdrop card={card} active={active} />
+      <div className="relative flex h-full flex-col p-3">
       <div className="flex h-3 items-center justify-between gap-1">
         <div className="flex min-w-0 items-center gap-0.5 overflow-hidden">
           {chips.map((c) => (
@@ -207,11 +235,22 @@ export function FeedCard({
           </span>
         ) : null}
       </div>
-      <h2 className="mt-2 text-title font-semibold text-balance">{isPerp ? card.symbol : card.question}</h2>
+      {isPerp ? (
+        <div className="mt-2 flex items-center gap-1">
+          {assetLogo(card.symbol) && (
+            <Image src={assetLogo(card.symbol)!} alt="" width={32} height={32} className="size-4 rounded-full" />
+          )}
+          <h2 className="text-title font-semibold">{card.symbol}</h2>
+          <span className="text-body text-muted">{ASSETS[card.symbol].name}</span>
+        </div>
+      ) : (
+        <h2 className="mt-2 text-title font-semibold text-balance">{card.question}</h2>
+      )}
+      {external && <SourceCredit external={external} />}
 
       {event ? (
-        <div className="flex min-h-0 flex-1 flex-col justify-center gap-1 py-2">
-          <EventMedia event={event} active={active} />
+        <div className="flex min-h-0 flex-1 flex-col justify-center gap-1 py-2" onPointerDown={tapHandler(onOpen)}>
+          <Matchup event={event} />
           <BigNumber value={yes} format={PERCENT_0} paused={false} />
           <p className="h-2.5 truncate text-body text-muted tabular-nums">
             {`${event.home} to win`}
@@ -225,8 +264,7 @@ export function FeedCard({
           </div>
         </div>
       ) : external ? (
-        <div className="flex min-h-0 flex-1 flex-col justify-center gap-1 py-2">
-          <ExternalMedia external={external} />
+        <div className="flex min-h-0 flex-1 flex-col justify-end gap-1 py-2" onPointerDown={tapHandler(onOpen)}>
           <BigNumber value={yes} format={PERCENT_0} paused={false} />
           <p className="h-2.5 truncate text-body text-muted tabular-nums">{venues.length > 0 ? venueLine(venues) : "chance of yes"}</p>
           <p className="h-2.5 truncate text-body text-muted tabular-nums">
@@ -234,7 +272,7 @@ export function FeedCard({
           </p>
         </div>
       ) : (
-      <div className="flex min-h-0 flex-1 flex-col justify-center py-3">
+      <div className="flex min-h-0 flex-1 flex-col justify-center py-3" onPointerDown={tapHandler(onOpen)}>
         {isPerp ? (
           <BigNumber value={live} format={priceFormat(card.open24hUsd ?? live)} paused={paused} />
         ) : (
@@ -264,21 +302,6 @@ export function FeedCard({
           // Up to 120px, shrinking to 48px when the card is short (desktop, small phones), so the
           // footer never spills out of the card.
           className="mt-3 flex h-15 min-h-6 shrink"
-          // A tap (not a drag) on a perp's chart opens the market view. The card captures the
-          // pointer, so the release is read on window; any real movement stays a swipe.
-          onPointerDown={(e) => {
-            if (!isPerp || !onChartPress) return;
-            const x0 = e.clientX;
-            const y0 = e.clientY;
-            const t0 = performance.now();
-            window.addEventListener(
-              "pointerup",
-              (up) => {
-                if (Math.hypot(up.clientX - x0, up.clientY - y0) < 8 && performance.now() - t0 < 350) onChartPress();
-              },
-              { once: true }
-            );
-          }}
         >
           <Sparkline points={range.length > 0 ? range : card.sparkline} reference={strike} />
         </div>
@@ -305,6 +328,7 @@ export function FeedCard({
         >
           {sizeLabel(sizeUsd, isPerp ? leverage : null)}
         </Pressable>
+      </div>
       </div>
     </article>
   );

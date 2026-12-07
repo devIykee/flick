@@ -2,7 +2,15 @@ import "server-only";
 
 import { createHash } from "node:crypto";
 
-import { DEFAULT_FLICK_PERPS_PROGRAM_ID, USDC_PRECISION, getMarketPda } from "@flick/sdk";
+import {
+  createReadOnlyPmAmmClient,
+  DEFAULT_FLICK_PERPS_PROGRAM_ID,
+  DEVNET_USDC_MINT,
+  getMarketPda,
+  PM_AMM_PROGRAM_ID,
+  USDC_PRECISION,
+} from "@flick/sdk";
+import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { type ParsedTransactionWithMeta, PublicKey } from "@solana/web3.js";
 import bs58 from "bs58";
 
@@ -121,3 +129,113 @@ export async function marketTrades(marketId: number): Promise<MarketTrade[]> {
   }
   return sigs.map((s) => decoded.get(s.signature)).filter((t): t is MarketTrade => Boolean(t));
 }
+
+// ---------------------------------------------------------------- Prediction markets
+
+/** One wallet's outcome tokens in a pm-AMM market (1 share pays $1 if its side wins). */
+export interface PredictionHolder {
+  owner: string;
+  side: "yes" | "no";
+  shares: number;
+}
+
+/** One trade on a pm-AMM market, read from the transaction's token balance changes. */
+export interface PredictionTrade {
+  signature: string;
+  time: number | null;
+  trader: string;
+  action: "bought" | "sold";
+  side: "yes" | "no";
+  shares: number;
+  /** USDC the trader paid (bought) or received (sold), when the transaction shows it. */
+  usd: number | null;
+}
+
+/** SPL token account: mint at 0, owner at 32, amount (u64 LE) at 64. */
+const TOKEN_ACCOUNT_SIZE = 165;
+const SHARE_PRECISION = 1_000_000;
+const predictionDecoded = new Map<string, PredictionTrade | null>();
+
+async function outcomeHolders(mint: PublicKey, side: "yes" | "no"): Promise<PredictionHolder[]> {
+  const accounts = await getConnection().getProgramAccounts(TOKEN_PROGRAM_ID, {
+    filters: [{ dataSize: TOKEN_ACCOUNT_SIZE }, { memcmp: { offset: 0, bytes: mint.toBase58() } }],
+    dataSlice: { offset: 32, length: 40 },
+  });
+  return accounts
+    .map(({ account: { data } }) => ({
+      owner: new PublicKey(data.subarray(0, 32)).toBase58(),
+      side,
+      shares: Number(data.readBigUInt64LE(32)) / SHARE_PRECISION,
+    }))
+    .filter((h) => h.shares > 0);
+}
+
+function decodeSwap(
+  signature: string,
+  time: number | null,
+  tx: ParsedTransactionWithMeta,
+  mints: { yes: string; no: string; usdc: string },
+  market: string
+): PredictionTrade | null {
+  const pre = tx.meta?.preTokenBalances ?? [];
+  const post = tx.meta?.postTokenBalances ?? [];
+  const delta = (mint: string, owner: string) => {
+    const amount = (list: typeof pre) =>
+      list.filter((b) => b.mint === mint && b.owner === owner).reduce((s, b) => s + Number(b.uiTokenAmount.amount), 0);
+    return (amount(post) - amount(pre)) / SHARE_PRECISION;
+  };
+  // The trader is the wallet whose YES or NO balance moved; the market's own vaults are skipped.
+  const owners = [...new Set([...pre, ...post].map((b) => b.owner).filter((o): o is string => Boolean(o) && o !== market))];
+  for (const owner of owners) {
+    for (const side of ["yes", "no"] as const) {
+      const d = delta(mints[side], owner);
+      if (Math.abs(d) < 1e-9) continue;
+      const usd = delta(mints.usdc, owner);
+      return {
+        signature,
+        time,
+        trader: owner,
+        action: d > 0 ? "bought" : "sold",
+        side,
+        shares: Math.abs(d),
+        usd: Math.abs(usd) > 1e-9 ? Math.abs(usd) : null,
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * Holders (largest first) and the last 20 trades of a pm-AMM market. Holders come from the YES
+ * and NO token accounts; trades from the market's transactions, decoded once each by the change
+ * in the trader's YES / NO and USDC balances (at most 8 new reads per call, as for perps).
+ */
+export async function predictionActivity(marketPda: PublicKey): Promise<{ holders: PredictionHolder[]; trades: PredictionTrade[] } | null> {
+  const connection = getConnection();
+  pmClient ??= createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM_ID, DEVNET_USDC_MINT);
+  const m = await (await pmClient).fetchMarket(marketPda).catch(() => null);
+  if (!m) return null;
+  const mints = { yes: m.yesMint.toBase58(), no: m.noMint.toBase58(), usdc: DEVNET_USDC_MINT.toBase58() };
+  const [yesHolders, noHolders, sigs] = await Promise.all([
+    outcomeHolders(m.yesMint, "yes").catch(() => []),
+    outcomeHolders(m.noMint, "no").catch(() => []),
+    connection.getSignaturesForAddress(marketPda, { limit: TRADE_LIMIT }).catch(() => []),
+  ]);
+  let reads = 0;
+  for (const s of sigs) {
+    if (s.err !== null || predictionDecoded.has(s.signature) || reads >= MAX_NEW_READS) continue;
+    reads++;
+    const tx = await connection
+      .getParsedTransaction(s.signature, { maxSupportedTransactionVersion: 0, commitment: "confirmed" })
+      .catch(() => undefined);
+    if (tx === undefined) break;
+    if (tx) predictionDecoded.set(s.signature, decodeSwap(s.signature, s.blockTime ?? null, tx, mints, marketPda.toBase58()));
+  }
+  return {
+    holders: [...yesHolders, ...noHolders].sort((a, b) => b.shares - a.shares),
+    trades: sigs.map((s) => predictionDecoded.get(s.signature)).filter((t): t is PredictionTrade => Boolean(t)),
+  };
+}
+
+type PmClient = ReturnType<typeof createReadOnlyPmAmmClient>;
+let pmClient: PmClient | undefined;

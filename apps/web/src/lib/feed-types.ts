@@ -80,6 +80,8 @@ export interface ExternalInfo {
   sourceYes: number | null;
   image: string | null;
   url: string;
+  /** Polymarket CLOB token id for the source's YES price history, when the source has one. */
+  historyToken: string | null;
 }
 
 /** A binary prediction card backed by a live `$PREDICT` pm-AMM market. */

@@ -120,7 +120,7 @@ Taken with Playwright at `390x844`, `deviceScaleFactor: 2`. Each has a `-grey` t
 | Settings list (grouped, current values) | [24](screenshots/24-settings.png) | [24-grey](screenshots/24-settings-grey.png) |
 | Admin panel, desktop | [25](screenshots/25-admin.png) | — |
 | Admin panel, phone | [26](screenshots/26-admin-mobile.png) | — |
-| The five themes on a card | [27](screenshots/27-themes-cards.png) | — |
+| The five themes around full-card imagery (cards keep light-on-image text in every theme) | [27](screenshots/27-themes-cards.png) | — |
 | The five themes in settings | [28](screenshots/28-themes-settings.png) | — |
 | Sports card (badges over highlights, where to watch) | [29](screenshots/29-sports-card.png) | [29-grey](screenshots/29-sports-card-grey.png) |
 | Prediction card: price vs strike, strike line, countdown | [30](screenshots/30-prediction-strike.png) | [30-grey](screenshots/30-prediction-strike-grey.png) |
@@ -128,6 +128,8 @@ Taken with Playwright at `390x844`, `deviceScaleFactor: 2`. Each has a `-grey` t
 | Market view: header, chart with axes, holders tab (on-chain positions) | [32](screenshots/32-market-view.png) | [32-grey](screenshots/32-market-view-grey.png) |
 | Market view, feed tab (recent trades on chain) | [35](screenshots/35-market-feed.png) | [35-grey](screenshots/35-market-feed-grey.png) |
 | Market view, about tab, line chart | [36](screenshots/36-market-about-line.png) | [36-grey](screenshots/36-market-about-line-grey.png) |
+| Prediction trading view: strike on the coin's candles, holders (a real $5 YES buy) | [37](screenshots/37-prediction-view.png) | — |
+| Prediction trading view, feed tab ("you bought 10.17 yes · $5.00") | [38](screenshots/38-prediction-feed.png) | — |
 | Desktop, 1837x904 | [33](screenshots/33-desktop-short.png) | [33-grey](screenshots/33-desktop-short-grey.png) |
 | Desktop, 1366x640 (card shrinks its chart, footer stays inside) | [34](screenshots/34-desktop-very-short.png) | [34-grey](screenshots/34-desktop-very-short-grey.png) |
 
@@ -270,6 +272,9 @@ The owner asked for less abstraction: every number behind a trade should be one 
   - **about:** the market's numbers and Phoenix's price and link.
 
   Short / long stay at the bottom. Addresses appear as neutral monograms; there are no avatars or invented usernames. "Following" from fomo is left out because flick has no social graph. The candle colours are long / short, and rising candles are hollow so direction survives greyscale (WCAG 1.4.1).
+- **Full-card imagery (owner's request, 2026-12-07):** every card shows a picture edge to edge, with its text on top. Perps and price predictions show the coin's real logo, large and off-centre, on its brand colour. Sports cards show the match highlights, muted and looped, with both badges in the middle. Mirrored questions show the source's own photo, credited "via polymarket" or "Powered by Panta" with the venue's logo. A scrim of at least 65% black keeps every line at 4.5:1 or better (design-notes §3.10). This supersedes the spec's plain card surface for the feed; the layout, swipe physics and line heights are unchanged.
+- **Tap the middle of any card** for its trading view: perps as before, predictions in a new view with the market's logo and question, the YES chance, yes / no prices, liquidity, a chart (the coin's candles with the strike, Polymarket's price history, or flick vs other venues), holders, feed, about, and no / yes buttons at the default size. Swipes and long presses are unaffected.
+- **Desktop:** ↓ and ↑ skip like a swipe up, as on TikTok's web feed, and so does a two-finger trackpad swipe or a mouse wheel (one card per gesture). ← / → still trade.
 - **Colour behind the feed (owner's request):**
   - **Market view:** the asset's brand colour as a monogram and a soft glow behind the header, a tinted leverage badge, tinted "5x long" / "5x short" badges, and a gradient avatar per wallet in holders and feed.
   - **Positions:** each row gets the same monogram.
