@@ -200,14 +200,23 @@ async function panta<T>(path: string, revalidate: number): Promise<T | null> {
 
 /** Category slugs from `GET /categories/` (shape not documented: strings or objects). */
 async function pantaCategories(): Promise<string[]> {
+  // Live API (2026-12-07) answers `{ categories: [...] }`; older docs suggest a bare list or
+  // `{ items }`. Each entry may be a string or an object naming the category.
   const body = await panta<unknown>("/categories/", 3600);
-  if (body !== null && !Array.isArray(body) && !Array.isArray((body as { items?: unknown }).items)) {
-    console.warn(`panta categories: unexpected shape, keys ${Object.keys(body as object).join(",")}`);
+  const wrapped = body as { categories?: unknown[]; items?: unknown[] } | null;
+  const list: unknown[] = Array.isArray(body) ? body : (wrapped?.categories ?? wrapped?.items ?? []);
+  const names = list
+    .map((c) => {
+      if (typeof c === "string") return c;
+      const o = (c ?? {}) as Record<string, unknown>;
+      return [o.slug, o.key, o.id, o.value, o.category, o.name].find((v): v is string => typeof v === "string" && v.length > 0);
+    })
+    .filter((c): c is string => typeof c === "string");
+  if (body !== null && names.length === 0) {
+    const sample = list[0];
+    console.warn(`panta categories: none parsed; body keys ${Object.keys(body as object).join(",")}; first entry ${sample && typeof sample === "object" ? Object.keys(sample).join(",") : typeof sample}`);
   }
-  const list = Array.isArray(body) ? body : ((body as { items?: unknown[] } | null)?.items ?? []);
-  return list
-    .map((c) => (typeof c === "string" ? c : ((c as { slug?: string; id?: string; name?: string }).slug ?? (c as { id?: string }).id ?? (c as { name?: string }).name)))
-    .filter((c): c is string => typeof c === "string" && c.length > 0);
+  return names;
 }
 
 /** Every catalog row in one phase, up to three pages of 50. */
