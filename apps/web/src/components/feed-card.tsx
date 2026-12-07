@@ -207,18 +207,30 @@ export function FeedCard({
       : "neutral";
 
   const firstVenue = venues[0];
+  const isMedium = settings.theme === "medium";
 
   return (
     <article className="card-rim relative isolate h-full overflow-hidden rounded-card bg-surface text-text">
-      {!event && !external && <CardAmbient symbol={card.symbol} />}
+      {!event && !external && !isMedium && <CardAmbient symbol={card.symbol} />}
 
       <div className="relative flex h-full flex-col justify-between p-2.5">
         {/* 1 & 2. Quiet Top Row + Clean Header */}
         <div onPointerDown={tapHandler(onOpen)}>
-          <div className="flex items-center justify-between gap-1">
-            <span className="inline-flex h-[24px] items-center rounded-full bg-fill px-1.25 text-[11px] font-semibold tracking-[0.04em] text-muted uppercase">
-              {category}
-            </span>
+          <div
+            className={`flex items-center justify-between gap-1 ${
+              isMedium ? "border-b border-border pb-1.25" : ""
+            }`}
+          >
+            {isMedium ? (
+              <span className="inline-flex items-center gap-[7px] text-[12px] font-semibold tracking-[-0.005em] text-muted">
+                <span className="size-[6px] rounded-full bg-long" aria-hidden />
+                <span>{category}</span>
+              </span>
+            ) : (
+              <span className="inline-flex h-[24px] items-center rounded-full bg-fill px-1.25 text-[11px] font-semibold tracking-[0.04em] text-muted uppercase">
+                {category}
+              </span>
+            )}
             {position ? (
               <PositionTag card={card} position={position} live={live} />
             ) : secsLeft !== null ? (
@@ -236,23 +248,33 @@ export function FeedCard({
             <div className="mt-2 flex items-center justify-between gap-1">
               <div className="flex min-w-0 items-center gap-1.5">
                 {assetLogo(card.symbol) && (
-                  <span className="flex size-[38px] shrink-0 items-center justify-center rounded-full bg-fill p-[3px] ring-1 ring-border">
+                  <span
+                    className={`flex size-[38px] shrink-0 items-center justify-center rounded-full p-[3px] ${
+                      isMedium ? "border border-border bg-bg" : "bg-fill ring-1 ring-border"
+                    }`}
+                  >
                     <Image src={assetLogo(card.symbol)!} alt="" width={32} height={32} className="size-[32px] rounded-full" />
                   </span>
                 )}
                 <div className="min-w-0">
-                  <h2 className="text-[22px] leading-[24px] font-bold tracking-[-0.025em] text-text">{card.symbol}</h2>
+                  <h2 className="text-[22px] leading-[24px] font-bold tracking-[-0.03em] text-text">{card.symbol}</h2>
                   <p className="text-[13px] font-medium text-muted">{ASSETS[card.symbol].name}</p>
                 </div>
               </div>
-              {onOpen && <ChevronRight size={18} strokeWidth={2} className="shrink-0 text-muted/60" aria-hidden />}
+              {onOpen && <ChevronRight size={18} strokeWidth={1.8} className="shrink-0 text-muted/65" aria-hidden />}
             </div>
           ) : (
             <div className="mt-1.75 flex items-start justify-between gap-1">
-              <h2 className="text-[21px] leading-[26px] font-bold tracking-[-0.025em] text-balance text-text">
+              <h2
+                className={`font-bold text-balance text-text ${
+                  isMedium
+                    ? "text-[23px] leading-[29px] tracking-[-0.03em]"
+                    : "text-[21px] leading-[26px] tracking-[-0.025em]"
+                }`}
+              >
                 {card.question}
               </h2>
-              {onOpen && <ChevronRight size={18} strokeWidth={2} className="mt-0.5 shrink-0 text-muted/60" aria-hidden />}
+              {onOpen && <ChevronRight size={18} strokeWidth={1.8} className="mt-0.5 shrink-0 text-muted/65" aria-hidden />}
             </div>
           )}
         </div>
@@ -327,16 +349,18 @@ export function FeedCard({
         )}
 
         {/* 5. Calm Footer: Crowd Bar + Single Size Control */}
-        <div className="flex flex-col gap-1.5">
+        <div className={`flex flex-col gap-1.5 ${isMedium ? "border-t border-border pt-1.5" : ""}`}>
           <SentimentBar pct={card.sentimentPct} kind={card.kind} blind={settings.blindMode} />
           <Pressable
             aria-label="change trade size and leverage"
-            className="flex h-[42px] w-full items-center justify-center gap-0.75 rounded-full bg-fill text-[14px] font-semibold text-text"
+            className={`flex h-[42px] w-full items-center justify-center gap-0.75 rounded-full text-[14px] font-semibold text-text ${
+              isMedium ? "border border-border bg-transparent hover:bg-fill" : "bg-fill"
+            }`}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={onSizePress}
           >
             <span className="tabular-nums">{sizeLabel(sizeUsd, isPerp ? leverage : null)}</span>
-            <ChevronDown size={15} strokeWidth={2.2} className="text-muted" aria-hidden />
+            <ChevronDown size={15} strokeWidth={2} className="text-muted" aria-hidden />
           </Pressable>
         </div>
       </div>

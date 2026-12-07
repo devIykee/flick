@@ -4,6 +4,7 @@
  */
 export const THEMES = {
   night: { label: "night", bg: "#000000", surface: "#141416", accent: "#8fb5ff", text: "#f5f5f7" },
+  medium: { label: "medium", bg: "#faf9f6", surface: "#ffffff", accent: "#1a8917", text: "#191919" },
   sky: { label: "sky", bg: "#dbeeff", surface: "#ffffff", accent: "#007aff", text: "#15223b" },
   butter: { label: "butter", bg: "#fff3c4", surface: "#fffdf5", accent: "#e56a1c", text: "#241c0d" },
   paper: { label: "paper", bg: "#f2f2f7", surface: "#ffffff", accent: "#007aff", text: "#111113" },

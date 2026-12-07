@@ -116,6 +116,38 @@
   color-scheme: dark;
 }
 
+:root[data-theme="medium"] {
+  --color-bg: #faf9f6;
+  --color-surface: #ffffff;
+  --color-surface-2: #f5f4f0;
+  --color-fill: rgb(25 25 25 / 0.05);
+  --color-border: #e6e6e6;
+  --color-text: #191919;
+  --color-muted: #6b6b6b;
+  --color-long: #1a8917;
+  --color-short: #c94a4a;
+  --color-accent: #1a8917;
+  --color-on-accent: #ffffff;
+  --color-grabber: rgb(25 25 25 / 0.16);
+  --color-scrim: #191919;
+  --radius-card: 22px;
+  --radius-sheet: 26px;
+  --material-rgb: 255 255 255;
+  --glass-rgb: 255 255 255;
+  --specular: rgb(255 255 255 / 0.95);
+  --specular-soft: #e6e6e6;
+  --elev-shadow: 0 2px 14px rgb(0 0 0 / 0.045), 0 1px 2px rgb(0 0 0 / 0.04);
+  color-scheme: light;
+}
+
+:root[data-theme="medium"] .glass-pill {
+  background-color: #ffffff;
+  border: 1px solid #e6e6e6;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.04);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 :root[data-theme="sky"] {
   --color-bg: #dbeeff;
   --color-surface: #ffffff;

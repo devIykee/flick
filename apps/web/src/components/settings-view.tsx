@@ -229,9 +229,9 @@ export function SettingsView({
           <>
             <SettingRow
               title="Color Theme"
-              description="Night is the default. Light themes read cleanly in daylight; every palette meets WCAG AA contrast."
+              description="Try Medium for crisp editorial cards, or Night for OLED dark. Every theme meets WCAG AA contrast."
             >
-              <div className="flex gap-0.75">
+              <div className="grid grid-cols-3 gap-1">
                 {(Object.keys(THEMES) as ThemeName[]).map((name) => (
                   <ThemeSwatch
                     key={name}
