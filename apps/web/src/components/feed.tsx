@@ -10,6 +10,8 @@ import { useFlickWallet } from "@/components/WalletProvider";
 import { useFeed } from "@/hooks/use-feed";
 import { useLivePrices } from "@/hooks/use-live-prices";
 import { useOracleRefresh } from "@/hooks/use-oracle-refresh";
+import { usePhoenixMarks } from "@/hooks/use-phoenix";
+import { useSpotPrices } from "@/hooks/use-spot-prices";
 import { usePositions } from "@/hooks/use-positions";
 import { useTrader } from "@/hooks/use-trader";
 import { useTriggerOrders } from "@/hooks/use-trigger-orders";
@@ -38,15 +40,20 @@ const MIN_SOL_FOR_FEES = 0.002;
 export function Feed({
   tutorial,
   onTutorialDone,
+  onReplayTutorial,
 }: {
   /** Show the gesture tutorial on the first card. */
   tutorial: boolean;
   onTutorialDone: () => void;
+  /** Settings → replay tutorial. */
+  onReplayTutorial: () => void;
 }) {
   const feed = useFeed();
   const cards = feed?.cards ?? null;
   const prices = useLivePrices();
   useOracleRefresh(prices);
+  const spot = useSpotPrices();
+  const phoenix = usePhoenixMarks();
   const [prefs, setPrefs] = useTradePrefs();
   const [sheet, setSheet] = useState<OpenSheet>(null);
   // The size sheet keeps showing its card while it animates closed.
@@ -129,6 +136,9 @@ export function Feed({
             <CardStack
               cards={cards}
               prices={prices}
+              spot={spot}
+              phoenix={phoenix}
+              positions={positions}
               sizeUsd={prefs.sizeUsd}
               leverage={prefs.leverage}
               onOpenSize={openSize}
@@ -169,6 +179,10 @@ export function Feed({
         upgraded={triggerOrders.upgraded}
         onDecrease={trader.decrease}
         onSetTriggers={trader.setTriggers}
+        cards={cards ?? []}
+        prefs={prefs}
+        onPrefs={setPrefs}
+        onReplayTutorial={onReplayTutorial}
       />
     </>
   );

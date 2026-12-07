@@ -1,5 +1,7 @@
 import type { PYTH_PRICE_ACCOUNTS } from "@flick/sdk";
 
+import type { AssetSymbol } from "./assets";
+
 /** Assets with a sponsored on-chain Pyth price account in the SDK. */
 export type MarketSymbol = keyof typeof PYTH_PRICE_ACCOUNTS;
 
@@ -14,6 +16,26 @@ interface CardBase {
   sentimentPct: number | null;
 }
 
+/** On-chain `flick_perps` market terms and state, read at feed time. */
+export interface PerpStats {
+  /** Open and close fee, bps of notional. */
+  feeBps: number;
+  /** Liquidation when equity falls below this share of notional, bps. */
+  maintenanceMarginBps: number;
+  maxLeverage: number;
+  /** Minimum collateral per position, USD. */
+  minCollateralUsd: number;
+  longOiUsd: number;
+  shortOiUsd: number;
+  /** Per-side open-interest cap now (volatility-scaled share of pool TVL), USD. */
+  oiCapUsd: number;
+  /** Hourly funding as a fraction, positive when longs pay shorts. */
+  fundingPerHour: number;
+  /** Shared LP pool backing every perp, USD. */
+  poolTvlUsd: number;
+  paused: boolean;
+}
+
 /** A perp market card. The price comes live from Pyth on-chain; only history is in the feed. */
 export interface PerpCard extends CardBase {
   kind: "perp";
@@ -22,13 +44,37 @@ export interface PerpCard extends CardBase {
   marketId: number;
   /** Pyth price 24h ago, the base for the 24h change line. Null when history is unavailable. */
   open24hUsd: number | null;
+  /** Null when the market account could not be read. */
+  stats: PerpStats | null;
+}
+
+/** A real-world event behind a prediction (football, basketball), from TheSportsDB. */
+export interface EventInfo {
+  sport: "football" | "basketball";
+  league: string;
+  home: string;
+  away: string;
+  /** Unix seconds. */
+  kickoffTs: number;
+  venue: string | null;
+  homeBadge: string | null;
+  awayBadge: string | null;
+  /** YouTube id of the latest official highlights of either team. */
+  highlightsVideoId: string | null;
+  highlightsTitle: string | null;
+  /** Where to watch, by country. */
+  tv: { channel: string; country: string }[];
+  /** Odds for the same match on World (world.xyz), when `WORLD_API_KEY` is set and it lists it. */
+  world: { yes: number; url: string } | null;
 }
 
 /** A binary prediction card backed by a live `$PREDICT` pm-AMM market. */
 export interface PredictionCard extends CardBase {
   kind: "prediction";
-  /** The asset the question is about. */
-  symbol: MarketSymbol;
+  /** The asset the question is about; null for real-world events. */
+  symbol: AssetSymbol | null;
+  /** The match behind a sports market; null for price markets. */
+  event: EventInfo | null;
   /** The market's on-chain name. */
   question: string;
   /** Resolution time, Unix seconds: the resolver's expiry when one exists, else `end_ts`. */
@@ -37,6 +83,15 @@ export interface PredictionCard extends CardBase {
   probYes: number;
   /** pm-AMM market PDA. */
   marketPda: string;
+  /** YES wins at or above this Pyth price at expiry; null for markets no resolver settles. */
+  strikeUsd: number | null;
+  /** Settled trustlessly by `flick_resolver` from Pyth (else by the market's authority). */
+  resolverBacked: boolean;
+  /** USDC held by the market's vault. Null when unread. */
+  liquidityUsd: number | null;
+  /** Wallets holding each side. Null when unread. */
+  yesHolders: number | null;
+  noHolders: number | null;
 }
 
 /** One card in the feed. */

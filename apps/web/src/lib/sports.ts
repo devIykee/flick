@@ -1,0 +1,156 @@
+import "server-only";
+
+/**
+ * Real fixtures, team media and TV listings from TheSportsDB (https://www.thesportsdb.com), used
+ * for football and basketball prediction markets. No hackathon partner provides sports data, and
+ * pm-AMM has no oracle, so these markets are created and settled by Flick's keeper from this
+ * source (see `lib/keeper-jobs.ts`); the card says so.
+ *
+ * Free tier: `SPORTSDB_API_KEY` defaults to TheSportsDB's public test key "123" (the old "3" key
+ * was retired). It returns about one fixture per league / team request and allows ~30 requests a
+ * minute, so responses are cached through Next's data cache.
+ */
+
+const KEY = process.env.SPORTSDB_API_KEY ?? "123";
+const BASE = `https://www.thesportsdb.com/api/v1/json/${KEY}`;
+
+/** Market ids for sports markets: `SPORTS_MARKET_ID_BASE + idEvent`, so creation is idempotent. */
+export const SPORTS_MARKET_ID_BASE = 7_000_000_000;
+
+/** Leagues whose next fixture we list: Premier League, LaLiga, Serie A, Bundesliga, Ligue 1, Champions League, Europa League, MLS, NBA. */
+const LEAGUES = [4328, 4335, 4332, 4331, 4334, 4480, 4481, 4346, 4387];
+/** Clubs whose next fixture we also list (ids verified with `searchteams.php` on 2026-12-07). */
+const TEAMS = [133604, 133613, 133602, 133610, 133612, 133738, 133739, 133664, 133676, 133681, 134867, 134865];
+
+/** One upcoming fixture. */
+export interface Fixture {
+  idEvent: string;
+  sport: "football" | "basketball";
+  league: string;
+  home: string;
+  away: string;
+  idHome: string;
+  idAway: string;
+  /** Kickoff, Unix seconds (UTC). */
+  kickoffTs: number;
+  venue: string | null;
+}
+
+/** Media and listings that make an event card worth a look. */
+export interface EventMedia {
+  homeBadge: string | null;
+  awayBadge: string | null;
+  /** YouTube id of the most recent official highlights involving the home (else away) team. */
+  highlightsVideoId: string | null;
+  /** What those highlights show, e.g. "Arsenal vs Manchester City". */
+  highlightsTitle: string | null;
+  /** Broadcasters by country, e.g. Paramount+ US (United States). */
+  tv: { channel: string; country: string }[];
+}
+
+interface RawEvent {
+  idEvent: string;
+  strSport: string;
+  strLeague: string;
+  strHomeTeam: string;
+  strAwayTeam: string;
+  idHomeTeam: string;
+  idAwayTeam: string;
+  strTimestamp: string | null;
+  strVenue: string | null;
+  strStatus: string | null;
+  strVideo: string | null;
+  strEvent: string;
+  intHomeScore: string | null;
+  intAwayScore: string | null;
+}
+
+async function get<T>(path: string, revalidateSecs: number): Promise<T | null> {
+  try {
+    const res = await fetch(`${BASE}/${path}`, { next: { revalidate: revalidateSecs } });
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+function toFixture(e: RawEvent): Fixture | null {
+  const sport = e.strSport === "Soccer" ? "football" : e.strSport === "Basketball" ? "basketball" : null;
+  if (!sport || !e.strTimestamp) return null;
+  const kickoffTs = Math.floor(Date.parse(`${e.strTimestamp.replace(/Z?$/, "")}Z`) / 1000);
+  if (!Number.isFinite(kickoffTs)) return null;
+  return {
+    idEvent: e.idEvent,
+    sport,
+    league: e.strLeague,
+    home: e.strHomeTeam,
+    away: e.strAwayTeam,
+    idHome: e.idHomeTeam,
+    idAway: e.idAwayTeam,
+    kickoffTs,
+    venue: e.strVenue,
+  };
+}
+
+/** Upcoming fixtures across the listed leagues and clubs, marquee ones first, then soonest. */
+export async function upcomingFixtures(nowSecs: number): Promise<Fixture[]> {
+  const responses = await Promise.all([
+    ...LEAGUES.map((id) => get<{ events: RawEvent[] | null }>(`eventsnextleague.php?id=${id}`, 3600)),
+    ...TEAMS.map((id) => get<{ events: RawEvent[] | null }>(`eventsnext.php?id=${id}`, 3600)),
+  ]);
+  const byId = new Map<string, Fixture>();
+  for (const r of responses) {
+    for (const e of r?.events ?? []) {
+      const f = toFixture(e);
+      if (f && f.kickoffTs > nowSecs && e.strStatus !== "FT") byId.set(f.idEvent, f);
+    }
+  }
+  // Marquee first: matches with a listed club or in the Champions League draw people in.
+  const star = (f: Fixture) => (TEAMS.includes(Number(f.idHome)) || TEAMS.includes(Number(f.idAway)) || f.league === "UEFA Champions League" ? 0 : 1);
+  return [...byId.values()].sort((a, b) => star(a) - star(b) || a.kickoffTs - b.kickoffTs);
+}
+
+/** The fixture for an event id (status and score included when finished). */
+export async function lookupEvent(idEvent: string): Promise<(Fixture & { finished: boolean; homeScore: number | null; awayScore: number | null; status: string | null }) | null> {
+  const r = await get<{ events: RawEvent[] | null }>(`lookupevent.php?id=${idEvent}`, 300);
+  const e = r?.events?.[0];
+  if (!e) return null;
+  const f = toFixture(e);
+  if (!f) return null;
+  const homeScore = e.intHomeScore === null || e.intHomeScore === "" ? null : Number(e.intHomeScore);
+  const awayScore = e.intAwayScore === null || e.intAwayScore === "" ? null : Number(e.intAwayScore);
+  const finished = ["FT", "AET", "PEN", "Match Finished"].includes(e.strStatus ?? "") && homeScore !== null && awayScore !== null;
+  return { ...f, finished, homeScore, awayScore, status: e.strStatus };
+}
+
+/** `https://www.youtube.com/watch?v=XDmHFmGl5zI` → `XDmHFmGl5zI`. */
+function youtubeId(url: string | null): string | null {
+  if (!url) return null;
+  const m = /(?:v=|youtu\.be\/|embed\/)([\w-]{11})/.exec(url);
+  return m?.[1] ?? null;
+}
+
+/** Badges, the latest official highlights for either team, and who shows the match where. */
+export async function eventMedia(f: Fixture): Promise<EventMedia> {
+  const [home, away, homeLast, awayLast, tv] = await Promise.all([
+    get<{ teams: { strBadge: string | null }[] | null }>(`lookupteam.php?id=${f.idHome}`, 86_400),
+    get<{ teams: { strBadge: string | null }[] | null }>(`lookupteam.php?id=${f.idAway}`, 86_400),
+    get<{ results: RawEvent[] | null }>(`eventslast.php?id=${f.idHome}`, 21_600),
+    get<{ results: RawEvent[] | null }>(`eventslast.php?id=${f.idAway}`, 21_600),
+    get<{ tvevent: { strChannel: string; strCountry: string }[] | null }>(`lookuptv.php?id=${f.idEvent}`, 21_600),
+  ]);
+  const withVideo = [...(homeLast?.results ?? []), ...(awayLast?.results ?? [])].find((e) => youtubeId(e.strVideo));
+  return {
+    homeBadge: home?.teams?.[0]?.strBadge ?? null,
+    awayBadge: away?.teams?.[0]?.strBadge ?? null,
+    highlightsVideoId: youtubeId(withVideo?.strVideo ?? null),
+    highlightsTitle: withVideo?.strEvent ?? null,
+    tv: (tv?.tvevent ?? []).slice(0, 6).map((t) => ({ channel: t.strChannel, country: t.strCountry })),
+  };
+}
+
+/** "will Arsenal beat Real Madrid?" — fits pm-AMM's name limit. */
+export function sportsQuestion(f: Fixture): string {
+  return `will ${f.home} beat ${f.away}?`.slice(0, 64);
+}

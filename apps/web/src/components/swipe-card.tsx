@@ -33,6 +33,8 @@ import {
 } from "@/lib/physics";
 import { VelocityTracker } from "@/lib/velocity-tracker";
 
+import { useSettings } from "./settings-provider";
+
 /** Where a committed card goes: right = long/yes, left = short/no, up = skip. */
 export type SwipeDirection = "right" | "left" | "up";
 
@@ -99,6 +101,7 @@ export function SwipeCard({
   hint: SwipeDirection | null;
 }) {
   const reduceMotion = useReducedMotion() ?? false;
+  const { haptics } = useSettings().settings;
   const el = useRef<HTMLDivElement>(null);
   const width = useRef(390);
   const x = useMotionValue(0);
@@ -111,8 +114,12 @@ export function SwipeCard({
   const rotate = useTransform(x, (v) =>
     reduceMotion ? 0 : Math.max(-1, Math.min(1, v / width.current)) * MAX_ROTATION_DEG
   );
-  const tintRight = useTransform(x, (v) => clamp01(v / threshold()) * MAX_TINT_OPACITY);
-  const tintLeft = useTransform(x, (v) => clamp01(-v / threshold()) * MAX_TINT_OPACITY);
+  // Axis intent: the tint follows how much the drag is sideways rather than up. An upward skip
+  // always drifts a little sideways; without this the card flashed green or red on a skip.
+  // Full tint once |x| leads the upward travel by half the commit distance, none while up leads.
+  const horizontalIntent = () => clamp01((Math.abs(x.get()) - Math.max(0, -y.get())) / (0.5 * threshold()));
+  const tintRight = useTransform(() => clamp01(x.get() / threshold()) * horizontalIntent() * MAX_TINT_OPACITY);
+  const tintLeft = useTransform(() => clamp01(-x.get() / threshold()) * horizontalIntent() * MAX_TINT_OPACITY);
   const showRight = useTransform(() => x.get() >= stampAt() && x.get() > -y.get());
   const showLeft = useTransform(() => -x.get() >= stampAt() && -x.get() > -y.get());
   const showSkip = useTransform(() => -y.get() >= stampAt() && -y.get() > Math.abs(x.get()));
@@ -144,7 +151,7 @@ export function SwipeCard({
     (direction: SwipeDirection, vx: number, vy: number) => {
       if (committed.current) return;
       committed.current = true;
-      navigator.vibrate?.(12);
+      if (haptics) navigator.vibrate?.(12);
       onCommit(direction);
 
       if (reduceMotion) {
@@ -152,14 +159,15 @@ export function SwipeCard({
         return;
       }
       const offscreenX = window.innerWidth + width.current;
-      const targetX = direction === "up" ? x.get() + project(vx) : direction === "right" ? offscreenX : -offscreenX;
+      // A skip leaves straight up: its sideways velocity is drift, not intent.
+      const targetX = direction === "up" ? x.get() : direction === "right" ? offscreenX : -offscreenX;
       const targetY = direction === "up" ? -window.innerHeight * 1.2 : y.get() + project(vy) / 2;
       void Promise.all([
-        animate(x, targetX, { ...SPRING.exit, velocity: vx }),
+        animate(x, targetX, { ...SPRING.exit, velocity: direction === "up" ? 0 : vx }),
         animate(y, targetY, { ...SPRING.exit, velocity: vy }),
       ]).then(onExited);
     },
-    [onCommit, onExited, opacity, reduceMotion, x, y]
+    [haptics, onCommit, onExited, opacity, reduceMotion, x, y]
   );
 
   useImperativeHandle(

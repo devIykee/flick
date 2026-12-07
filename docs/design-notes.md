@@ -149,6 +149,11 @@ One `Position` PDA per `(market, trader)` now holds the trader's **net** exposur
 - **σ** = annualized stdev of 24 hourly Pyth log-returns (`× √(24·365)`).
 - **Opening probability** = `Φ(d₂)`, `d₂ = (ln(S/K) − σ²τ/2) / (σ√τ)` with zero rates: the risk-neutral probability of finishing above `K` under the same log-normal diffusion pm-AMM assumes (§2.1). Clamped to 5–95%, written to pm-AMM as `initial_price_bps`.
 
+### 2.1f Trade Settings (`apps/web`)
+
+- **Speed is a priority fee.** Solana validators order transactions by fee per compute unit, so "fast" and "turbo" add `SetComputeUnitPrice` of 10k / 100k micro-lamports per CU. At the 1M CU a prediction buy requests, turbo costs at most 0.0001 SOL. Presets follow Jupiter's Fast / Turbo / Ultra pattern rather than a free-form fee field.
+- **Slippage bounds the pm-AMM fill.** The quote on the accrued curve times `1 − slippage` becomes `minOutput`; past it the program rejects the swap instead of filling worse. Default 1%, choices 0.5 / 1 / 2 / 5%.
+
 ### 2.1e Sentiment Without Swap History (`apps/web`)
 
 pm-AMM emits no swap events (its IDL has only `LZeroSuggestion`) and an RPC cannot read past account states, so a YES-price history cannot be rebuilt. Prediction cards therefore draw the asset's own 24h Pyth line, which is what moves the probability, and sentiment counts wallets holding a non-zero YES vs NO balance. Before any flick the bar is a neutral track reading "no flicks yet" rather than an invented split.
@@ -157,3 +162,60 @@ pm-AMM emits no swap events (its IDL has only `LZeroSuggestion`) and an RPC cann
 
 - **Papers:** R. Hanson (2007), *"Logarithmic Market Scoring Rules for Modular Combinatorial Information Aggregation"*, Journal of Prediction Markets 1(1); H. Berg & T. Proebsting (2009), *"Hanson's Automated Market Maker"*, Journal of Prediction Markets 3(1).
 - **Status:** Evaluated as fallback only. Active engine is dynamic pm-AMM.
+
+---
+
+## 3. Identity, Feed and Cards (`apps/web`, 2026-12-07)
+
+### 3.1 Passkey Wallet — WebAuthn Level 3 PRF; RFC 5869; Lyastani et al. (2020)
+
+- **Problem.** The embedded wallet lived only in one browser's `localStorage`: clearing site data or switching phones lost it.
+- **Design.** WebAuthn's `prf` extension (W3C WebAuthn Level 3, §10.1.4) has the authenticator evaluate an HMAC keyed by a secret bound to the credential over a salt we choose, returning 32 bytes that are stable for that passkey. HKDF-SHA-256 (Krawczyk, RFC 5869; salt `flick devnet wallet v1`, info `flick/solana-ed25519-seed`) turns them into an Ed25519 seed. Synced passkeys (iCloud Keychain, Google Password Manager) carry the credential, so every device derives the same wallet; no server stores anything.
+- **Why passkeys.** Lyastani et al. (IEEE S&P 2020, "Is FIDO2 the Kingslayer of User Authentication?") found FIDO2 passwordless login more usable than passwords, with account loss and device switching as users' main worries; synced passkeys address exactly those.
+- **Migration.** Securing an existing browser wallet derives the passkey wallet and sweeps all USDC (closing the token account) and SOL into it. Perp positions are PDAs keyed by owner and cannot move, so the switch waits until they are closed.
+- **Limits.** PRF needs Safari 18 / iOS 18, Chrome 116+ or Android; older browsers keep the browser-only wallet. The derived key is cached in `localStorage` like before, so the passkey adds recovery and portability, not protection against code running on the page.
+- **Verified** in Chromium with a CTAP 2.1 virtual authenticator with PRF: create → funds moved → sign out → sign in → same address.
+
+### 3.2 Feed Order — Carbonell & Goldstein (1998); Ziegler et al. (2005); Li et al. (2010)
+
+- **Problem.** The stack replayed the inventory in a fixed loop, so every lap looked the same.
+- **Relevance per card:** unseen +1; seen penalized by `exp(−age/10 min)` unless it moved since (1% on a perp, 3 points on odds: +0.8); predictions closing within 6 h up to +0.6; odds between 35% and 65% +0.2; perps up to +0.5 for a 5% 24h move; assets the user holds +0.5.
+- **Diversity:** Maximal Marginal Relevance (Carbonell & Goldstein, SIGIR 1998) picks each next card by `0.7·relevance − 0.3·similarity(previous)`, similarity 1 for the same asset and 0.3 for the same kind, the topic-diversification idea of Ziegler et al. (WWW 2005).
+- **Exploration:** `+0.5·U(0,1)` per card per round, the epsilon-greedy device bandit news recommenders use (Li et al., WWW 2010), so repeat rounds vary.
+- **Memory:** "seen" (time and the headline number) persists in `localStorage`, so returning users lead with what moved and each repeat says how much it moved.
+- **Inventory:** prediction markets on seven Pyth assets (SOL, BTC, ETH, PYTH, DOGE, XRP, HYPE), and the keeper keeps rolling markets stocked (daily 20:00 UTC for all, next 4-hour boundary for SOL/BTC/ETH) while its SOL allows. The feed refreshes every minute.
+
+### 3.3 Cards — Pirolli & Card (1999); Few (2006); Tufte (2006)
+
+- **Information scent** (Pirolli & Card, Psychological Review 1999): people keep foraging where cues promise value. A prediction card now shows the live price against the strike and the gap to it, the strike as a dashed line on the chart, a live countdown, and yes / no prices in cents; that is what decides a bet.
+- **Range bar:** perps show the live price inside its 24h range as a hairline and a dot, the minimal form of Few's bullet graph (2006 spec), next to the word-sized sparkline (Tufte, *Beautiful Evidence*, 2006).
+- **Context chips:** "moving" (|24h| ≥ 5%) and "closing soon" (< 3 h), plus your position and live PnL on the card and "since you looked" deltas. All muted; colour stays reserved for long / short and the one accent.
+
+### 3.4 Skip Never Tints — axis intent
+
+- An upward skip always drifts sideways, and the green / red tint followed `x` alone, so skips flashed long or short. The tint is now multiplied by horizontal intent, `clamp01((|x| − max(0, −y)) / (0.5·commit))`, the same axis locking UIScrollView's `directionalLockEnabled` does, and a committed skip exits straight up. Tested: a 60px and a 100px sideways drift on a skip show zero tint; a sideways swipe still reaches full tint.
+
+### 3.5 Themes — WCAG 2.2; Piepenbrock et al. (2013)
+
+- **What.** Settings → theme: **night** (default, the spec's palette), **sky** and **butter** (from the owner's reference screenshot: pastel sky blue with white cards and a bubblegum accent; the warm yellow of its message bubble), **paper** (neutral light) and **matcha** (deep green dark). No purple, no gradients.
+- **How.** Every colour is a CSS variable (`app/globals.css`); a theme overrides them on `<html data-theme>`. An inline script in `<head>` (`THEME_BOOT_SCRIPT`, `lib/themes.ts`) applies the saved theme before first paint, so a light theme never flashes dark; `SettingsProvider` follows changes and retints `theme-color` for the iOS status bar. Accent buttons use a per-theme `on-accent` text colour.
+- **Contrast**, WCAG 2.2 relative luminance on the card surface:
+
+| theme | text | muted | long | short | on-accent |
+| --- | --- | --- | --- | --- | --- |
+| night | 16.9 | 5.4 | 8.1 | 4.9 | 10.8 |
+| sky | 14.2 | 5.7 | 4.4 | 4.8 | 7.0 |
+| butter | 15.0 | 6.0 | 5.2 | 5.3 | 7.4 |
+| paper | 18.9 | 5.7 | 5.0 | 4.8 | 5.1 |
+| matcha | 14.7 | 6.4 | 9.3 | 5.9 | 13.9 |
+
+  Text and muted text clear 4.5:1 (SC 1.4.3); long / short / accent text clear 3:1 for UI and large text (SC 1.4.11) and mostly 4.5:1.
+- **Why light themes.** Piepenbrock, Mayr, Mund & Buchner (Ergonomics 56(7), 2013) found positive polarity (dark text on light) improved proofreading and letter recognition for younger and older adults; dark stays the default for the trading-app feel and low light.
+
+### 3.6 Real-World Events and Partner Data
+
+- **Why events.** Information foraging (§3.3) applies to topics as much as to numbers: a feed of only crypto price thresholds is one "patch". Football and NBA fixtures add a second patch with its own scent (teams, highlights, kickoff), and MMR treats same-sport cards as similar (0.6) so they interleave with price markets rather than cluster.
+- **Opening price.** "Will HOME beat AWAY?" opens at the long-run home-win share, about 45% in football where draws exist (Pollard & Pollard, *Journal of Sports Sciences* 23(4), 2005, on long-term home advantage) and about 58% in the NBA. pm-AMM's curve then moves with trading; World's price, when available, is a better prior and is shown on the card.
+- **Settlement.** No sports oracle exists on Solana devnet, so the keeper is the pm-AMM authority and settles from TheSportsDB's final score: YES on a home win, NO on a draw or away win, nothing until a final score exists (postponed matches stay open). The card and size sheet say "by flick's keeper from the final score". The program cannot stop a dishonest keeper; requiring World's Chainlink-resolved result to agree is the planned mitigation once a World key exists.
+- **Video.** The top card plays the latest official highlights of either team, muted and looped, through YouTube's embed. Only one video decodes at a time, the thumbnail sits underneath, and the iframe ignores touches so swipes are unaffected.
+- **Partners** (full table in [partners.md](partners.md)): pm-AMM is the trading core; World and Phoenix are reference prices from mainnet venues (World's odds on sports cards, Phoenix's mark on perp cards); Solflare is where users can take the wallet.

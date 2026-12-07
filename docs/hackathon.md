@@ -19,6 +19,9 @@
 - **Anchor (`anchor-lang`, `anchor-spl`):** Apache-2.0.
 - **Solana Web3 / SPL Token / Wallet Adapter:** Apache-2.0 / MIT.
 - **Pyth Network (`PriceUpdateV2` / Push Oracle / Hermes API):** Apache-2.0.
+- **TheSportsDB:** fixtures, scores, team badges, TV listings and highlight links via its public API (test key). Badges and data belong to TheSportsDB and the clubs.
+- **YouTube:** highlight videos are played with YouTube's own embedded player; flick hosts no video.
+- **World (world.xyz) and Phoenix (phoenix.trade) APIs:** read-only reference odds and mark prices; see [partners.md](partners.md).
 - **Next.js, Tailwind CSS, Framer Motion, `@number-flow/react`, Lucide:** MIT / ISC.
 - **Satoshi typeface (Indian Type Foundry):** ITF Free Font License. Loaded from the Fontshare API, which the licence permits; the font files are not in this repository because the licence bans redistributing them through a public repo.
 
@@ -26,7 +29,7 @@
 
 | Flow | Verified On-Chain Transaction (Devnet) |
 | --- | --- |
-| `flick_perps` Audit #7–#8 Upgrade (Netting, Vol-Scaled OI, Insurance, Partial Close, TP/SL + `close_trailing_trigger`) | [`34osju...MAHQR7`](https://explorer.solana.com/tx/34osjuqDz7QAsWYThtBE3djSHNnWbreoGMwoyFAXQpKBpmry8hhdtCD834MjAVm5ZuFPW6dUhJ1UTbgeNJMAHQR7?cluster=devnet) |
+| `flick_perps` Audit #7 Upgrade (Netting, Vol-Scaled OI, Insurance, Partial Close, TP/SL) | [`3YqjNx...AoE1D`](https://explorer.solana.com/tx/3YqjNxDRHDuUNs4BSNsZVS1vHirhF5Mi6UsuYJY4EJB5vVARKSFeEt65KVUyuw1tnaNQnkCKq1jXPQ5yrGnAoE1D?cluster=devnet) |
 | `flick_perps` `Insurance` + `MarketRisk` (SOL/BTC/ETH) Initialization | [`3peqYx...dLvZu`](https://explorer.solana.com/tx/3peqYxnDSJ4BCL6TMiJL51kryEpPQ5Bh3MF8GScRvzCBTQShmjwPjQJgL5zD4o2rpPuY3QRkL6T842NkkTtdLvZu?cluster=devnet) |
 | `flick_resolver` Upgrade (`[expiry_ts, expiry_ts + 2s]` Pinned Window) | [`3bXkCL...B433T`](https://explorer.solana.com/tx/3bXkCLxLKW6r91jn5ULhXiEYrrB1xWWdtSosGp1ZLdpuBo6uuWRa7KfNQMuJFWA1NsTZhyenSyLdkJzixZ2B433T?cluster=devnet) |
 | Trustless Pyth-Governed `$PREDICT` pm-AMM Creation (`create_pyth_market`, 0 human key) | [`442epY...FL4`](https://explorer.solana.com/tx/442epYtJVzFHv2LrLifgkaXC3rzmxv2RB4vKTLvcC38Zn8wsKG1Ww4m8VbBeVCU251hKRTKykNtEeQcLhoSTLFL4?cluster=devnet) |

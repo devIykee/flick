@@ -50,6 +50,13 @@ Set these in Vercel (Production), then redeploy the web app:
 | `PYTH_HERMES_URL` | `https://hermes.pyth.network` (optional, that is the default) |
 | `KEEPER_SECRET_KEY` | JSON byte array of a fresh devnet keypair (`solana-keygen new -o keeper.json`). Fund it with ~0.05 SOL; the faucet route funds a new address once. It pays for price pushes (≈0.00003 SOL per three-feed push) and resolutions, and earns 0.10 USDC per executed TP/SL. |
 | `CRON_SECRET` | any long random string (`openssl rand -hex 32`) |
+| `ADMIN_SECRET` | optional, a different long random string for `/admin`; without it `/admin` accepts `CRON_SECRET` |
+| `FAUCET_AUTHORITY_SECRET_KEY` | already set for the faucet; `/admin` and rolling markets also use it to mint test USDC to the keeper |
+| `NEXT_PUBLIC_SOLANA_RPC_URL` | a Helius (or other) devnet RPC URL. Without it the app uses public devnet RPC, which rate-limits (429) |
+| `ROLLING_MARKETS` | optional; `off` stops the keeper creating price markets |
+| `SPORTS_MARKETS` | optional; `off` stops the keeper creating football / NBA markets |
+| `SPORTSDB_API_KEY` | optional; TheSportsDB key. Defaults to the public test key `123` (~1 fixture per request) |
+| `WORLD_API_KEY` | optional; World (world.xyz) API key from https://docs.world.xyz/api-access/api-keys.md (2–5 days). Shows World's odds on sports cards |
 
 Then add the same `CRON_SECRET` as a GitHub Actions repository secret. `.github/workflows/keeper.yml` calls `GET /api/keeper` every 5 minutes (set the repository variable `KEEPER_URL` if the app is not at `flick-lovat.vercel.app`). Trigger it once by hand from the Actions tab to check.
 
@@ -59,7 +66,11 @@ Then add the same `CRON_SECRET` as a GitHub Actions repository secret. `.github/
 - **Verified 2026-12-06:** a test market (`DyPL1e…xuQC`, SOL above $62 at 21:58:00 UTC) was resolved by `/api/keeper` alone: Pyth 61.48 at the expiry second, NO wins ([`4GncHN…KEsy`](https://explorer.solana.com/tx/4GncHNigBbbNoabDK4evaqv8HfmGcHx1oXGsemvUe3XHKu6xKo72r7popG8XCFChiYDtooF1Z9pz4nvvQ5vEKesy?cluster=devnet): post update → `resolve_with_pyth` → `resolve_market` in one transaction).
 - **Oracle freshness:** `/api/push-prices` keeps the three sponsored Pyth accounts under 30s old while anyone has the app open.
 
-## 5. New markets
+## 5. Admin panel
+
+Open `/admin`, enter `ADMIN_SECRET` (kept in that tab's session storage only). It shows which secrets are set, the keeper wallet, oracle ages, the perp pool, insurance, open TP/SL orders and every resolver market, and lets you push prices, run the keeper, resolve, add liquidity, mint test USDC to the keeper, and create a market: pick the asset and a UTC expiry at least an hour out, preview the Pyth-derived question and opening odds, then create. Creating needs 0.06 SOL on the keeper (`create_pyth_market` moves 0.05 SOL; about 0.028 stays as rent). Verified on devnet 2026-12-07: `BytUJS…Vbdm` created ([`3WtKoA…viyE`](https://explorer.solana.com/tx/3WtKoAdcJqfyENRfi17TpdZ48FsiaiAoMfEQS7QEkDB1sBMv1g3e5uEvw1c8jy8wu2L5cjK1pZTDDkAB4rj5viyE?cluster=devnet)) and seeded from the panel's API.
+
+## 6. New markets (script)
 
 ```bash
 PYTH_API_KEY=… KEEPER_KEYPAIR=<funded keypair with mock USDC> LIQUIDITY_USD=100 \
@@ -75,7 +86,7 @@ Strike = spot rounded (SOL $1, BTC $500, ETH $25); opening probability = Black-S
 | will BTC be above $46,500 by friday 4pm UTC? | Fri Dec 11 16:00 | `AMM6eUaanaFTkpPQ52twq3ew4v9J8nWz9ML5KBcuCT2t` |
 | will ETH be above $1,450 by friday 4pm UTC? | Fri Dec 11 16:00 | `2iocZZGUZisi6Z6wRRSFgePr4cAvjCrmPBQAgiLsHxHD` |
 
-## 6. Pending redeploy: TP/SL order closed with its position
+## 7. Pending redeploy: TP/SL order closed with its position
 
 `close_position` and `liquidate` now close the position's `TriggerOrder` when it is passed as a trailing account (`liquidate`: `[trigger_order, owner]`, rent to the owner). The SDK always passes it; the deployed program ignores it, so nothing breaks before the redeploy. Rebuild and redeploy `flick_perps` as in steps 1–2 (`packages/program-tests` covers it: "a close and reopen in the same second does not inherit the old TP/SL").
 

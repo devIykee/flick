@@ -15,6 +15,10 @@
   --color-long: #22c55e;
   --color-short: #ef4444;
   --color-accent: #a2bffe;
+  /* Text on an accent fill; themes with a light accent need a dark one and vice versa. */
+  --color-on-accent: #0a0a0b;
+  /* Text over video and photos (always under a dark scrim), in every theme. */
+  --color-on-media: #ffffff;
   --color-grabber: #3a3a3c;
   /* Sheet scrim: the spec's "dims to 40% black". Use as bg-scrim/40. */
   --color-scrim: #000000;
@@ -96,9 +100,86 @@
   }
 }
 
+/*
+ * Themes (Settings → theme). Every colour above is a CSS variable, so a theme only overrides the
+ * variables on <html data-theme>; "night" is the default above. Each palette meets WCAG 2.2
+ * contrast: text and muted text >= 4.5:1 on the card surface, long / short / on-accent >= 4.4:1
+ * (checked with the WCAG relative-luminance formula, see docs/design-notes.md §3.5). "sky" and
+ * "butter" take their palettes from the owner's reference: pastel sky blue with white cards and a
+ * bubblegum accent, and the warm yellow of its message bubble.
+ */
+:root {
+  --material-rgb: 20 20 22;
+  color-scheme: dark;
+}
+
+:root[data-theme="sky"] {
+  --color-bg: #a8d4f8;
+  --color-surface: #ffffff;
+  --color-border: #cfe3f6;
+  --color-text: #1b2a4a;
+  --color-muted: #56678a;
+  --color-long: #0f8a47;
+  --color-short: #d4314a;
+  --color-accent: #ff6fae;
+  --color-on-accent: #2a0a1c;
+  --color-grabber: #b7cde4;
+  --color-scrim: #0b2545;
+  --material-rgb: 255 255 255;
+  color-scheme: light;
+}
+
+:root[data-theme="butter"] {
+  --color-bg: #ffefb0;
+  --color-surface: #fffaea;
+  --color-border: #f0e0a2;
+  --color-text: #2b2210;
+  --color-muted: #6e5f3c;
+  --color-long: #137a3a;
+  --color-short: #c42f3c;
+  --color-accent: #ff8a3d;
+  --color-on-accent: #2b1405;
+  --color-grabber: #e3d18f;
+  --color-scrim: #2b2210;
+  --material-rgb: 255 250 234;
+  color-scheme: light;
+}
+
+:root[data-theme="paper"] {
+  --color-bg: #f2f2ef;
+  --color-surface: #ffffff;
+  --color-border: #e3e3df;
+  --color-text: #111113;
+  --color-muted: #66666b;
+  --color-long: #15803d;
+  --color-short: #dc2626;
+  --color-accent: #1f5eff;
+  --color-on-accent: #ffffff;
+  --color-grabber: #cfcfca;
+  --color-scrim: #000000;
+  --material-rgb: 255 255 255;
+  color-scheme: light;
+}
+
+:root[data-theme="matcha"] {
+  --color-bg: #0e1712;
+  --color-surface: #16231b;
+  --color-border: #223429;
+  --color-text: #eef5ef;
+  --color-muted: #93a89a;
+  --color-long: #4ade80;
+  --color-short: #f87171;
+  --color-accent: #f6e27f;
+  --color-on-accent: #1a1606;
+  --color-grabber: #33493b;
+  --color-scrim: #000000;
+  --material-rgb: 22 35 27;
+  color-scheme: dark;
+}
+
 /* iOS material: top bar and sheets only. Cards stay solid. */
 @utility material {
-  background-color: rgb(20 20 22 / 0.72);
+  background-color: rgb(var(--material-rgb) / 0.72);
   -webkit-backdrop-filter: blur(24px) saturate(180%);
   backdrop-filter: blur(24px) saturate(180%);
 }

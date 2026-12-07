@@ -3,6 +3,17 @@ import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { PublicKey, type Connection } from "@solana/web3.js";
 
 import type { OpenPositionItem } from "./flick";
+import { probYesFromReserves } from "./prediction-price";
+
+/** A position row plus, for predictions, the market's live terms for the details view. */
+export type PositionItem = OpenPositionItem & {
+  market?: {
+    /** pm-AMM `end_ts`, Unix seconds. */
+    endTs: number;
+    /** YES price from reserves now; null once resolved or unpriceable. */
+    probYes: number | null;
+  };
+};
 
 type PmAmmClient = Awaited<ReturnType<typeof createReadOnlyPmAmmClient>>;
 
@@ -33,7 +44,7 @@ export async function fetchPredictionPositions(
   connection: Connection,
   owner: PublicKey,
   marketPdas: readonly string[]
-): Promise<OpenPositionItem[]> {
+): Promise<PositionItem[]> {
   if (marketPdas.length === 0) return [];
   client ??= createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM_ID, DEVNET_USDC_MINT);
   const pm = await client;
@@ -43,7 +54,8 @@ export async function fetchPredictionPositions(
     connection.getMultipleAccountsInfo(markets.flatMap((m) => [atas(pm, m, owner).yes, atas(pm, m, owner).no])),
   ]);
 
-  const out: OpenPositionItem[] = [];
+  const out: PositionItem[] = [];
+  const now = Date.now() / 1000;
   markets.forEach((market, i) => {
     const m = accounts[i];
     if (!m) return;
@@ -56,6 +68,8 @@ export async function fetchPredictionPositions(
     const resolved = Boolean(m.resolved);
     // winning_side: 1 = yes, 2 = no.
     const ws = Number(m.winningSide);
+    const prob = resolved ? null : probYesFromReserves(m, now);
+    const info = { endTs: Number(m.endTs.toString()), probYes: prob !== null && Number.isFinite(prob) ? prob : null };
     for (const [side, raw, won] of [
       ["yes", amount(i * 2), ws === 1],
       ["no", amount(i * 2 + 1), ws === 2],
@@ -71,6 +85,7 @@ export async function fetchPredictionPositions(
         pmAmmMarketPda: market.toBase58(),
         resolved,
         canClaim: resolved && won,
+        market: info,
       });
     }
   });
