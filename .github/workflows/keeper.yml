@@ -17,7 +17,7 @@ jobs:
     steps:
       - name: Call /api/keeper
         env:
-          KEEPER_URL: ${{ vars.KEEPER_URL || 'https://flick-lovat.vercel.app/api/keeper' }}
+          KEEPER_URL: ${{ vars.KEEPER_URL || 'https://flickperps.vercel.app/api/keeper' }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
           if [ -z "$CRON_SECRET" ]; then echo "CRON_SECRET repo secret not set"; exit 1; fi

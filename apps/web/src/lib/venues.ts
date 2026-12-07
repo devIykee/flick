@@ -117,12 +117,21 @@ async function worldEvents(): Promise<WorldEvent[]> {
   }
 }
 
-/** World's price for the question, from the best text match (≥ 70% word overlap). */
-export async function worldQuote(question: string): Promise<VenueQuote | null> {
+/**
+ * World's price for the question, from the best text match (≥ 70% word overlap). A match is one
+ * event holding one market per outcome (home, draw, away), so for a sports question pass the
+ * home team: only the market whose YES side names it counts, never a draw or the away side.
+ */
+export async function worldQuote(question: string, homeTeam?: string): Promise<VenueQuote | null> {
   const events = await worldEvents();
+  const home = homeTeam ? norm(homeTeam) : null;
   let best: { score: number; yes: number } | null = null;
   for (const e of events) {
     for (const m of e.markets ?? []) {
+      if (home) {
+        const side = norm(`${m.yesSubTitle ?? ""} ${m.title ?? ""}`);
+        if (side.some((w) => w === "draw" || w === "tie") || !home.every((w) => side.includes(w))) continue;
+      }
       const score = overlap(question, `${e.title} ${m.title ?? ""} ${m.yesSubTitle ?? ""}`);
       const bid = Number(m.yesBid);
       const ask = Number(m.yesAsk);
