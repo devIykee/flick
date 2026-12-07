@@ -22,6 +22,8 @@ test-ledger/
 *.json.keypair
 *-keypair.json
 id.json
+keeper.json
+*keeper*.json
 
 # Logs & OS
 *.log
