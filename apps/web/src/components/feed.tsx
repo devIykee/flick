@@ -17,19 +17,20 @@ import { usePositions } from "@/hooks/use-positions";
 import { useTrader } from "@/hooks/use-trader";
 import { useTriggerOrders } from "@/hooks/use-trigger-orders";
 import { useTradePrefs } from "@/hooks/use-trade-prefs";
-import type { FeedCard, PerpCard } from "@/lib/feed-types";
+import type { FeedCard, PerpCard, PredictionCard } from "@/lib/feed-types";
 import { PERP_MARKETS } from "@/lib/markets";
 import { FEED_SCALE_UNDER_SHEET } from "@/lib/physics";
 
 import { CardStack } from "./card-stack";
 import { MarketSheet } from "./market-sheet";
+import { PredictionSheet } from "./prediction-sheet";
 import { PositionsSheet } from "./positions-sheet";
 import { SizeSheet } from "./size-sheet";
 import { SkeletonCard } from "./skeleton-card";
 import { useToast } from "./toast";
 import { TopBar } from "./top-bar";
 
-type OpenSheet = "size" | "positions" | "market" | null;
+type OpenSheet = "size" | "positions" | "market" | "prediction" | null;
 
 /** SOL kept back for fees; below it a trade cannot be paid for even with USDC. */
 const MIN_SOL_FOR_FEES = 0.002;
@@ -126,10 +127,16 @@ export function Feed({
   });
 
   const [marketCard, setMarketCard] = useState<PerpCard | null>(null);
+  const [predictionCard, setPredictionCard] = useState<PredictionCard | null>(null);
+  // A tap in the middle of any card opens its trading view: perps and predictions each have one.
   const openMarket = useCallback((card: FeedCard) => {
-    if (card.kind !== "perp") return;
-    setMarketCard(card);
-    setSheet("market");
+    if (card.kind === "perp") {
+      setMarketCard(card);
+      setSheet("market");
+    } else {
+      setPredictionCard(card);
+      setSheet("prediction");
+    }
   }, []);
   const openSize = useCallback((card: FeedCard) => {
     setSizeCard(card);
@@ -171,6 +178,19 @@ export function Feed({
         card={marketCard}
         price={marketCard ? prices[marketCard.symbol] : undefined}
         phoenixMark={marketCard ? phoenix[marketCard.symbol] : undefined}
+        prefs={prefs}
+        onTrade={(card, direction) => {
+          if (tradeBlocked) return needFunds();
+          trader.trade(card, direction, prefs.sizeUsd, prefs.leverage);
+          close();
+        }}
+      />
+      <PredictionSheet
+        open={sheet === "prediction"}
+        onClose={close}
+        progress={progress}
+        card={predictionCard}
+        spotUsd={predictionCard?.symbol ? spot[predictionCard.symbol]?.priceUsd : undefined}
         prefs={prefs}
         onTrade={(card, direction) => {
           if (tradeBlocked) return needFunds();

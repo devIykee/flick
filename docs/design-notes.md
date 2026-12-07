@@ -237,3 +237,17 @@ pm-AMM emits no swap events (its IDL has only `LZeroSuggestion`) and an RPC cann
 - The market view uses candles because traders read open, high, low and close at a glance there; the card keeps the sparkline, which is enough to judge direction while swiping (Few, *Information Dashboard Design*, 2006, on matching chart density to the decision).
 - Rising candles are hollow and falling ones filled, the standard charting convention, so direction does not rely on colour alone (WCAG 2.2 SC 1.4.1); the greyscale screenshot checks it.
 
+### 3.10 Text Over Images — WCAG 2.2 SC 1.4.3; Moran (Nielsen Norman Group, 2015)
+
+- **Why a scrim.** Text over a photograph has no fixed background, so its contrast depends on the pixels behind each letter. Nielsen Norman Group's guidance ("Ensure High Contrast for Text Over Images", Kate Moran, 2015) is to put a translucent dark layer (scrim) or gradient between image and text rather than rely on picking calm photos.
+- **How dark.** We size the scrim for the worst case, a pure-white pixel. Blending 65% black over white in sRGB leaves 0.35, relative luminance ≈ 0.10. Against that, white text is 7.0:1, the muted grey `#dadade` 5.0:1, long `#86efac` 5.0:1, short `#fecaca` 4.8:1 and accent `#c7d7fe` 4.9:1, all above SC 1.4.3's 4.5:1 (computed with the WCAG relative-luminance formula). Real photos are darker than white, so real contrast is higher. The gradient deepens to 78% at the top and 90% at the bottom, where the question and the size control sit.
+- **Why all cards, in every theme.** The owner asked for a TikTok-like feed: full-bleed media with text on it. Cards therefore switch to their own light-on-dark palette (`.media-card`) whatever the theme; the sheets behind them keep the theme.
+
+### 3.11 Comparing Venues — Cleveland & McGill (1984)
+
+- Where a question has no price history, the prediction view draws flick's price and each other venue's as bars from one common baseline. Cleveland & McGill (*JASA* 79(387), 1984) ranked position along a common scale as the most accurately read encoding, ahead of length alone, angle and area. Readers can then see a gap between venues before reading a number. The percentage is printed beside each bar too.
+
+### 3.12 Desktop Input
+
+- Trackpads send a burst of wheel events with momentum after the fingers lift. Treating each event as a swipe would skip several cards, so wheel deltas are summed (60 px skips) and further input is ignored until the stream has been quiet for 350 ms: one gesture, one card. `deltaMode` 1 (lines, classic mouse wheels) is scaled to pixels (W3C UI Events, `WheelEvent`). Horizontal scrolling never trades, because a trade should always be a deliberate drag, key or button.
+

@@ -8,43 +8,16 @@ import type { EventInfo } from "@/lib/feed-types";
 const ICON = { size: 20, strokeWidth: 1.5 } as const;
 
 /**
- * The match behind a sports card: both badges over the latest official highlights of either team.
- * The top card plays them muted and looped in a YouTube embed (muted autoplay is allowed inline
- * on iOS) over the still thumbnail; cards underneath show only the thumbnail, so only one video
- * ever decodes. The embed
- * ignores pointer events so swiping still works; "highlights" opens the video on YouTube.
+ * The match on a sports card: both badges and names, and a link to the highlights on YouTube.
+ * The highlights themselves play behind the whole card (`CardBackdrop`).
  */
-export function EventMedia({ event, active }: { event: EventInfo; active: boolean }) {
+export function Matchup({ event }: { event: EventInfo }) {
   const vid = event.highlightsVideoId;
-  const src = vid
-    ? `https://www.youtube-nocookie.com/embed/${vid}?autoplay=1&mute=1&loop=1&playlist=${vid}&controls=0&playsinline=1&modestbranding=1&rel=0&disablekb=1`
-    : null;
   return (
-    <div className="relative h-21 min-h-10 w-full shrink overflow-hidden rounded-[16px] border border-border bg-bg">
-      {/* The thumbnail always sits underneath, so a video that will not embed still shows the match. */}
-      {vid && (
-        <Image
-          src={`https://i.ytimg.com/vi/${vid}/hqdefault.jpg`}
-          alt=""
-          fill
-          sizes="400px"
-          className="object-cover opacity-70"
-        />
-      )}
-      {src && active && (
-        <iframe
-          src={src}
-          title={event.highlightsTitle ? `${event.highlightsTitle} highlights` : "match highlights"}
-          allow="autoplay; encrypted-media; picture-in-picture"
-          // The card owns every touch; the video is backdrop only.
-          className="pointer-events-none absolute top-1/2 left-1/2 aspect-video h-[160%] -translate-x-1/2 -translate-y-1/2"
-          tabIndex={-1}
-        />
-      )}
-      <div className="absolute inset-0 bg-scrim/45" aria-hidden />
-      <div className="absolute inset-0 flex items-center justify-center gap-3 px-2">
+    <div className="flex flex-col items-center gap-1">
+      <div className="flex items-center justify-center gap-3">
         <Team name={event.home} badge={event.homeBadge} />
-        <span className="text-label font-medium text-on-media uppercase">vs</span>
+        <span className="text-label font-medium uppercase">vs</span>
         <Team name={event.away} badge={event.awayBadge} />
       </div>
       {vid && (
@@ -52,9 +25,9 @@ export function EventMedia({ event, active }: { event: EventInfo; active: boolea
           href={`https://www.youtube.com/watch?v=${vid}`}
           target="_blank"
           rel="noreferrer"
-          // Links inside the card must not start a card drag.
+          // Links inside the card must not start a card drag or open the trading view.
           onPointerDown={(e) => e.stopPropagation()}
-          className="absolute right-1 bottom-1 flex h-4 items-center gap-0.5 rounded-full bg-scrim/60 px-1 text-label font-medium text-on-media"
+          className="flex h-4 items-center gap-0.5 rounded-full border border-border bg-surface px-1 text-label font-medium"
         >
           <Play size={14} strokeWidth={1.5} aria-hidden />
           highlights
@@ -68,11 +41,11 @@ function Team({ name, badge }: { name: string; badge: string | null }) {
   return (
     <div className="flex w-14 flex-col items-center gap-0.5 text-center">
       {badge ? (
-        <Image src={`${badge}/small`} alt="" width={48} height={48} className="size-6 object-contain" unoptimized />
+        <Image src={`${badge}/small`} alt="" width={64} height={64} className="size-8 object-contain drop-shadow-[0_2px_6px_rgb(0_0_0/0.5)]" unoptimized />
       ) : (
-        <span className="size-6 rounded-full bg-surface" />
+        <span className="size-8 rounded-full bg-surface" />
       )}
-      <span className="line-clamp-1 text-label font-medium text-on-media">{name}</span>
+      <span className="line-clamp-1 text-label font-medium">{name}</span>
     </div>
   );
 }

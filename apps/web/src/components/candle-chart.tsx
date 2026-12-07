@@ -8,7 +8,12 @@ import { formatUsd } from "@/lib/assets";
 const H = 260;
 const PAD_Y = 10;
 /** Right gutter for the price axis and the live price tag, in px. */
-const GUTTER = 64;
+const GUTTER = 72;
+
+/** Axis and tag labels: whole dollars from $1,000 up, so four- and five-digit prices fit the gutter. */
+function axisUsd(v: number): string {
+  return v >= 1000 ? `$${Math.round(v).toLocaleString("en-US")}` : formatUsd(v);
+}
 const SHOWN = 80;
 const STEP = 10;
 
@@ -38,11 +43,17 @@ export function CandleChart({
   live,
   tf,
   mode,
+  reference = null,
+  format = axisUsd,
 }: {
   candles: readonly Candle[];
   live: number | null;
   tf: Timeframe;
   mode: "candles" | "line";
+  /** A level to mark, such as a prediction's strike: a dashed accent line with its label. */
+  reference?: { value: number; label: string } | null;
+  /** Axis, tag and readout format; dollars by default, percent for probability charts. */
+  format?: (v: number) => string;
 }) {
   const [hover, setHover] = useState<number | null>(null);
   const view = useMemo(() => candles.slice(-SHOWN), [candles]);
@@ -53,15 +64,16 @@ export function CandleChart({
       lo = Math.min(lo, l);
       hi = Math.max(hi, h);
     }
-    if (live) {
-      lo = Math.min(lo, live);
-      hi = Math.max(hi, live);
+    for (const v of [live, reference?.value]) {
+      if (!v) continue;
+      lo = Math.min(lo, v);
+      hi = Math.max(hi, v);
     }
     const step = tickStep(hi - lo || hi * 0.01 || 1, 4);
     const out: number[] = [];
     for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) out.push(v);
     return { min: lo, max: hi, ticks: out };
-  }, [view, live]);
+  }, [view, live, reference?.value]);
 
   if (view.length === 0) {
     return <div className="flex items-center justify-center text-body text-muted" style={{ height: H + 40 }}>loading chart…</div>;
@@ -91,7 +103,7 @@ export function CandleChart({
           <div className="pointer-events-none absolute top-0 left-2 z-10 rounded-[8px] border border-border bg-surface px-1 py-0.5 text-label text-muted tabular-nums">
             <p>{`${new Date(t * 1000).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "UTC" })} UTC`}</p>
             <p>
-              {`o ${formatUsd(o)} h ${formatUsd(h)} l ${formatUsd(l)} c ${formatUsd(c)} `}
+              {`o ${format(o)} h ${format(h)} l ${format(l)} c ${format(c)} `}
               <span className={change >= 0 ? "text-long" : "text-short"}>{`${change >= 0 ? "+" : ""}${(change * 100).toFixed(2)}%`}</span>
             </p>
           </div>
@@ -100,7 +112,7 @@ export function CandleChart({
         {ticks.filter((v) => !live || Math.abs(y(v) - y(live)) > 22).map((v) => (
           <div key={v} className="pointer-events-none absolute inset-x-0 flex items-center" style={{ top: `${yFrac(v) * 100}%` }}>
             <div className="h-px flex-1 bg-border" />
-            <span className="w-[64px] shrink-0 -translate-y-1/2 pr-2 text-right text-label text-muted tabular-nums">{formatUsd(v)}</span>
+            <span className="w-[72px] shrink-0 -translate-y-1/2 pr-2 text-right text-label text-muted tabular-nums">{format(v)}</span>
           </div>
         ))}
 
@@ -170,12 +182,20 @@ export function CandleChart({
           <div className="pointer-events-none absolute inset-x-0 flex items-center" style={{ top: `${yFrac(live) * 100}%` }}>
             <div className={`flex-1 border-t border-dashed ${rising ? "border-long" : "border-short"}`} />
             <span
-              className={`w-[64px] shrink-0 -translate-y-1/2 rounded-l-[6px] py-0.5 pr-1 text-right text-label font-semibold text-on-media tabular-nums ${
+              className={`w-[72px] shrink-0 -translate-y-1/2 rounded-l-[6px] py-0.5 pr-1 text-right text-label font-semibold text-on-media tabular-nums ${
                 rising ? "bg-long" : "bg-short"
               }`}
             >
-              {formatUsd(live)}
+              {format(live)}
             </span>
+          </div>
+        )}
+        {reference && (
+          <div className="pointer-events-none absolute inset-x-0 flex items-center" style={{ top: `${yFrac(reference.value) * 100}%` }}>
+            <span className="absolute left-2 -translate-y-full rounded-[6px] bg-accent/20 px-0.5 text-label font-semibold text-accent">
+              {reference.label}
+            </span>
+            <div className="flex-1 border-t-2 border-dashed border-accent" style={{ marginRight: GUTTER }} />
           </div>
         )}
       </div>

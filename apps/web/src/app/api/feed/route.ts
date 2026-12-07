@@ -8,10 +8,12 @@ import {
   PM_AMM_PROGRAM_ID,
 } from "@flick/sdk";
 import { PublicKey } from "@solana/web3.js";
+import { after } from "next/server";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 
 import { ASSET_SYMBOLS, ASSETS, type AssetSymbol } from "@/lib/assets";
 import { keeperKeypair } from "@/lib/keeper";
+import { ambientKeeperRound } from "@/lib/keeper-round";
 import { type ExternalSource, lookupExternal, mirrorSource, splitMirrorName } from "@/lib/external-markets";
 import { eventMedia, lookupEvent, sportsEventId } from "@/lib/sports";
 import { bestGap, pantaQuote, polymarketHomeWin, worldQuote, type VenueQuote } from "@/lib/venues";
@@ -24,6 +26,8 @@ import { fetchHistoricalUsd } from "@/lib/pyth-history";
 import { getConnection } from "@/lib/solana";
 
 export const dynamic = "force-dynamic";
+/** Leaves room for a background keeper round after the response (`ambientKeeperRound`). */
+export const maxDuration = 60;
 
 const HOUR = 3600;
 const DAY = 24 * HOUR;
@@ -308,6 +312,7 @@ async function mirrorCard(c: {
       sourceYes: src && !src.closed ? src.yes : null,
       image: src?.image ?? null,
       url: src?.url ?? (c.from.source === "panta" ? "https://panta.market" : "https://polymarket.com"),
+      historyToken: src?.historyToken ?? null,
     },
     question: src?.question ?? question,
     expiryTs: c.expiryTs,
@@ -380,6 +385,9 @@ async function sportsCard(c: {
  * Live perp prices are not included; the client reads them from Pyth on-chain every second.
  */
 export async function GET(): Promise<Response> {
+  // Keep markets flowing while the app is in use: at most one keeper round per instance every
+  // few minutes, run after this response is sent, so it never slows the feed.
+  after(ambientKeeperRound);
   const now = Math.floor(Date.now() / 1000);
   const perpsRead = perpCards(now);
   const [perps, prediction] = await Promise.all([

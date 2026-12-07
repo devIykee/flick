@@ -427,3 +427,51 @@ export async function resolveMirrorMarkets(keeper: Keypair): Promise<{ market: s
   }
   return out;
 }
+
+/** Idempotent ATA creations per transaction (each ≈ 25k CU, well inside one transaction). */
+const FEE_ACCOUNTS_PER_TX = 5;
+/** Fee accounts created per round at most (≈ 0.002 SOL rent each). */
+const MAX_FEE_ACCOUNTS_PER_RUN = 15;
+
+/**
+ * Creates the market creator's USDC account wherever it is missing on a live market. pm-AMM's
+ * `swap` pays half its 2% fee to `creator_usdc`, the USDC associated token account of the
+ * market's authority, and aborts with `AccountNotInitialized` (3012) when that account does not
+ * exist. For `flick_resolver` markets the authority is the resolver's keyless PDA, so nobody
+ * creates it by trading; without this every buy on those markets fails. Creating an associated
+ * token account is permissionless and idempotent, so the keeper pays the rent once per market.
+ */
+export async function ensureCreatorFeeAccounts(keeper: Keypair): Promise<{ created: string[] }> {
+  const connection = getConnection();
+  const now = Math.floor(Date.now() / 1000);
+  const pm = await createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM, DEVNET_USDC_MINT);
+  const live = (await pm.fetchAllMarkets()).filter(
+    (m) =>
+      !m.account.resolved &&
+      Number(m.account.endTs.toString()) > now &&
+      m.account.collateralMint.equals(DEVNET_USDC_MINT) &&
+      BigInt(m.account.lZero.toString()) > 0n
+  );
+  const owners = [...new Map(live.map((m) => [m.account.authority.toBase58(), m.account.authority])).values()];
+  const atas = owners.map((o) => getAssociatedTokenAddressSync(DEVNET_USDC_MINT, o, true));
+  const infos: (unknown | null)[] = [];
+  for (let i = 0; i < atas.length; i += 100) infos.push(...(await connection.getMultipleAccountsInfo(atas.slice(i, i + 100))));
+  const missing = owners.filter((_, i) => !infos[i]).slice(0, MAX_FEE_ACCOUNTS_PER_RUN);
+  const created: string[] = [];
+  for (let i = 0; i < missing.length; i += FEE_ACCOUNTS_PER_TX) {
+    const batch = missing.slice(i, i + FEE_ACCOUNTS_PER_TX);
+    const tx = new Transaction().add(
+      ...batch.map((owner) =>
+        createAssociatedTokenAccountIdempotentInstruction(
+          keeper.publicKey,
+          getAssociatedTokenAddressSync(DEVNET_USDC_MINT, owner, true),
+          owner,
+          DEVNET_USDC_MINT
+        )
+      )
+    );
+    await sendAndConfirmTransaction(connection, tx, [keeper], { commitment: "confirmed" });
+    created.push(...batch.map((o) => o.toBase58()));
+  }
+  return { created };
+}

@@ -100,6 +100,10 @@ function failureReason(err: unknown): string | null {
   if (/0x177f|PositionWouldBeUnhealthy/i.test(msg)) return "that would leave the rest below maintenance margin.";
   if (/SlippageExceeded|slippage/i.test(msg)) return "price moved past your slippage. tap to retry.";
   if (/not confirmed yet/i.test(msg)) return "sent, not confirmed yet. check activity in your wallet.";
+  // Fees and the rent for a first trade's token accounts come out of SOL, not USDC.
+  if (/insufficient lamports|insufficient funds for rent|Attempt to debit an account but found no record|0x1\b/i.test(msg)) {
+    return "not enough SOL for fees. tap get funds in your wallet.";
+  }
   return null;
 }
 
