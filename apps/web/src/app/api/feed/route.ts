@@ -11,7 +11,10 @@ import { PublicKey } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 
 import { ASSET_SYMBOLS, ASSETS, type AssetSymbol } from "@/lib/assets";
-import type { FeedCard, FeedResponse, PerpCard, PredictionCard } from "@/lib/feed-types";
+import { keeperKeypair } from "@/lib/keeper";
+import { eventMedia, lookupEvent, SPORTS_MARKET_ID_BASE } from "@/lib/sports";
+import { worldHomeWinOdds } from "@/lib/world";
+import type { EventInfo, FeedCard, FeedResponse, PerpCard, PredictionCard } from "@/lib/feed-types";
 import { PERP_MARKETS } from "@/lib/markets";
 import { decodeMarket, decodePool, decodeRisk, fundingRatePerHour, oiCapBps } from "@/lib/perp-accounts";
 import { probYesFromReserves } from "@/lib/prediction-price";
@@ -25,6 +28,8 @@ const HOUR = 3600;
 const DAY = 24 * HOUR;
 const SPARKLINE_POINTS = 25;
 const MAX_PREDICTIONS = 40;
+/** Sports markets per feed; each costs a few cached TheSportsDB lookups. */
+const MAX_SPORTS = 12;
 /** History for every listed asset: perps and prediction underlyings share one Hermes call per hour. */
 const FEED_IDS: readonly string[] = ASSET_SYMBOLS.map((s) => ASSETS[s].feedId);
 /** SPL token account size; the mint is at offset 0 and the amount (u64 LE) at 64. */
@@ -139,6 +144,8 @@ async function predictions(
     term: ResolverTerms | undefined;
   };
   const backed: Candidate[] = [];
+  const keeper = keeperKeypair()?.publicKey ?? null;
+  const sportsCandidates: { m: (typeof markets)[number]; name: string; expiryTs: number; probYes: number; idEvent: string }[] = [];
   const unbacked = new Map<AssetSymbol, Candidate>();
   for (const m of markets) {
     const a = m.account;
@@ -148,6 +155,17 @@ async function predictions(
     // Markets with no liquidity cannot be priced or traded, so they never show.
     if (BigInt(a.lZero.toString()) === 0n) continue;
     const name = Buffer.from(a.name).toString("utf8").replace(/\0+$/, "").trim();
+    // Sports markets: our keeper's, with an id derived from a TheSportsDB event (lib/sports.ts).
+    const marketId = BigInt(a.marketId.toString());
+    if (marketId > BigInt(SPORTS_MARKET_ID_BASE)) {
+      if (keeper && a.authority.equals(keeper)) {
+        const probYes = probYesFromReserves(a, now);
+        if (Number.isFinite(probYes)) {
+          sportsCandidates.push({ m, name, expiryTs, probYes, idEvent: (marketId - BigInt(SPORTS_MARKET_ID_BASE)).toString() });
+        }
+      }
+      continue;
+    }
     const symbol = term ? term.symbol : symbolInName(name);
     const probYes = probYesFromReserves(a, now);
     if (!symbol || !Number.isFinite(probYes)) continue;
@@ -164,6 +182,7 @@ async function predictions(
     }
   }
   const covered = new Set(backed.map(({ symbol }) => symbol));
+  const sports = sportsCandidates.slice(0, MAX_SPORTS);
   const chosen = [...backed, ...[...unbacked.values()].filter(({ symbol }) => !covered.has(symbol))]
     .sort((a, b) => (RANK.get(a.symbol) ?? 0) - (RANK.get(b.symbol) ?? 0) || a.expiryTs - b.expiryTs)
     .slice(0, MAX_PREDICTIONS);
@@ -182,6 +201,7 @@ async function predictions(
     kind: "prediction",
     id: `prediction-${m.publicKey.toBase58()}`,
     symbol,
+    event: null,
     question: name,
     expiryTs,
     probYes,
@@ -195,7 +215,53 @@ async function predictions(
     noHolders: no,
     };
   });
-  return { cards, allFlickMarkets };
+  const sportsCards = await Promise.all(sports.map((c) => sportsCard(c).catch(() => null)));
+  return { cards: [...cards, ...sportsCards.filter((c): c is PredictionCard => c !== null)], allFlickMarkets };
+}
+
+/** A football / basketball market as a card: the fixture, badges, highlights, TV and World odds. */
+async function sportsCard(c: {
+  m: { publicKey: PublicKey; account: { yesMint: PublicKey; noMint: PublicKey; vault: PublicKey } };
+  name: string;
+  expiryTs: number;
+  probYes: number;
+  idEvent: string;
+}): Promise<PredictionCard | null> {
+  const fixture = await lookupEvent(c.idEvent);
+  if (!fixture) return null;
+  const [media, world, held, vault] = await Promise.all([
+    eventMedia(fixture),
+    worldHomeWinOdds(fixture.home, fixture.away),
+    holders(c.m.account.yesMint, c.m.account.noMint),
+    getConnection().getAccountInfo(c.m.account.vault).catch(() => null),
+  ]);
+  const event: EventInfo = {
+    sport: fixture.sport,
+    league: fixture.league,
+    home: fixture.home,
+    away: fixture.away,
+    kickoffTs: fixture.kickoffTs,
+    venue: fixture.venue,
+    ...media,
+    world,
+  };
+  return {
+    kind: "prediction",
+    id: `prediction-${c.m.publicKey.toBase58()}`,
+    symbol: null,
+    event,
+    question: c.name,
+    expiryTs: c.expiryTs,
+    probYes: c.probYes,
+    marketPda: c.m.publicKey.toBase58(),
+    sparkline: [],
+    sentimentPct: held.yes !== null && held.no !== null && held.yes + held.no > 0 ? (held.yes / (held.yes + held.no)) * 100 : null,
+    strikeUsd: null,
+    resolverBacked: false,
+    liquidityUsd: vault && vault.data.length >= 72 ? Number(vault.data.readBigUInt64LE(64)) / 1e6 : null,
+    yesHolders: held.yes,
+    noHolders: held.no,
+  };
 }
 
 /**
@@ -220,7 +286,7 @@ export async function GET(): Promise<Response> {
   const perpSymbols = new Set<string>(perps.cards.map(({ symbol }) => symbol));
   const cards: FeedCard[] = [
     ...perps.cards.flatMap((perp) => [perp, ...prediction.cards.filter(({ symbol }) => symbol === perp.symbol)]),
-    ...prediction.cards.filter(({ symbol }) => !perpSymbols.has(symbol)),
+    ...prediction.cards.filter(({ symbol }) => symbol === null || !perpSymbols.has(symbol)),
   ];
   const body: FeedResponse = { cards, predictionMarkets: prediction.allFlickMarkets, updatedAt: Date.now() };
   return Response.json(body, { headers: { "Cache-Control": "no-store" } });

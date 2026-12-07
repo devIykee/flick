@@ -11,7 +11,7 @@ Built for the Solana Foundation **Perps & Prediction Markets** Hackathon (Dec 20
 - **`$PREDICT` pm-AMM:** `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`
 - **Unified Devnet Mock USDC Mint:** `8Z4XUCWgWRiqVwSERyTa6fjoWo3bTvb7nwm2oDZcNiBj`
 
-> **Pending upgrade:** `main` contains program fixes (position netting, volatility-scaled OI caps, insurance fund, partial close, TP/SL, resolution pinned to expiry) that devnet does not run yet. The upgrade authority deploys them with [docs/upgrade.md](docs/upgrade.md). The web app and SDK work with both versions.
+> **Pending redeploy:** the program upgrade (position netting, volatility-scaled OI caps, insurance fund, partial close, TP/SL, resolution pinned to expiry) is live on devnet since 2026-12-06. One later fix, closing a TP/SL order together with its position, waits for the upgrade authority ([docs/upgrade.md](docs/upgrade.md)); the web app and SDK work before and after it.
 
 ## Quickstart (Under 5 Commands)
 
@@ -48,6 +48,7 @@ pnpm dev
 - [SDK Reference](docs/sdk.md)
 - [UI Specification & Screenshots](docs/ui.md)
 - [Security, Threat Model & 6-Pass Audit Log](docs/security.md)
+- [Hackathon Partners & Data Sources](docs/partners.md)
 - [Hackathon Disclosures & Live Devnet Proofs](docs/hackathon.md)
 - [Demo Reproduction Guide](docs/demo.md)
 - [Changelog](CHANGELOG.md)

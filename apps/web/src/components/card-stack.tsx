@@ -4,6 +4,7 @@ import type { PythPriceSnapshot } from "@flick/sdk";
 import { ArrowLeft, ArrowRight, ArrowUp } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import type { PhoenixResponse } from "@/app/api/phoenix/route";
 import type { SpotResponse } from "@/app/api/spot/route";
 import type { AssetSymbol } from "@/lib/assets";
 import { headline, rankRound, sinceSeen, type SeenRecord } from "@/lib/feed-order";
@@ -66,6 +67,7 @@ export function CardStack({
   cards,
   prices,
   spot,
+  phoenix,
   positions,
   sizeUsd,
   leverage,
@@ -81,6 +83,8 @@ export function CardStack({
   prices: Partial<Record<MarketSymbol, PythPriceSnapshot>>;
   /** Latest Pyth price per listed asset, for prediction cards. */
   spot: SpotResponse;
+  /** Phoenix mainnet mark prices, shown on perp cards as a reference. */
+  phoenix: PhoenixResponse;
   /** The wallet's positions: held assets rank higher and show on their cards. */
   positions: readonly PositionItem[];
   sizeUsd: number;
@@ -220,7 +224,13 @@ export function CardStack({
         <FeedCard
           card={card}
           price={card.kind === "perp" ? prices[card.symbol] : undefined}
-          spotUsd={card.kind === "prediction" ? (spot[card.symbol]?.priceUsd ?? (prices[card.symbol as MarketSymbol]?.priceUsd)) : undefined}
+          spotUsd={
+            card.kind === "prediction" && card.symbol
+              ? (spot[card.symbol]?.priceUsd ?? prices[card.symbol as MarketSymbol]?.priceUsd)
+              : undefined
+          }
+          active={depth === 0 && !isExiting}
+          phoenixMark={card.kind === "perp" ? phoenix[card.symbol] : undefined}
           since={sinceSeen(card, seen.current.get(card.id), Date.now() / 1000, valueOf(card))}
           position={positions.find((p) =>
             card.kind === "perp" ? p.kind === "perp" && p.marketId === card.marketId : p.pmAmmMarketPda === card.marketPda

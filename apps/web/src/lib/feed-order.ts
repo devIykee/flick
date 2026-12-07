@@ -72,14 +72,19 @@ export function relevance(
   } else if (card.open24hUsd && ctx.value) {
     score += 0.5 * Math.min(1, Math.abs(ctx.value / card.open24hUsd - 1) / 0.05);
   }
-  if (ctx.held.has(card.symbol)) score += 0.5;
+  if (card.symbol && ctx.held.has(card.symbol)) score += 0.5;
+  // Real-world events are a different kind of content: a small boost keeps them in the mix.
+  if (card.kind === "prediction" && card.event) score += 0.3;
   return score;
 }
 
 /** Same asset is near-duplicate content; same kind is a little similar. */
 function similarity(a: FeedCard, b: FeedCard | undefined): number {
   if (!b) return 0;
-  if (a.symbol === b.symbol) return 1;
+  if (a.symbol !== null && a.symbol === b.symbol) return 1;
+  const sportA = a.kind === "prediction" ? a.event?.sport : undefined;
+  const sportB = b.kind === "prediction" ? b.event?.sport : undefined;
+  if (sportA && sportA === sportB) return 0.6;
   return a.kind === b.kind ? 0.3 : 0;
 }
 

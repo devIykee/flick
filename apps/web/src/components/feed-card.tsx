@@ -11,6 +11,7 @@ import { priceFormat, sizeLabel } from "@/lib/format";
 import type { PositionItem } from "@/lib/prediction-positions";
 
 import { BigNumber } from "./big-number";
+import { EventMedia, WatchLine } from "./event-media";
 import { Pressable } from "./pressable";
 import { SentimentBar } from "./sentiment-bar";
 import { Sparkline } from "./sparkline";
@@ -109,8 +110,10 @@ function PositionTag({ card, position, live }: { card: FeedCardData; position: P
  * card worth a decision (Pirolli & Card's information scent): prediction cards show the live
  * price against the strike, the gap to it, a dashed strike line on the chart, a live countdown
  * and yes / no prices; perp cards show where the price sits in its 24h range. Both show what
- * changed since you last looked, your position, and "moving" / "closing soon" chips. Every line
- * has a fixed height so live updates and "price paused" never reflow.
+ * changed since you last looked, your position, and "moving" / "closing soon" chips. Sports
+ * cards swap the chart for the match: badges over the latest official highlights (playing muted
+ * on the top card), the home-win price, World's odds for the same match, and where to watch.
+ * Every line has a fixed height so live updates and "price paused" never reflow.
  */
 export function FeedCard({
   card,
@@ -118,6 +121,8 @@ export function FeedCard({
   spotUsd,
   since,
   position,
+  active = false,
+  phoenixMark,
   sizeUsd,
   leverage,
   onSizePress,
@@ -131,6 +136,10 @@ export function FeedCard({
   since?: SinceSeen | null;
   /** The wallet's position in this market, if any. */
   position?: PositionItem;
+  /** Top card: plays its highlights. */
+  active?: boolean;
+  /** Phoenix's live mainnet mark price for this perp. */
+  phoenixMark?: number;
   sizeUsd: number;
   leverage: number;
   /** Opens the size sheet. */
@@ -142,8 +151,9 @@ export function FeedCard({
   const live = price?.priceUsd ?? 0;
   const change24h = isPerp && card.open24hUsd ? (live - card.open24hUsd) / card.open24hUsd : null;
   const secsLeft = card.kind === "prediction" ? card.expiryTs - now : null;
+  const event = card.kind === "prediction" ? card.event : null;
   const chips = [
-    isPerp ? "perp" : "predict",
+    isPerp ? "perp" : event ? event.sport : "predict",
     ...(change24h !== null && Math.abs(change24h) >= MOVING ? ["moving"] : []),
     ...(secsLeft !== null && secsLeft > 0 && secsLeft < CLOSING_SOON_H * 3600 ? ["closing soon"] : []),
   ];
@@ -174,6 +184,22 @@ export function FeedCard({
       </div>
       <h2 className="mt-2 text-title font-semibold text-balance">{isPerp ? card.symbol : card.question}</h2>
 
+      {event ? (
+        <div className="flex flex-1 flex-col justify-center gap-1 py-2">
+          <EventMedia event={event} active={active} />
+          <BigNumber value={yes} format={PERCENT_0} paused={false} />
+          <p className="h-2.5 truncate text-body text-muted tabular-nums">
+            {`${event.home} to win`}
+            {event.world ? ` · world.xyz says ${Math.round(event.world.yes * 100)}%` : ""}
+          </p>
+          <p className="h-2.5 truncate text-body text-muted tabular-nums">
+            {`yes ${Math.round(yes * 100)}¢ · no ${Math.round((1 - yes) * 100)}¢ · ${event.league}`}
+          </p>
+          <div className="h-2.5">
+            <WatchLine event={event} />
+          </div>
+        </div>
+      ) : (
       <div className="flex flex-1 flex-col justify-center py-3">
         {isPerp ? (
           <BigNumber value={live} format={priceFormat(card.open24hUsd ?? live)} paused={paused} />
@@ -212,8 +238,25 @@ export function FeedCard({
             `yes ${Math.round(yes * 100)}¢ · no ${Math.round((1 - yes) * 100)}¢ · pays $1`
           )}
         </div>
-        <p className="mt-0.5 h-2.5 truncate text-body text-muted">{sinceText ?? ""}</p>
+        <p className="mt-0.5 h-2.5 truncate text-body text-muted">
+          {sinceText ??
+            (isPerp && phoenixMark ? (
+              <a
+                href="https://phoenix.trade"
+                target="_blank"
+                rel="noreferrer"
+                // Links inside the card must not start a card drag.
+                onPointerDown={(e) => e.stopPropagation()}
+                className="tabular-nums"
+              >
+                {`phoenix mainnet ${formatUsd(phoenixMark)} ↗`}
+              </a>
+            ) : (
+              ""
+            ))}
+        </p>
       </div>
+      )}
 
       <div>
         <SentimentBar pct={card.sentimentPct} kind={card.kind} />

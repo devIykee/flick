@@ -19,6 +19,9 @@
 - **Anchor (`anchor-lang`, `anchor-spl`):** Apache-2.0.
 - **Solana Web3 / SPL Token / Wallet Adapter:** Apache-2.0 / MIT.
 - **Pyth Network (`PriceUpdateV2` / Push Oracle / Hermes API):** Apache-2.0.
+- **TheSportsDB:** fixtures, scores, team badges, TV listings and highlight links via its public API (test key). Badges and data belong to TheSportsDB and the clubs.
+- **YouTube:** highlight videos are played with YouTube's own embedded player; flick hosts no video.
+- **World (world.xyz) and Phoenix (phoenix.trade) APIs:** read-only reference odds and mark prices; see [partners.md](partners.md).
 - **Next.js, Tailwind CSS, Framer Motion, `@number-flow/react`, Lucide:** MIT / ISC.
 - **Satoshi typeface (Indian Type Foundry):** ITF Free Font License. Loaded from the Fontshare API, which the licence permits; the font files are not in this repository because the licence bans redistributing them through a public repo.
 

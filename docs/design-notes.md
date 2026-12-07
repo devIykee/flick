@@ -211,3 +211,11 @@ pm-AMM emits no swap events (its IDL has only `LZeroSuggestion`) and an RPC cann
 
   Text and muted text clear 4.5:1 (SC 1.4.3); long / short / accent text clear 3:1 for UI and large text (SC 1.4.11) and mostly 4.5:1.
 - **Why light themes.** Piepenbrock, Mayr, Mund & Buchner (Ergonomics 56(7), 2013) found positive polarity (dark text on light) improved proofreading and letter recognition for younger and older adults; dark stays the default for the trading-app feel and low light.
+
+### 3.6 Real-World Events and Partner Data
+
+- **Why events.** Information foraging (§3.3) applies to topics as much as to numbers: a feed of only crypto price thresholds is one "patch". Football and NBA fixtures add a second patch with its own scent (teams, highlights, kickoff), and MMR treats same-sport cards as similar (0.6) so they interleave with price markets rather than cluster.
+- **Opening price.** "Will HOME beat AWAY?" opens at the long-run home-win share, about 45% in football where draws exist (Pollard & Pollard, *Journal of Sports Sciences* 23(4), 2005, on long-term home advantage) and about 58% in the NBA. pm-AMM's curve then moves with trading; World's price, when available, is a better prior and is shown on the card.
+- **Settlement.** No sports oracle exists on Solana devnet, so the keeper is the pm-AMM authority and settles from TheSportsDB's final score: YES on a home win, NO on a draw or away win, nothing until a final score exists (postponed matches stay open). The card and size sheet say "by flick's keeper from the final score". The program cannot stop a dishonest keeper; requiring World's Chainlink-resolved result to agree is the planned mitigation once a World key exists.
+- **Video.** The top card plays the latest official highlights of either team, muted and looped, through YouTube's embed. Only one video decodes at a time, the thumbnail sits underneath, and the iframe ignores touches so swipes are unaffected.
+- **Partners** (full table in [partners.md](partners.md)): pm-AMM is the trading core; World and Phoenix are reference prices from mainnet venues (World's odds on sports cards, Phoenix's mark on perp cards); Solflare is where users can take the wallet.

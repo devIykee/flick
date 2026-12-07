@@ -53,7 +53,10 @@ Set these in Vercel (Production), then redeploy the web app:
 | `ADMIN_SECRET` | optional, a different long random string for `/admin`; without it `/admin` accepts `CRON_SECRET` |
 | `FAUCET_AUTHORITY_SECRET_KEY` | already set for the faucet; `/admin` and rolling markets also use it to mint test USDC to the keeper |
 | `NEXT_PUBLIC_SOLANA_RPC_URL` | a Helius (or other) devnet RPC URL. Without it the app uses public devnet RPC, which rate-limits (429) |
-| `ROLLING_MARKETS` | optional; `off` stops the keeper creating markets |
+| `ROLLING_MARKETS` | optional; `off` stops the keeper creating price markets |
+| `SPORTS_MARKETS` | optional; `off` stops the keeper creating football / NBA markets |
+| `SPORTSDB_API_KEY` | optional; TheSportsDB key. Defaults to the public test key `123` (~1 fixture per request) |
+| `WORLD_API_KEY` | optional; World (world.xyz) API key from https://docs.world.xyz/api-access/api-keys.md (2–5 days). Shows World's odds on sports cards |
 
 Then add the same `CRON_SECRET` as a GitHub Actions repository secret. `.github/workflows/keeper.yml` calls `GET /api/keeper` every 5 minutes (set the repository variable `KEEPER_URL` if the app is not at `flick-lovat.vercel.app`). Trigger it once by hand from the Actions tab to check.
 

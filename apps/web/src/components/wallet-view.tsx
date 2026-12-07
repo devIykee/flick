@@ -188,6 +188,13 @@ export function WalletView({
         {revealKey && wallet.keypair ? (
           <div className="rounded-card border border-short p-2">
             <p className="text-body text-short">anyone with this key controls the wallet. never share it.</p>
+            <p className="mt-0.5 text-body text-muted">
+              to use this wallet in{" "}
+              <a className="underline" href="https://solflare.com/download" target="_blank" rel="noreferrer">
+                solflare
+              </a>
+              : copy the key, then in solflare add wallet → import private key, and switch the network to devnet.
+            </p>
             <div className="mt-1 flex gap-1">
               <Pressable
                 className="h-5 flex-1 rounded-full border border-border text-body font-medium"

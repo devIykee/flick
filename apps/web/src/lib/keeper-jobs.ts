@@ -1,6 +1,7 @@
 import "server-only";
 
 import {
+  createReadOnlyPmAmmClient,
   buildExecuteTriggerIx,
   buildResolveWithPythIx,
   PM_AMM_PROGRAM_ID,
@@ -16,12 +17,13 @@ import {
   getAssociatedTokenAddressSync,
 } from "@solana/spl-token";
 import { PythSolanaReceiver } from "@pythnetwork/pyth-solana-receiver";
-import { Keypair, PublicKey, Transaction, sendAndConfirmTransaction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Keypair, PublicKey, Transaction, sendAndConfirmTransaction } from "@solana/web3.js";
 import bs58 from "bs58";
 
 import { ASSET_SYMBOLS, type AssetSymbol } from "./assets";
 import { keypairWallet } from "./keeper";
-import { createMarket, mintUsdc, proposeTerms } from "./market-admin";
+import { addLiquidity, createMarket, mintUsdc, proposeTerms } from "./market-admin";
+import { lookupEvent, SPORTS_MARKET_ID_BASE, sportsQuestion, upcomingFixtures } from "./sports";
 import { PERP_MARKETS } from "./markets";
 import { fetchResolverTerms, RESOLVER_PROGRAM, type ResolverTerms } from "./resolver";
 import { hermesConfig } from "./server-env";
@@ -211,4 +213,113 @@ export async function ensureRollingMarkets(keeper: Keypair): Promise<{ created: 
   const marketTerms = await proposeTerms(next.symbol, next.ts);
   const result = await createMarket(keeper, marketTerms, ROLLING_LIQUIDITY_USD);
   return { created: result.market, reason: marketTerms.question };
+}
+
+/**
+ * Opening YES price for "will HOME beat AWAY?": the long-run share of home wins. Football has
+ * draws, so a home win is about 45% (Pollard & Pollard, J. Sports Sciences 2005, on long-run home
+ * advantage); NBA home teams win about 58%. pm-AMM then moves with trading.
+ */
+const HOME_WIN_PRIOR = { football: 0.45, basketball: 0.58 } as const;
+const SPORTS_LIQUIDITY_USD = 100;
+/** List fixtures this far ahead, and stop creating once kickoff is this close. */
+const SPORTS_HORIZON_SECS = 7 * 86_400;
+const SPORTS_MIN_LEAD_SECS = 2 * HOUR_SECS;
+
+/** pm-AMM market PDA for a sports event. */
+export function sportsMarketPda(idEvent: string): PublicKey {
+  const id = BigInt(SPORTS_MARKET_ID_BASE) + BigInt(idEvent);
+  return PublicKey.findProgramAddressSync([Buffer.from("market"), u64le(id)], PM_AMM_PROGRAM)[0];
+}
+
+function u64le(v: bigint): Buffer {
+  const b = Buffer.alloc(8);
+  b.writeBigUInt64LE(v);
+  return b;
+}
+
+/**
+ * Creates the first missing market for an upcoming fixture (`lib/sports.ts`): "will HOME beat
+ * AWAY?", trading until kickoff, the keeper as authority (pm-AMM has no oracle; the keeper settles
+ * from the final score). Market id = base + TheSportsDB event id, so a fixture never gets two.
+ * One per call, under the same SOL reserve as rolling markets. `SPORTS_MARKETS=off` disables it.
+ */
+export async function ensureSportsMarkets(keeper: Keypair): Promise<{ created: string | null; reason: string }> {
+  if (process.env.SPORTS_MARKETS === "off") return { created: null, reason: "disabled" };
+  const connection = getConnection();
+  const now = Math.floor(Date.now() / 1000);
+  const fixtures = (await upcomingFixtures(now)).filter(
+    (f) => f.kickoffTs - now >= SPORTS_MIN_LEAD_SECS && f.kickoffTs - now <= SPORTS_HORIZON_SECS
+  );
+  if (fixtures.length === 0) return { created: null, reason: "no fixtures" };
+  const infos = await connection.getMultipleAccountsInfo(fixtures.map((f) => sportsMarketPda(f.idEvent)));
+  const next = fixtures.find((_, i) => !infos[i]);
+  if (!next) return { created: null, reason: "stocked" };
+
+  const sol = (await connection.getBalance(keeper.publicKey)) / 1e9;
+  if (sol < MARKET_SOL_ON_HAND + KEEPER_SOL_RESERVE) {
+    return { created: null, reason: `keeper has ${sol.toFixed(4)} SOL; needs ${MARKET_SOL_ON_HAND + KEEPER_SOL_RESERVE}` };
+  }
+  const usdc = await connection
+    .getTokenAccountBalance(getAssociatedTokenAddressSync(DEVNET_USDC_MINT, keeper.publicKey))
+    .then((b) => Number(b.value.amount) / USDC_PRECISION)
+    .catch(() => 0);
+  if (usdc < SPORTS_LIQUIDITY_USD) {
+    if (!process.env.FAUCET_AUTHORITY_SECRET_KEY) return { created: null, reason: "keeper out of USDC" };
+    await mintUsdc(keeper.publicKey, 1_000);
+  }
+
+  const pm = await createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM, DEVNET_USDC_MINT);
+  const create = await pm.ix.initializeMarket({
+    authority: keeper.publicKey,
+    marketId: BigInt(SPORTS_MARKET_ID_BASE) + BigInt(next.idEvent),
+    endTs: next.kickoffTs,
+    name: sportsQuestion(next),
+    initialPriceBps: Math.round(HOME_WIN_PRIOR[next.sport] * 10_000),
+  });
+  await sendAndConfirmTransaction(
+    connection,
+    new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), create),
+    [keeper],
+    { commitment: "confirmed" }
+  );
+  const market = sportsMarketPda(next.idEvent);
+  await addLiquidity(keeper, market, SPORTS_LIQUIDITY_USD);
+  return { created: market.toBase58(), reason: sportsQuestion(next) };
+}
+
+/**
+ * Settles every expired sports market this keeper created once TheSportsDB reports a final
+ * score: YES if the home team won, NO on a draw or an away win. Postponed or unfinished matches
+ * stay open until a result exists.
+ */
+export async function resolveSportsMarkets(keeper: Keypair): Promise<{ market: string; outcome: string }[]> {
+  const connection = getConnection();
+  const now = Math.floor(Date.now() / 1000);
+  const pm = await createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM, DEVNET_USDC_MINT);
+  const mine = (await pm.fetchAllMarkets()).filter(
+    (m) =>
+      m.account.authority.equals(keeper.publicKey) &&
+      !m.account.resolved &&
+      Number(m.account.endTs.toString()) <= now &&
+      BigInt(m.account.marketId.toString()) > BigInt(SPORTS_MARKET_ID_BASE)
+  );
+  const out: { market: string; outcome: string }[] = [];
+  for (const m of mine) {
+    const idEvent = (BigInt(m.account.marketId.toString()) - BigInt(SPORTS_MARKET_ID_BASE)).toString();
+    const ev = await lookupEvent(idEvent);
+    if (!ev?.finished || ev.homeScore === null || ev.awayScore === null) {
+      out.push({ market: m.publicKey.toBase58(), outcome: `waiting for a final score (${ev?.status ?? "unknown"})` });
+      continue;
+    }
+    const side = ev.homeScore > ev.awayScore ? "yes" : "no";
+    try {
+      const ix = await pm.ix.resolveMarket({ signer: keeper.publicKey, market: m.publicKey, side });
+      const sig = await sendAndConfirmTransaction(connection, new Transaction().add(ix), [keeper], { commitment: "confirmed" });
+      out.push({ market: m.publicKey.toBase58(), outcome: `${side} (${ev.homeScore}-${ev.awayScore}) ${sig}` });
+    } catch (err) {
+      out.push({ market: m.publicKey.toBase58(), outcome: err instanceof Error ? err.message.slice(0, 200) : "failed" });
+    }
+  }
+  return out;
 }

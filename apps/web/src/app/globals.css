@@ -17,6 +17,8 @@
   --color-accent: #a2bffe;
   /* Text on an accent fill; themes with a light accent need a dark one and vice versa. */
   --color-on-accent: #0a0a0b;
+  /* Text over video and photos (always under a dark scrim), in every theme. */
+  --color-on-media: #ffffff;
   --color-grabber: #3a3a3c;
   /* Sheet scrim: the spec's "dims to 40% black". Use as bg-scrim/40. */
   --color-scrim: #000000;

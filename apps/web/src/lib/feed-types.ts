@@ -48,11 +48,33 @@ export interface PerpCard extends CardBase {
   stats: PerpStats | null;
 }
 
+/** A real-world event behind a prediction (football, basketball), from TheSportsDB. */
+export interface EventInfo {
+  sport: "football" | "basketball";
+  league: string;
+  home: string;
+  away: string;
+  /** Unix seconds. */
+  kickoffTs: number;
+  venue: string | null;
+  homeBadge: string | null;
+  awayBadge: string | null;
+  /** YouTube id of the latest official highlights of either team. */
+  highlightsVideoId: string | null;
+  highlightsTitle: string | null;
+  /** Where to watch, by country. */
+  tv: { channel: string; country: string }[];
+  /** Odds for the same match on World (world.xyz), when `WORLD_API_KEY` is set and it lists it. */
+  world: { yes: number; url: string } | null;
+}
+
 /** A binary prediction card backed by a live `$PREDICT` pm-AMM market. */
 export interface PredictionCard extends CardBase {
   kind: "prediction";
-  /** The asset the question is about. */
-  symbol: AssetSymbol;
+  /** The asset the question is about; null for real-world events. */
+  symbol: AssetSymbol | null;
+  /** The match behind a sports market; null for price markets. */
+  event: EventInfo | null;
   /** The market's on-chain name. */
   question: string;
   /** Resolution time, Unix seconds: the resolver's expiry when one exists, else `end_ts`. */

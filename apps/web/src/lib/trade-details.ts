@@ -90,6 +90,10 @@ export function sharesFor(stakeUsd: number, sidePrice: number): number {
 
 /** The exact settlement rule, in words. */
 export function resolutionRule(card: PredictionCard): string {
+  if (card.event) {
+    const outcome = card.event.sport === "football" ? `${card.event.away} win or a draw = no` : `${card.event.away} win = no`;
+    return `yes if ${card.event.home} win · ${outcome} · final score from TheSportsDB`;
+  }
   return card.strikeUsd === null
     ? `settled by the market's creator after ${utcDateTime(card.expiryTs)}`
     : `yes if pyth ${card.symbol}/USD ≥ ${usd(card.strikeUsd)} at ${utcDateTime(card.expiryTs)}`;
@@ -109,7 +113,11 @@ export function predictionOrderDetails(card: PredictionCard, stakeUsd: number, s
     { label: "rule", value: resolutionRule(card) },
     {
       label: "settles",
-      value: card.resolverBacked ? "automatically from pyth · no admin key" : "by the market creator",
+      value: card.resolverBacked
+        ? "automatically from pyth · no admin key"
+        : card.event
+          ? "by flick's keeper from the final score"
+          : "by the market creator",
     },
   ];
   if (card.liquidityUsd !== null) rows.push({ label: "liquidity", value: usd(card.liquidityUsd) });

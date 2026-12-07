@@ -47,4 +47,5 @@ export type AdminAction =
   | { action: "propose-market"; symbol: AssetSymbol; expiryTs: number; strikeUsd?: number }
   | { action: "create-market"; symbol: AssetSymbol; expiryTs: number; strikeUsd?: number; liquidityUsd: number }
   | { action: "add-liquidity"; market: string; liquidityUsd: number }
-  | { action: "fund-keeper"; usdc: number };
+  | { action: "fund-keeper"; usdc: number }
+  | { action: "sports-next" };

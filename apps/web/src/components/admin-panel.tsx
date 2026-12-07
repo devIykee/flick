@@ -256,9 +256,14 @@ export function AdminPanel() {
           <Card
             title="perps"
             right={
-              <button type="button" className={btn} disabled={busy !== null} onClick={() => void act({ action: "run-keeper" }, "run keeper")}>
-                run keeper
-              </button>
+              <div className="flex gap-1">
+                <button type="button" className={btn} disabled={busy !== null} onClick={() => void act({ action: "sports-next" }, "next sports market")}>
+                  + sports market
+                </button>
+                <button type="button" className={btn} disabled={busy !== null} onClick={() => void act({ action: "run-keeper" }, "run keeper")}>
+                  run keeper
+                </button>
+              </div>
             }
           >
             <Row label="pool tvl" value={s.perps.poolTvlUsd === null ? "—" : usd(s.perps.poolTvlUsd)} />
