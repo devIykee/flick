@@ -165,7 +165,7 @@ export function SettingsView({
 
   const summary: Record<Page, string> = {
     appearance: `${THEMES[settings.theme].label} · haptics ${settings.haptics ? "on" : "off"}`,
-    trading: `$${prefs.sizeUsd} · ${prefs.leverage}x · ${settings.speed} · ${settings.slippageBps / 100}% slippage`,
+    trading: `$${prefs.sizeUsd} · ${prefs.leverage}x · ${settings.speed} · ${settings.slippageBps / 100}% slippage${settings.confirmTrades ? "" : " · instant"}`,
     network: latencyMs === null ? "solana devnet" : `solana devnet · ${latencyMs} ms`,
     learn: "how perps and predictions work",
     about: "contracts, data sources, docs",
@@ -241,6 +241,21 @@ export function SettingsView({
             ))}
           </div>
           <Hint>if the price moves more than this before your buy lands, it is rejected instead of filling worse.</Hint>
+        </Section>
+        <Section title="trade confirmation">
+          <div className="flex gap-1">
+            <Chip selected={settings.confirmTrades} onPress={() => update({ confirmTrades: true })}>
+              confirm
+            </Chip>
+            <Chip selected={!settings.confirmTrades} onPress={() => update({ confirmTrades: false })}>
+              instant
+            </Chip>
+          </div>
+          <Hint>
+            {settings.confirmTrades
+              ? "every swipe asks you to confirm the trade first, so a stray flick never spends anything."
+              : "swipes trade immediately at your default size. no confirmation, and no take."}
+          </Hint>
         </Section>
         <Section title="blind mode">
           <div className="flex gap-1">

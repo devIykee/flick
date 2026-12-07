@@ -23,10 +23,12 @@ export interface Settings {
   slippageBps: SlippageBps;
   haptics: boolean;
   blindMode: boolean;
+  /** Show the confirm sheet before every trade (default). Off: a swipe trades immediately. */
+  confirmTrades: boolean;
   theme: ThemeName;
 }
 
-const DEFAULTS: Settings = { speed: "normal", slippageBps: 100, haptics: true, blindMode: false, theme: "night" };
+const DEFAULTS: Settings = { speed: "normal", slippageBps: 100, haptics: true, blindMode: false, confirmTrades: true, theme: "night" };
 const STORAGE_KEY = "flick_settings_v1";
 
 function parse(raw: string | null): Settings {
@@ -40,6 +42,7 @@ function parse(raw: string | null): Settings {
         : DEFAULTS.slippageBps,
       haptics: typeof v.haptics === "boolean" ? v.haptics : DEFAULTS.haptics,
       blindMode: typeof v.blindMode === "boolean" ? v.blindMode : DEFAULTS.blindMode,
+      confirmTrades: typeof v.confirmTrades === "boolean" ? v.confirmTrades : DEFAULTS.confirmTrades,
       theme: isThemeName(v.theme) ? v.theme : DEFAULTS.theme,
     };
   } catch {
