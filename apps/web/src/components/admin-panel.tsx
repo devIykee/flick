@@ -1,16 +1,24 @@
 "use client";
 
 import {
+  Activity,
   AlertTriangle,
   ArrowUpRight,
+  BarChart3,
   Check,
+  ChevronDown,
+  ChevronRight,
   ExternalLink,
+  Inbox,
+  Layers,
   Loader2,
   LogOut,
   Moon,
-  Plus,
+  PenLine,
   RefreshCw,
   Search,
+  ShieldCheck,
+  Sparkles,
   Sun,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -27,7 +35,7 @@ const REFRESH_MS = 15_000;
 const explorer = (kind: "tx" | "address", id: string) => `https://explorer.solana.com/${kind}/${id}?cluster=devnet`;
 const SIGNATURE = /\b[1-9A-HJ-NP-Za-km-z]{86,88}\b/g;
 
-type AdminTab = "overview" | "review" | "markets" | "create" | "activity";
+type AdminTab = "overview" | "review" | "markets" | "write" | "activity";
 type MarketFilter = "all" | "awaiting" | AdminMarketKind;
 type ReviewFilter = "pending" | "approved" | "hidden" | "all";
 
@@ -38,8 +46,6 @@ interface LogEntry {
   text: string;
 }
 
-const SERIF = "font-[Georgia,Charter,'Iowan_Old_Style','Times_New_Roman',serif]";
-
 function toInputUtc(ts: number): string {
   return new Date(ts * 1000).toISOString().slice(0, 16);
 }
@@ -49,7 +55,7 @@ function shortAddr(addr: string): string {
 }
 
 const KIND_LABELS: Record<AdminMarketKind, string> = {
-  pyth: "Pyth",
+  pyth: "Pyth Price",
   sports: "Sports",
   world: "World",
   polymarket: "Polymarket",
@@ -58,13 +64,43 @@ const KIND_LABELS: Record<AdminMarketKind, string> = {
   other: "Other",
 };
 
+const LIQUIDITY_PRESETS = [50, 100, 250, 500] as const;
+
+function Linkify({ text, accent }: { text: string; accent: string }) {
+  const parts: (string | { sig: string })[] = [];
+  let last = 0;
+  for (const m of text.matchAll(SIGNATURE)) {
+    const i = m.index ?? 0;
+    if (i > last) parts.push(text.slice(last, i));
+    parts.push({ sig: m[0] });
+    last = i + m[0].length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return (
+    <>
+      {parts.map((p, i) =>
+        typeof p === "string" ? (
+          <span key={i}>{p}</span>
+        ) : (
+          <a
+            key={i}
+            href={explorer("tx", p.sig)}
+            target="_blank"
+            rel="noreferrer"
+            className={`underline underline-offset-2 ${accent}`}
+          >
+            {`${p.sig.slice(0, 6)}…${p.sig.slice(-4)}`}
+          </a>
+        )
+      )}
+    </>
+  );
+}
+
 /**
- * Medium-inspired editorial operator studio for `flick`.
- * Unlocks with `ADMIN_SECRET` (session storage only) and provides:
- * - Revenue & fee breakdown (keeper 1% pm-AMM creator fees, resolver PDA accrual, perps pool fees)
- * - Community Markets eligibility review queue (on-chain SPL Memo v2 Approve / Hide)
- * - Unified searchable directory of every Flick pm-AMM market with Resolve / Settle / +$100 actions
- * - Operator Pyth market composer and chronological on-chain activity log.
+ * Modern Medium Writing & Partner Studio for `flick` — 100% Satoshi typography,
+ * persistent left studio rail, visual liquidity bar chart, distraction-free market composer,
+ * inline odds meters on every market row, and collapsible system diagnostics.
  */
 export function AdminPanel() {
   const { handleOf } = useHandles();
@@ -76,19 +112,22 @@ export function AdminPanel() {
   const [log, setLog] = useState<LogEntry[]>([]);
   const [tab, setTab] = useState<AdminTab>("overview");
   const [dark, setDark] = useState(false);
+  const [showSystem, setShowSystem] = useState(false);
+  const [hoveredKind, setHoveredKind] = useState<AdminMarketKind | null>(null);
 
   // Filters
   const [reviewFilter, setReviewFilter] = useState<ReviewFilter>("pending");
   const [marketFilter, setMarketFilter] = useState<MarketFilter>("all");
   const [marketQuery, setMarketQuery] = useState("");
 
-  // Create market composer
+  // Medium-style Market Writer state
   const now = Math.floor(Date.now() / 1000);
   const [symbol, setSymbol] = useState<AssetSymbol>("SOL");
   const [expiry, setExpiry] = useState(() => toInputUtc(now - (now % 3600) + 24 * 3600));
   const [strike, setStrike] = useState("");
   const [liquidity, setLiquidity] = useState("100");
   const [preview, setPreview] = useState<{ question: string; openingProb: number; sigma: number; spotUsd: number } | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
 
   useEffect(() => {
     try {
@@ -117,15 +156,16 @@ export function AdminPanel() {
     try {
       const res = await fetch("/api/admin/status", { headers: { Authorization: `Bearer ${secret}` }, cache: "no-store" });
       if (res.status === 401) {
+        window.sessionStorage.removeItem(SECRET_KEY);
         setSecret(null);
-        setLoadError("Invalid admin secret.");
+        setLoadError("Invalid studio secret.");
         return;
       }
-      if (!res.ok) throw new Error(`Status ${res.status}`);
+      if (!res.ok) throw new Error(await res.text());
       setStatus((await res.json()) as AdminStatus);
       setLoadError(null);
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "Failed to load status");
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : String(e));
     }
   }, [secret]);
 
@@ -136,87 +176,148 @@ export function AdminPanel() {
     return () => clearInterval(t);
   }, [secret, load]);
 
-  const act = useCallback(
-    async (body: AdminAction, label: string): Promise<Record<string, unknown> | null> => {
-      if (!secret) return null;
-      setBusy(label);
+  const act = async (body: AdminAction, label: string): Promise<Record<string, unknown> | null> => {
+    if (!secret) return null;
+    setBusy(label);
+    try {
+      const res = await fetch("/api/admin/action", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const text = await res.text();
+      let parsed: Record<string, unknown> = {};
       try {
-        const res = await fetch("/api/admin/action", {
-          method: "POST",
-          headers: { Authorization: `Bearer ${secret}`, "content-type": "application/json" },
-          body: JSON.stringify(body),
-        });
-        const json = (await res.json()) as Record<string, unknown>;
-        setLog((l) => [{ at: Date.now(), action: label, ok: res.ok && json.ok !== false, text: JSON.stringify(json, null, 2) }, ...l].slice(0, 40));
-        void load();
-        return json;
-      } catch (err) {
-        setLog((l) => [{ at: Date.now(), action: label, ok: false, text: err instanceof Error ? err.message : "failed" }, ...l]);
-        return null;
-      } finally {
-        setBusy(null);
+        parsed = JSON.parse(text) as Record<string, unknown>;
+      } catch {
+        parsed = { raw: text };
       }
-    },
-    [secret, load]
-  );
+      const ok = res.ok;
+      const summary = ok ? JSON.stringify(parsed) : String(parsed.error ?? text);
+      setLog((l) => [{ at: Date.now(), action: label, ok, text: summary }, ...l].slice(0, 60));
+      if (ok && body.action !== "propose-market") void load();
+      return ok ? parsed : null;
+    } catch (e) {
+      setLog((l) => [{ at: Date.now(), action: label, ok: false, text: e instanceof Error ? e.message : String(e) }, ...l]);
+      return null;
+    } finally {
+      setBusy(null);
+    }
+  };
 
-  const unlock = () => {
+  const parsedExpiryTs = Math.floor(Date.parse(expiry.endsWith("Z") ? expiry : `${expiry}Z`) / 1000);
+  const parsedStrike = strike.trim() ? Number(strike) : undefined;
+  const parsedLiquidity = Number(liquidity);
+
+  // Auto-preview Black-Scholes terms whenever the Write Market canvas is open and inputs change.
+  useEffect(() => {
+    if (!secret || tab !== "write" || !Number.isFinite(parsedExpiryTs)) return;
+    let cancelled = false;
+    setPreviewLoading(true);
+    const timer = setTimeout(() => {
+      fetch("/api/admin/action", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "propose-market",
+          symbol,
+          expiryTs: parsedExpiryTs,
+          strikeUsd: parsedStrike,
+        }),
+      })
+        .then((r) => (r.ok ? (r.json() as Promise<Record<string, unknown>>) : null))
+        .then((data) => {
+          if (cancelled || !data) return;
+          setPreview({
+            question: String(data.question ?? ""),
+            openingProb: Number(data.openingProb ?? 0.5),
+            sigma: Number(data.sigma ?? 0),
+            spotUsd: Number(data.spotUsd ?? 0),
+          });
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (!cancelled) setPreviewLoading(false);
+        });
+    }, 280);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [secret, tab, symbol, parsedExpiryTs, parsedStrike]);
+
+  const submitSecret = (e: React.FormEvent) => {
+    e.preventDefault();
     const s = draft.trim();
     if (!s) return;
-    try {
-      window.sessionStorage.setItem(SECRET_KEY, s);
-    } catch {
-      // Session only.
-    }
-    setLoadError(null);
+    window.sessionStorage.setItem(SECRET_KEY, s);
     setSecret(s);
+    setDraft("");
+    setLoadError(null);
   };
 
   const lock = () => {
-    try {
-      window.sessionStorage.removeItem(SECRET_KEY);
-    } catch {
-      // Nothing stored.
-    }
+    window.sessionStorage.removeItem(SECRET_KEY);
     setSecret(null);
     setStatus(null);
   };
 
-  // Medium-inspired editorial palette (crisp paper light or calm charcoal dark)
+  // Curated Medium + X Design-Engineer Palette (Satoshi-first, zero file-cabinet clutter)
   const c = dark
     ? {
-        page: "bg-[#0e0e10] text-[#f2f2f3]",
-        header: "bg-[#0e0e10]/90 border-[#242428]",
-        subtleBg: "bg-[#17171b]",
-        pillBg: "bg-[#1f1f24] text-[#e4e4e7]",
-        border: "border-[#242428]",
-        muted: "text-[#94949c]",
-        primaryBtn: "bg-[#f5f5f7] text-[#0e0e10] hover:bg-[#e2e2e6]",
-        greenBtn: "bg-[#1a8917] text-[#ffffff] hover:bg-[#156d12]",
+        bg: "bg-[#0c0c0d]",
+        rail: "bg-[#111113]",
+        card: "bg-[#141416]",
+        cardHover: "hover:border-[#303036]",
+        text: "text-[#f4f4f5]",
+        muted: "text-[#8e8e93]",
+        faint: "text-[#636369]",
+        border: "border-[#232327]",
+        divide: "divide-[#232327]",
+        hoverBg: "hover:bg-[#1b1b1f]",
+        activeNav: "bg-[#1c1c20] text-[#f4f4f5] font-semibold",
+        pillBg: "bg-[#1c1c20] text-[#d4d4d8]",
+        inputBg: "bg-transparent text-[#f4f4f5] placeholder:text-[#636369]",
+        primaryBtn: "bg-[#f4f4f5] text-[#0c0c0d] hover:bg-[#e4e4e7]",
+        outlineBtn: "border border-[#2b2b31] text-[#e4e4e7] hover:bg-[#1b1b1f]",
+        greenBtn: "bg-[#1a8917] text-[#ffffff] hover:bg-[#157513]",
         greenText: "text-[#34d399]",
+        greenBar: "bg-[#22c55e]",
+        greenBarSoft: "bg-[#22c55e]/25",
         redText: "text-[#f87171]",
         amberText: "text-[#fbbf24]",
-        outlineBtn: "border border-[#323238] text-[#e4e4e7] hover:bg-[#1f1f24]",
-        input: "border border-[#2e2e34] bg-[#17171b] text-[#f2f2f3] placeholder:text-[#71717a]",
       }
     : {
-        page: "bg-[#ffffff] text-[#242424]",
-        header: "bg-[#ffffff]/92 border-[#f0f0f0]",
-        subtleBg: "bg-[#fafafa]",
-        pillBg: "bg-[#f2f2f2] text-[#242424]",
-        border: "border-[#f0f0f0]",
+        bg: "bg-[#ffffff]",
+        rail: "bg-[#fafafa]",
+        card: "bg-[#ffffff]",
+        cardHover: "hover:border-[#d4d4d8]",
+        text: "text-[#191919]",
         muted: "text-[#6b6b6b]",
+        faint: "text-[#9ca3af]",
+        border: "border-[#ececec]",
+        divide: "divide-[#ececec]",
+        hoverBg: "hover:bg-[#f4f4f5]",
+        activeNav: "bg-[#f0f0f0] text-[#191919] font-semibold",
+        pillBg: "bg-[#f4f4f5] text-[#404040]",
+        inputBg: "bg-transparent text-[#191919] placeholder:text-[#9ca3af]",
         primaryBtn: "bg-[#191919] text-[#ffffff] hover:bg-[#000000]",
+        outlineBtn: "border border-[#e2e2e2] text-[#242424] hover:bg-[#f7f7f7]",
         greenBtn: "bg-[#1a8917] text-[#ffffff] hover:bg-[#156d12]",
         greenText: "text-[#1a8917]",
+        greenBar: "bg-[#1a8917]",
+        greenBarSoft: "bg-[#1a8917]/20",
         redText: "text-[#c94a4a]",
         amberText: "text-[#b45309]",
-        outlineBtn: "border border-[#d9d9d9] text-[#242424] hover:border-[#242424]",
-        input: "border border-[#e0e0e0] bg-[#ffffff] text-[#242424] placeholder:text-[#9b9b9b]",
       };
 
   const pendingReviews = useMemo(
     () => (status?.communityMarkets ?? []).filter((m) => m.moderation === "pending"),
+    [status]
+  );
+
+  const awaitingResolutionCount = useMemo(
+    () => (status?.allMarkets ?? []).filter((m) => m.status === "awaiting resolution").length,
     [status]
   );
 
@@ -226,1024 +327,1206 @@ export function AdminPanel() {
     return list.filter((m) => m.moderation === reviewFilter);
   }, [status, reviewFilter]);
 
-  const awaitingResolutionCount = useMemo(
-    () => (status?.allMarkets ?? []).filter((m) => m.status === "awaiting resolution").length,
-    [status]
-  );
-
   const filteredMarkets = useMemo(() => {
     const list = status?.allMarkets ?? [];
     const q = marketQuery.trim().toLowerCase();
     return list.filter((m) => {
       if (marketFilter === "awaiting" && m.status !== "awaiting resolution") return false;
       if (marketFilter !== "all" && marketFilter !== "awaiting" && m.kind !== marketFilter) return false;
-      if (q && !m.question.toLowerCase().includes(q) && !m.market.toLowerCase().includes(q) && !m.kind.includes(q)) {
-        return false;
-      }
+      if (q && !m.question.toLowerCase().includes(q) && !m.market.toLowerCase().includes(q)) return false;
       return true;
     });
   }, [status, marketFilter, marketQuery]);
 
-  const expiryTs = Math.floor(Date.parse(`${expiry}:00Z`) / 1000);
-  const marketBody = { symbol, expiryTs, strikeUsd: strike ? Number(strike) : undefined };
+  // Visual bar chart series: liquidity & market count grouped by category.
+  const categoryStats = useMemo(() => {
+    const order: AdminMarketKind[] = ["sports", "world", "pyth", "polymarket", "panta", "community"];
+    const map = new Map<AdminMarketKind, { kind: AdminMarketKind; label: string; count: number; live: number; liquidity: number }>();
+    for (const k of order) {
+      map.set(k, { kind: k, label: KIND_LABELS[k], count: 0, live: 0, liquidity: 0 });
+    }
+    for (const m of status?.allMarkets ?? []) {
+      const key = map.has(m.kind) ? m.kind : "pyth";
+      const entry = map.get(key)!;
+      entry.count += 1;
+      if (m.status === "live") entry.live += 1;
+      entry.liquidity += m.liquidityUsd ?? 0;
+    }
+    return [...map.values()].sort((a, b) => b.liquidity - a.liquidity);
+  }, [status]);
 
-  // Medium-style serene unlock screen
+  const maxCategoryLiq = useMemo(
+    () => Math.max(1, ...categoryStats.map((x) => x.liquidity)),
+    [categoryStats]
+  );
+
+  const configChecks = useMemo(() => {
+    if (!status) return [];
+    return [
+      { name: "PYTH_API_KEY", ok: status.config.pythApiKey, desc: "Hermes prices, history & resolutions" },
+      { name: "KEEPER_SECRET_KEY", ok: status.config.keeperKey, desc: "Signs pushes, settlements & approvals" },
+      { name: "CRON_SECRET", ok: status.config.cronSecret, desc: "5-min GitHub Actions keeper schedule" },
+      { name: "ADMIN_SECRET", ok: status.config.adminSecret, desc: "Studio access key" },
+      { name: "FAUCET_AUTHORITY", ok: status.config.faucetAuthority, desc: "User faucet & keeper USDC minting" },
+    ];
+  }, [status]);
+
+  const passingChecks = configChecks.filter((x) => x.ok).length;
+
+  // ── UNLOCK GATE ─────────────────────────────────────────────────────────────
   if (!secret) {
     return (
-      <div className={`min-h-dvh ${c.page} transition-colors`}>
-        <main className="mx-auto flex min-h-dvh max-w-[440px] flex-col justify-center px-[24px] py-[48px]">
-          <p className={`text-[13px] font-medium tracking-[0.06em] uppercase ${c.muted}`}>Operator Studio</p>
-          <h1 className={`${SERIF} mt-[8px] text-[40px] leading-[46px] font-bold tracking-[-0.03em]`}>flick</h1>
-          <p className={`mt-[12px] text-[16px] leading-[24px] ${c.muted}`}>
-            Sign in with your <code className="text-[14px]">ADMIN_SECRET</code> to review community markets, monitor protocol fees, and manage on-chain operations.
-          </p>
-          <div className="mt-[28px] flex flex-col gap-[12px]">
-            <input
-              type="password"
-              autoComplete="current-password"
-              placeholder="Enter admin secret…"
-              className={`h-[46px] w-full rounded-[10px] px-[16px] text-[15px] focus:outline-none ${c.input}`}
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && unlock()}
-              aria-label="admin secret"
-            />
+      <div className={`min-h-dvh font-sans ${c.bg} ${c.text}`}>
+        <div className="mx-auto flex min-h-dvh max-w-[420px] flex-col justify-center px-[24px] py-[48px]">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-[8px]">
+              <span className="text-[22px] font-bold tracking-[-0.03em]">flick</span>
+              <span className={`rounded-full px-[9px] py-[2px] text-[11px] font-semibold ${c.pillBg}`}>Studio</span>
+            </div>
             <button
               type="button"
-              className={`h-[46px] w-full rounded-full text-[15px] font-medium transition-colors ${c.primaryBtn}`}
-              onClick={unlock}
+              onClick={toggleDark}
+              aria-label="Toggle theme"
+              className={`flex size-[34px] items-center justify-center rounded-full border ${c.border} ${c.muted} ${c.hoverBg}`}
             >
-              Unlock Studio
+              {dark ? <Sun size={15} /> : <Moon size={15} />}
             </button>
           </div>
-          {loadError && <p className={`mt-[12px] text-[14px] ${c.redText}`}>{loadError}</p>}
-        </main>
+
+          <h1 className="mt-[44px] text-[34px] leading-[40px] font-bold tracking-[-0.035em]">
+            Sign in to Studio
+          </h1>
+          <p className={`mt-[10px] text-[15px] leading-[23px] ${c.muted}`}>
+            Track trading fees, review community questions, and publish new prediction markets on Solana devnet.
+          </p>
+
+          <form onSubmit={submitSecret} className="mt-[32px] flex flex-col gap-[16px]">
+            <input
+              type="password"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder="Enter ADMIN_SECRET"
+              autoFocus
+              className={`h-[48px] w-full border-b text-[16px] font-medium transition-colors focus:border-[#1a8917] focus:outline-none ${c.border} ${c.inputBg}`}
+            />
+            {loadError && <p className={`text-[13px] font-medium ${c.redText}`}>{loadError}</p>}
+            <button
+              type="submit"
+              className={`mt-[8px] h-[44px] w-full rounded-full text-[14px] font-semibold transition-colors ${c.greenBtn}`}
+            >
+              Continue to Studio
+            </button>
+          </form>
+
+          <a
+            href="/"
+            className={`mt-[32px] inline-flex items-center gap-[4px] text-[13px] font-medium hover:underline ${c.muted}`}
+          >
+            Back to flick <ArrowUpRight size={13} />
+          </a>
+        </div>
       </div>
     );
   }
 
   const s = status;
-  const anyOraclePaused = (s?.oracle ?? []).some((o) => o.paused);
-  const keeperLowSol = s?.keeper ? s.keeper.sol < 0.08 : true;
-  const healthy = Boolean(s && !anyOraclePaused && !keeperLowSol);
+  const hoveredStat = hoveredKind ? categoryStats.find((x) => x.kind === hoveredKind) ?? null : null;
+
+  const navItems: { id: AdminTab; label: string; Icon: typeof BarChart3; badge: number | null; green?: boolean }[] = [
+    { id: "overview", label: "Overview", Icon: BarChart3, badge: null },
+    { id: "review", label: "Review Queue", Icon: Inbox, badge: pendingReviews.length > 0 ? pendingReviews.length : null, green: true },
+    { id: "markets", label: "Markets", Icon: Layers, badge: s ? s.allMarkets.length : null },
+    { id: "activity", label: "Activity", Icon: Activity, badge: log.length > 0 ? log.length : null },
+  ];
 
   return (
-    <div className={`min-h-dvh ${c.page} transition-colors`}>
-      {/* Sticky Medium-style Minimal Top Navigation */}
-      <header className={`sticky top-0 z-30 border-b backdrop-blur-md ${c.header}`}>
-        <div className="mx-auto flex h-[60px] max-w-[1040px] items-center justify-between px-[20px]">
-          <div className="flex items-center gap-[12px]">
-            <span className={`${SERIF} text-[26px] leading-none font-bold tracking-[-0.04em]`}>flick</span>
-            <span className={`rounded-full px-[10px] py-[3px] text-[12px] font-medium ${c.pillBg}`}>Studio</span>
-            {s && (
-              <span className={`hidden items-center gap-[6px] text-[12px] sm:inline-flex ${c.muted}`}>
-                <span
-                  className={`size-[7px] rounded-full ${healthy ? "bg-[#1a8917]" : "bg-[#f59e0b]"}`}
-                  aria-hidden
-                />
-                {healthy ? "All systems operational" : keeperLowSol ? "Keeper SOL low" : "Oracle paused"}
-              </span>
+    <div className={`min-h-dvh font-sans transition-colors ${c.bg} ${c.text}`}>
+      <div className="mx-auto flex min-h-dvh max-w-[1320px] flex-col lg:flex-row">
+        {/* ─────────── LEFT EDITORIAL STUDIO RAIL (DESKTOP) ─────────── */}
+        <aside
+          className={`hidden w-[248px] shrink-0 flex-col justify-between border-r px-[20px] py-[24px] lg:sticky lg:top-0 lg:flex lg:h-dvh ${c.rail} ${c.border}`}
+        >
+          <div>
+            {/* Studio Wordmark */}
+            <div className="flex items-center justify-between px-[8px]">
+              <button type="button" onClick={() => setTab("overview")} className="flex items-center gap-[8px] text-left">
+                <span className="text-[22px] font-bold tracking-[-0.035em]">flick</span>
+                <span className={`rounded-full px-[8px] py-[2px] text-[11px] font-semibold ${c.pillBg}`}>Studio</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void load()}
+                aria-label="Refresh devnet telemetry"
+                className={`flex size-[30px] items-center justify-center rounded-full ${c.muted} ${c.hoverBg}`}
+              >
+                <RefreshCw size={14} className={busy ? "animate-spin" : ""} />
+              </button>
+            </div>
+
+            {/* Signature Medium Green Write CTA */}
+            <button
+              type="button"
+              onClick={() => setTab("write")}
+              className={`mt-[24px] flex h-[40px] w-full items-center justify-center gap-[8px] rounded-full text-[14px] font-semibold transition-colors ${c.greenBtn}`}
+            >
+              <PenLine size={15} strokeWidth={2} />
+              <span>New Market</span>
+            </button>
+
+            {/* Editorial Rail Links */}
+            <nav className="mt-[20px] flex flex-col gap-[4px]" aria-label="Studio navigation">
+              {navItems.map(({ id, label, Icon, badge, green }) => {
+                const active = tab === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setTab(id)}
+                    className={`flex h-[40px] w-full items-center justify-between rounded-[10px] px-[12px] text-[14px] transition-colors ${
+                      active ? c.activeNav : `${c.muted} ${c.hoverBg}`
+                    }`}
+                  >
+                    <span className="flex items-center gap-[10px]">
+                      <Icon size={16} strokeWidth={active ? 2 : 1.75} />
+                      <span>{label}</span>
+                    </span>
+                    {badge !== null && (
+                      <span
+                        className={`rounded-full px-[8px] py-[1px] text-[11px] font-semibold tabular-nums ${
+                          green ? "bg-[#1a8917] text-[#ffffff]" : c.pillBg
+                        }`}
+                      >
+                        {badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+
+          {/* Rail Footer: Live Devnet Status + Quiet Controls */}
+          <div className={`border-t pt-[16px] ${c.border}`}>
+            {s?.keeper && (
+              <div className="mb-[14px] px-[8px]">
+                <div className="flex items-center gap-[7px]">
+                  <span className="size-[7px] rounded-full bg-[#1a8917]" />
+                  <span className="text-[12px] font-semibold">Solana Devnet</span>
+                </div>
+                <p className={`mt-[3px] text-[12px] tabular-nums ${c.muted}`}>
+                  {`${s.keeper.sol.toFixed(3)} SOL · ${usd(s.keeper.usdc)}`}
+                </p>
+              </div>
             )}
-          </div>
 
-          <div className="flex items-center gap-[8px]">
-            <a
-              href="/"
-              target="_blank"
-              rel="noreferrer"
-              className={`hidden items-center gap-[4px] rounded-full px-[12px] py-[6px] text-[13px] sm:inline-flex ${c.muted} hover:underline`}
-            >
-              Live App <ArrowUpRight size={14} />
-            </a>
-            <a
-              href="/api/stats"
-              target="_blank"
-              rel="noreferrer"
-              className={`hidden items-center gap-[4px] rounded-full px-[12px] py-[6px] text-[13px] sm:inline-flex ${c.muted} hover:underline`}
-            >
-              /api/stats <ArrowUpRight size={14} />
-            </a>
-            <button
-              type="button"
-              aria-label="toggle light or dark theme"
-              onClick={toggleDark}
-              className={`flex size-[34px] items-center justify-center rounded-full ${c.outlineBtn}`}
-            >
-              {dark ? <Sun size={15} /> : <Moon size={15} />}
-            </button>
-            <button
-              type="button"
-              aria-label="refresh status"
-              onClick={() => void load()}
-              className={`flex size-[34px] items-center justify-center rounded-full ${c.outlineBtn}`}
-            >
-              <RefreshCw size={15} />
-            </button>
-            <button
-              type="button"
-              aria-label="lock studio"
-              onClick={lock}
-              className={`flex size-[34px] items-center justify-center rounded-full ${c.outlineBtn}`}
-            >
-              <LogOut size={15} />
-            </button>
+            <div className="flex items-center justify-between px-[4px]">
+              <a
+                href="/"
+                className={`inline-flex h-[32px] items-center gap-[4px] rounded-full px-[10px] text-[12px] font-medium ${c.muted} ${c.hoverBg}`}
+              >
+                Open App <ArrowUpRight size={13} />
+              </a>
+              <div className="flex items-center gap-[4px]">
+                <button
+                  type="button"
+                  onClick={toggleDark}
+                  aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
+                  className={`flex size-[32px] items-center justify-center rounded-full ${c.muted} ${c.hoverBg}`}
+                >
+                  {dark ? <Sun size={15} /> : <Moon size={15} />}
+                </button>
+                <button
+                  type="button"
+                  onClick={lock}
+                  aria-label="Sign out"
+                  className={`flex size-[32px] items-center justify-center rounded-full ${c.muted} ${c.hoverBg}`}
+                >
+                  <LogOut size={15} />
+                </button>
+              </div>
+            </div>
           </div>
-        </div>
+        </aside>
 
-        {/* Medium-style Horizontal Editorial Underline Tabs */}
-        <div className="mx-auto max-w-[1040px] overflow-x-auto px-[20px]">
-          <nav className="flex items-center gap-[28px]" aria-label="Studio sections">
-            {(
-              [
-                { id: "overview", label: "Overview", badge: null },
-                { id: "review", label: "Review Queue", badge: pendingReviews.length > 0 ? pendingReviews.length : null, accent: true },
-                { id: "markets", label: "All Markets", badge: s ? s.allMarkets.length : null },
-                { id: "create", label: "Create Market", badge: null },
-                { id: "activity", label: "Activity", badge: log.length > 0 ? log.length : null },
-              ] as const
-            ).map((item) => {
-              const active = tab === item.id;
+        {/* ─────────── MOBILE / TABLET TOP BAR ─────────── */}
+        <header className={`sticky top-0 z-20 border-b backdrop-blur-md lg:hidden ${c.bg}/95 ${c.border}`}>
+          <div className="flex h-[56px] items-center justify-between px-[16px]">
+            <div className="flex items-center gap-[8px]">
+              <span className="text-[20px] font-bold tracking-[-0.03em]">flick</span>
+              <span className={`rounded-full px-[8px] py-[2px] text-[11px] font-semibold ${c.pillBg}`}>Studio</span>
+            </div>
+            <div className="flex items-center gap-[6px]">
+              <button
+                type="button"
+                onClick={() => setTab("write")}
+                className={`inline-flex h-[32px] items-center gap-[5px] rounded-full px-[12px] text-[12px] font-semibold ${c.greenBtn}`}
+              >
+                <PenLine size={13} /> New
+              </button>
+              <button
+                type="button"
+                onClick={toggleDark}
+                aria-label="Toggle theme"
+                className={`flex size-[32px] items-center justify-center rounded-full ${c.muted} ${c.hoverBg}`}
+              >
+                {dark ? <Sun size={15} /> : <Moon size={15} />}
+              </button>
+              <button
+                type="button"
+                onClick={lock}
+                aria-label="Sign out"
+                className={`flex size-[32px] items-center justify-center rounded-full ${c.muted} ${c.hoverBg}`}
+              >
+                <LogOut size={15} />
+              </button>
+            </div>
+          </div>
+          <nav className="no-scrollbar flex items-center gap-[22px] overflow-x-auto px-[16px]">
+            {navItems.map(({ id, label, badge, green }) => {
+              const active = tab === id;
               return (
                 <button
-                  key={item.id}
+                  key={id}
                   type="button"
-                  onClick={() => setTab(item.id)}
-                  className={`relative flex shrink-0 items-center gap-[7px] py-[13px] text-[14px] transition-colors ${
-                    active ? "font-medium" : `${c.muted}`
+                  onClick={() => setTab(id)}
+                  className={`relative flex shrink-0 items-center gap-[6px] py-[11px] text-[13px] ${
+                    active ? "font-semibold" : c.muted
                   }`}
                 >
-                  <span>{item.label}</span>
-                  {item.badge !== null && (
+                  <span>{label}</span>
+                  {badge !== null && (
                     <span
-                      className={`rounded-full px-[7px] py-[1px] text-[11px] font-semibold tabular-nums ${
-                        "accent" in item && item.accent ? "bg-[#1a8917] text-[#ffffff]" : c.pillBg
+                      className={`rounded-full px-[6px] py-[1px] text-[10px] font-semibold tabular-nums ${
+                        green ? "bg-[#1a8917] text-[#ffffff]" : c.pillBg
                       }`}
                     >
-                      {item.badge}
+                      {badge}
                     </span>
                   )}
                   {active && (
-                    <span
-                      className={`absolute inset-x-0 bottom-0 h-[1.5px] ${dark ? "bg-[#f5f5f7]" : "bg-[#242424]"}`}
-                      aria-hidden
-                    />
+                    <span className={`absolute inset-x-0 bottom-0 h-[1.5px] ${dark ? "bg-[#f4f4f5]" : "bg-[#191919]"}`} />
                   )}
                 </button>
               );
             })}
           </nav>
-        </div>
-      </header>
+        </header>
 
-      <main className="mx-auto max-w-[1040px] px-[20px] py-[36px]">
-        {/* Live Busy / Error Banners */}
-        {busy && (
-          <div className={`mb-[24px] flex items-center gap-[10px] rounded-[12px] border px-[16px] py-[12px] text-[14px] ${c.subtleBg} ${c.border}`}>
-            <Loader2 size={16} className="animate-spin" />
-            <span>{`Executing on Solana devnet: ${busy}…`}</span>
-          </div>
-        )}
-        {loadError && (
-          <div className={`mb-[24px] flex items-center gap-[10px] rounded-[12px] border border-[#c94a4a]/40 px-[16px] py-[12px] text-[14px] ${c.redText}`}>
-            <AlertTriangle size={16} />
-            <span>{loadError}</span>
-          </div>
-        )}
+        {/* ─────────── MAIN EDITORIAL CONTENT CANVAS ─────────── */}
+        <main className="min-w-0 flex-1 px-[20px] py-[32px] lg:px-[52px] lg:py-[44px]">
+          {/* Live Execution / Error Toast Strip */}
+          {busy && (
+            <div className={`mb-[24px] flex items-center gap-[10px] rounded-[12px] border px-[16px] py-[12px] text-[14px] ${c.card} ${c.border}`}>
+              <Loader2 size={15} className="animate-spin text-[#1a8917]" />
+              <span className="font-medium">{`Sending on Solana devnet: ${busy}…`}</span>
+            </div>
+          )}
+          {loadError && (
+            <div className={`mb-[24px] flex items-center gap-[10px] rounded-[12px] border border-[#c94a4a]/40 px-[16px] py-[12px] text-[14px] ${c.redText}`}>
+              <AlertTriangle size={15} />
+              <span>{loadError}</span>
+            </div>
+          )}
 
-        {!s ? (
-          <div className={`py-[80px] text-center text-[15px] ${c.muted}`}>Loading live Solana devnet state…</div>
-        ) : (
-          <>
-            {/* ───────────────────────── OVERVIEW TAB ───────────────────────── */}
-            {tab === "overview" && (
-              <div className="flex flex-col gap-[40px]">
-                {/* Editorial Title + Quick Action Strip */}
-                <section className="flex flex-col justify-between gap-[20px] md:flex-row md:items-end">
-                  <div>
-                    <h1 className={`${SERIF} text-[36px] leading-[42px] font-bold tracking-[-0.025em]`}>Protocol Overview</h1>
-                    <p className={`mt-[6px] text-[15px] ${c.muted}`}>
-                      {`Live Solana devnet telemetry · updated ${new Date(s.updatedAt).toLocaleTimeString()}`}
-                    </p>
-                  </div>
+          {!s ? (
+            <div className={`py-[96px] text-center text-[15px] ${c.muted}`}>Loading Solana devnet studio…</div>
+          ) : (
+            <>
+              {/* ═══════════════════ OVERVIEW (MEDIUM PARTNER STATS) ═══════════════════ */}
+              {tab === "overview" && (
+                <div className="mx-auto flex max-w-[920px] flex-col gap-[36px]">
+                  {/* Hero Header */}
+                  <section className="flex flex-col justify-between gap-[18px] sm:flex-row sm:items-end">
+                    <div>
+                      <p className={`text-[13px] font-medium ${c.muted}`}>
+                        {`Solana Devnet · Updated ${new Date(s.updatedAt).toLocaleTimeString()}`}
+                      </p>
+                      <h1 className="mt-[4px] text-[36px] leading-[42px] font-bold tracking-[-0.035em]">
+                        Studio Overview
+                      </h1>
+                    </div>
 
-                  <div className="flex flex-wrap items-center gap-[8px]">
-                    <button
-                      type="button"
-                      disabled={busy !== null}
-                      onClick={() => void act({ action: "run-keeper" }, "run keeper")}
-                      className={`h-[38px] rounded-full px-[18px] text-[13px] font-medium transition-colors disabled:opacity-45 ${c.primaryBtn}`}
-                    >
-                      Run Keeper
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy !== null}
-                      onClick={() => void act({ action: "push-prices" }, "push pyth prices")}
-                      className={`h-[38px] rounded-full px-[16px] text-[13px] font-medium transition-colors disabled:opacity-45 ${c.outlineBtn}`}
-                    >
-                      Push Pyth
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy !== null}
-                      onClick={() => void act({ action: "sports-next" }, "create next sports market")}
-                      className={`h-[38px] rounded-full px-[16px] text-[13px] font-medium transition-colors disabled:opacity-45 ${c.outlineBtn}`}
-                    >
-                      + Sports
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy !== null}
-                      onClick={() => void act({ action: "mirror-next" }, "create next mirror market")}
-                      className={`h-[38px] rounded-full px-[16px] text-[13px] font-medium transition-colors disabled:opacity-45 ${c.outlineBtn}`}
-                    >
-                      + World / Mirror
-                    </button>
-                  </div>
-                </section>
-
-                {/* 4-Up Editorial KPI Strip */}
-                <section className={`grid gap-[24px] border-y py-[28px] sm:grid-cols-2 lg:grid-cols-4 ${c.border}`}>
-                  <div>
-                    <p className={`text-[13px] font-medium ${c.muted}`}>Keeper Wallet (1% Fees)</p>
-                    <p className={`${SERIF} mt-[8px] text-[34px] leading-[38px] font-bold tracking-[-0.02em] tabular-nums`}>
-                      {s.fees.keeperUsdcBalance !== null ? usd(s.fees.keeperUsdcBalance) : "—"}
-                    </p>
-                    <p className={`mt-[6px] text-[13px] ${c.muted}`}>
-                      {`1% creator fee on ${s.fees.keeperFeeMarkets} markets`}
-                    </p>
-                  </div>
-
-                  <div>
-                    <p className={`text-[13px] font-medium ${c.muted}`}>pm-AMM Liquidity</p>
-                    <p className={`${SERIF} mt-[8px] text-[34px] leading-[38px] font-bold tracking-[-0.02em] tabular-nums`}>
-                      {usdCompact(s.fees.pmAmmLiquidityUsd)}
-                    </p>
-                    <p className={`mt-[6px] text-[13px] ${c.muted}`}>
-                      {`${s.fees.pmAmmActiveMarkets} live · ${s.fees.pmAmmTotalMarkets} total pools`}
-                    </p>
-                  </div>
-
-                  <div>
-                    <p className={`text-[13px] font-medium ${c.muted}`}>Perps Pool & Fees</p>
-                    <p className={`${SERIF} mt-[8px] text-[34px] leading-[38px] font-bold tracking-[-0.02em] tabular-nums`}>
-                      {s.fees.perpsCumulativeFeesUsd !== null ? usd(s.fees.perpsCumulativeFeesUsd) : "—"}
-                    </p>
-                    <p className={`mt-[6px] text-[13px] ${c.muted}`}>
-                      {`${s.perps.poolTvlUsd !== null ? usdCompact(s.perps.poolTvlUsd) : "—"} TVL · ${s.perps.insuranceUsd !== null ? usd(s.perps.insuranceUsd) : "—"} ins.`}
-                    </p>
-                  </div>
-
-                  <div>
-                    <p className={`text-[13px] font-medium ${c.muted}`}>Action Needed</p>
-                    <p className={`${SERIF} mt-[8px] text-[34px] leading-[38px] font-bold tracking-[-0.02em] tabular-nums`}>
-                      {pendingReviews.length + awaitingResolutionCount}
-                    </p>
-                    <div className="mt-[6px] flex flex-wrap gap-[10px] text-[13px]">
+                    <div className="flex flex-wrap items-center gap-[8px]">
                       <button
                         type="button"
-                        onClick={() => setTab("review")}
-                        className={`font-medium underline underline-offset-2 ${pendingReviews.length > 0 ? c.greenText : c.muted}`}
+                        disabled={busy !== null}
+                        onClick={() => void act({ action: "run-keeper" }, "run keeper round")}
+                        className={`h-[38px] rounded-full px-[18px] text-[13px] font-semibold transition-colors disabled:opacity-45 ${c.primaryBtn}`}
                       >
-                        {`${pendingReviews.length} pending review`}
+                        Run Keeper
                       </button>
+                      <button
+                        type="button"
+                        disabled={busy !== null}
+                        onClick={() => void act({ action: "push-prices" }, "push pyth prices")}
+                        className={`h-[38px] rounded-full px-[15px] text-[13px] font-medium transition-colors disabled:opacity-45 ${c.outlineBtn}`}
+                      >
+                        Push Pyth
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy !== null}
+                        onClick={() => void act({ action: "sports-next" }, "create next sports market")}
+                        className={`h-[38px] rounded-full px-[15px] text-[13px] font-medium transition-colors disabled:opacity-45 ${c.outlineBtn}`}
+                      >
+                        + Sports
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy !== null}
+                        onClick={() => void act({ action: "mirror-next" }, "create next mirror market")}
+                        className={`h-[38px] rounded-full px-[15px] text-[13px] font-medium transition-colors disabled:opacity-45 ${c.outlineBtn}`}
+                      >
+                        + World / Mirror
+                      </button>
+                    </div>
+                  </section>
+
+                  {/* 3 Calm Editorial Hero Cards */}
+                  <section className="grid gap-[16px] md:grid-cols-3">
+                    {/* Card 1: Your Trading Fees */}
+                    <div className={`flex flex-col justify-between rounded-[16px] border p-[22px] transition-colors ${c.card} ${c.border} ${c.cardHover}`}>
+                      <div>
+                        <p className={`text-[13px] font-medium ${c.muted}`}>Keeper Fees & Treasury</p>
+                        <p className="mt-[10px] text-[32px] leading-[36px] font-bold tracking-[-0.03em] tabular-nums">
+                          {s.fees.keeperUsdcBalance !== null ? usd(s.fees.keeperUsdcBalance) : "—"}
+                        </p>
+                        <p className={`mt-[8px] text-[13px] leading-[19px] ${c.muted}`}>
+                          {`Earning 1% creator swap fees natively across ${s.fees.keeperFeeMarkets} keeper-owned pools.`}
+                        </p>
+                      </div>
+                      <div className="mt-[18px] flex items-center justify-between">
+                        <span className={`text-[12px] font-medium tabular-nums ${c.greenText}`}>
+                          {`Resolver PDAs: ${usd(s.fees.resolverPdaFeesUsd)}`}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={busy !== null || !s.config.faucetAuthority}
+                          onClick={() => void act({ action: "fund-keeper", usdc: 1000 }, "mint $1,000 test USDC")}
+                          className={`h-[30px] rounded-full px-[12px] text-[12px] font-medium disabled:opacity-40 ${c.outlineBtn}`}
+                        >
+                          + $1k USDC
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Card 2: Perps Pool & Fees */}
+                    <div className={`flex flex-col justify-between rounded-[16px] border p-[22px] transition-colors ${c.card} ${c.border} ${c.cardHover}`}>
+                      <div>
+                        <p className={`text-[13px] font-medium ${c.muted}`}>Perps Pool Revenue</p>
+                        <p className="mt-[10px] text-[32px] leading-[36px] font-bold tracking-[-0.03em] tabular-nums">
+                          {s.fees.perpsCumulativeFeesUsd !== null ? usd(s.fees.perpsCumulativeFeesUsd) : "—"}
+                        </p>
+                        <p className={`mt-[8px] text-[13px] leading-[19px] ${c.muted}`}>
+                          0.10% open/close fees split 80% to LP pool and 20% to the bad-debt insurance buffer.
+                        </p>
+                      </div>
+                      <div className={`mt-[18px] flex items-center gap-[12px] text-[12px] font-medium tabular-nums ${c.muted}`}>
+                        <span>{`TVL ${s.perps.poolTvlUsd !== null ? usdCompact(s.perps.poolTvlUsd) : "—"}`}</span>
+                        <span>·</span>
+                        <span>{`Ins. ${s.perps.insuranceUsd !== null ? usd(s.perps.insuranceUsd) : "—"}`}</span>
+                      </div>
+                    </div>
+
+                    {/* Card 3: Needs Attention */}
+                    <div className={`flex flex-col justify-between rounded-[16px] border p-[22px] transition-colors ${c.card} ${c.border} ${c.cardHover}`}>
+                      <div>
+                        <p className={`text-[13px] font-medium ${c.muted}`}>Editorial Queue</p>
+                        <p className="mt-[10px] text-[32px] leading-[36px] font-bold tracking-[-0.03em] tabular-nums">
+                          {pendingReviews.length + awaitingResolutionCount}
+                        </p>
+                        <p className={`mt-[8px] text-[13px] leading-[19px] ${c.muted}`}>
+                          {pendingReviews.length + awaitingResolutionCount === 0
+                            ? "Everything is reviewed and settled cleanly."
+                            : "Community questions and expired pools awaiting your sign-off."}
+                        </p>
+                      </div>
+                      <div className="mt-[18px] flex flex-wrap gap-[8px]">
+                        <button
+                          type="button"
+                          onClick={() => setTab("review")}
+                          className={`inline-flex h-[30px] items-center gap-[5px] rounded-full px-[12px] text-[12px] font-semibold ${
+                            pendingReviews.length > 0 ? c.greenBtn : c.outlineBtn
+                          }`}
+                        >
+                          {`${pendingReviews.length} review`}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMarketFilter("awaiting");
+                            setTab("markets");
+                          }}
+                          className={`inline-flex h-[30px] items-center gap-[5px] rounded-full px-[12px] text-[12px] font-medium ${c.outlineBtn}`}
+                        >
+                          {`${awaitingResolutionCount} to settle`}
+                        </button>
+                      </div>
+                    </div>
+                  </section>
+
+                  {/* Medium Stats-Style Interactive Liquidity Bar Chart */}
+                  <section className={`rounded-[16px] border p-[24px] ${c.card} ${c.border}`}>
+                    <div className="flex flex-col justify-between gap-[12px] sm:flex-row sm:items-end">
+                      <div>
+                        <p className={`text-[13px] font-medium ${c.muted}`}>$PREDICT pm-AMM Liquidity by Category</p>
+                        <div className="mt-[6px] flex items-baseline gap-[10px]">
+                          <p className="text-[30px] leading-[34px] font-bold tracking-[-0.03em] tabular-nums">
+                            {hoveredStat ? usd(hoveredStat.liquidity) : usd(s.fees.pmAmmLiquidityUsd)}
+                          </p>
+                          <span className={`text-[13px] font-medium ${c.muted}`}>
+                            {hoveredStat
+                              ? `${hoveredStat.label} · ${hoveredStat.live} live of ${hoveredStat.count} pools`
+                              : `${s.fees.pmAmmActiveMarkets} live · ${s.fees.pmAmmTotalMarkets} total pools`}
+                          </span>
+                        </div>
+                      </div>
                       <button
                         type="button"
                         onClick={() => {
-                          setMarketFilter("awaiting");
+                          setMarketFilter("all");
                           setTab("markets");
                         }}
-                        className={`font-medium underline underline-offset-2 ${awaitingResolutionCount > 0 ? c.amberText : c.muted}`}
+                        className={`inline-flex items-center gap-[4px] text-[13px] font-medium hover:underline ${c.greenText}`}
                       >
-                        {`${awaitingResolutionCount} awaiting settle`}
+                        View all markets <ChevronRight size={14} />
                       </button>
                     </div>
-                  </div>
-                </section>
 
-                {/* Revenue & Fee Architecture (Direct Answer to "Do I Earn Trading Fees?") */}
-                <section>
-                  <div className="mb-[16px] flex items-baseline justify-between gap-[12px]">
-                    <div>
-                      <h2 className={`${SERIF} text-[22px] font-bold tracking-[-0.015em]`}>Trading Fees & Revenue</h2>
-                      <p className={`mt-[2px] text-[14px] ${c.muted}`}>
-                        Where every basis point goes on-chain across `$PREDICT` pm-AMM and `flick_perps`.
+                    {/* Crisp Visual Bar Columns */}
+                    <div className="mt-[28px] grid grid-cols-6 items-end gap-[12px] sm:gap-[20px]">
+                      {categoryStats.map((cat) => {
+                        const pct = Math.max(8, Math.round((cat.liquidity / maxCategoryLiq) * 100));
+                        const isHovered = hoveredKind === cat.kind;
+                        return (
+                          <button
+                            key={cat.kind}
+                            type="button"
+                            onMouseEnter={() => setHoveredKind(cat.kind)}
+                            onMouseLeave={() => setHoveredKind(null)}
+                            onClick={() => {
+                              setMarketFilter(cat.kind);
+                              setTab("markets");
+                            }}
+                            className="group flex flex-col items-center gap-[10px] text-center focus:outline-none"
+                          >
+                            <div className="flex h-[136px] w-full items-end justify-center">
+                              <div
+                                className={`w-full max-w-[56px] rounded-t-[8px] transition-all duration-200 ${
+                                  isHovered || hoveredKind === null ? c.greenBar : c.greenBarSoft
+                                }`}
+                                style={{ height: `${pct}%` }}
+                              />
+                            </div>
+                            <div>
+                              <p className="text-[12px] font-semibold">{cat.label.split(" ")[0]}</p>
+                              <p className={`text-[11px] tabular-nums ${c.muted}`}>{`${cat.count} · ${usdCompact(cat.liquidity)}`}</p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+
+                  {/* Live Oracles & Perps Pulse (Clean Horizontal Strip — Zero Spreadsheet Feel) */}
+                  <section className="grid gap-[16px] md:grid-cols-2">
+                    <div className={`rounded-[16px] border p-[22px] ${c.card} ${c.border}`}>
+                      <div className="flex items-center justify-between">
+                        <h2 className="text-[16px] font-bold tracking-[-0.015em]">Pyth Price Feeds</h2>
+                        <span className={`text-[12px] ${c.muted}`}>30s freshness gate</span>
+                      </div>
+                      <div className={`mt-[14px] divide-y ${c.divide}`}>
+                        {s.oracle.map((o) => (
+                          <div key={o.symbol} className="flex items-center justify-between py-[11px]">
+                            <div className="flex items-center gap-[9px]">
+                              <span
+                                className={`size-[7px] rounded-full ${o.paused ? "bg-[#c94a4a]" : "bg-[#1a8917]"}`}
+                              />
+                              <span className="text-[14px] font-semibold">{o.symbol}</span>
+                              <span className={`text-[12px] tabular-nums ${c.muted}`}>{`${o.ageSecs}s ago`}</span>
+                            </div>
+                            <span className="text-[14px] font-semibold tabular-nums">{usd(o.priceUsd)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className={`rounded-[16px] border p-[22px] ${c.card} ${c.border}`}>
+                      <div className="flex items-center justify-between">
+                        <h2 className="text-[16px] font-bold tracking-[-0.015em]">Perps Exposure</h2>
+                        <span className={`text-[12px] tabular-nums ${c.muted}`}>{`${s.perps.triggerOrders} TP/SL orders`}</span>
+                      </div>
+                      <div className={`mt-[14px] divide-y ${c.divide}`}>
+                        {s.perps.markets.map((m) => (
+                          <div key={m.symbol} className="flex items-center justify-between py-[11px]">
+                            <div>
+                              <span className="text-[14px] font-semibold">{m.symbol}</span>
+                              <span className={`ml-[8px] text-[12px] tabular-nums ${c.muted}`}>
+                                {`${m.longCount}L / ${m.shortCount}S`}
+                              </span>
+                            </div>
+                            <div className="text-right tabular-nums">
+                              <span className="block text-[14px] font-semibold">{usdCompact(m.longOiUsd + m.shortOiUsd)}</span>
+                              <span className={`block text-[11px] ${c.muted}`}>{fundingLabel(m.fundingPerHour)}</span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </section>
+
+                  {/* Where Trading Fees Go (Compact Editorial Explainer) */}
+                  <section className={`rounded-[16px] border p-[22px] ${c.card} ${c.border}`}>
+                    <h2 className="text-[16px] font-bold tracking-[-0.015em]">Fee Revenue Split</h2>
+                    <div className="mt-[16px] grid gap-[16px] sm:grid-cols-3">
+                      <div>
+                        <p className={`text-[13px] font-semibold ${c.greenText}`}>1.00% → Your Keeper</p>
+                        <p className="mt-[3px] text-[13px] font-medium">Sports, World, Polymarket & Panta</p>
+                        <p className={`mt-[4px] text-[12px] leading-[18px] ${c.muted}`}>
+                          Half of pm-AMM&apos;s 2% swap fee routes straight to your keeper wallet on every trade.
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[13px] font-semibold">1.00% → Market Creator</p>
+                        <p className="mt-[3px] text-[13px] font-medium">User Custom Questions (Mode B)</p>
+                        <p className={`mt-[4px] text-[12px] leading-[18px] ${c.muted}`}>
+                          Creators earn 1% natively on their own questions — an on-chain growth flywheel.
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[13px] font-semibold">0.10% → Pool & Insurance</p>
+                        <p className="mt-[3px] text-[13px] font-medium">SOL / BTC / ETH Perpetuals</p>
+                        <p className={`mt-[4px] text-[12px] leading-[18px] ${c.muted}`}>
+                          80% compounds LP pool value, 20% funds bad-debt insurance. Pyth PDA creator fees stay keyless.
+                        </p>
+                      </div>
+                    </div>
+                  </section>
+
+                  {/* Collapsible System Diagnostics (No More File-Cabinet Env Table Clutter!) */}
+                  <section className={`rounded-[16px] border ${c.card} ${c.border}`}>
+                    <button
+                      type="button"
+                      onClick={() => setShowSystem((v) => !v)}
+                      className="flex w-full items-center justify-between px-[22px] py-[16px] text-left"
+                    >
+                      <span className="flex items-center gap-[10px]">
+                        <ShieldCheck size={16} className={passingChecks === configChecks.length ? c.greenText : c.amberText} />
+                        <span className="text-[14px] font-semibold">
+                          {`System Health · ${passingChecks}/${configChecks.length} checks passing`}
+                        </span>
+                        {s.keeper && (
+                          <span className={`hidden text-[12px] sm:inline ${c.muted}`}>
+                            {`· Keeper ${shortAddr(s.keeper.address)}`}
+                          </span>
+                        )}
+                      </span>
+                      <ChevronDown
+                        size={16}
+                        className={`transition-transform ${c.muted} ${showSystem ? "rotate-180" : ""}`}
+                      />
+                    </button>
+
+                    {showSystem && (
+                      <div className={`border-t px-[22px] py-[14px] ${c.border}`}>
+                        <div className={`divide-y ${c.divide}`}>
+                          {configChecks.map((item) => (
+                            <div key={item.name} className="flex items-center justify-between py-[10px]">
+                              <div>
+                                <p className="text-[13px] font-semibold">{item.name}</p>
+                                <p className={`text-[12px] ${c.muted}`}>{item.desc}</p>
+                              </div>
+                              <span className={`text-[12px] font-semibold ${item.ok ? c.greenText : c.redText}`}>
+                                {item.ok ? "Active" : "Missing"}
+                              </span>
+                            </div>
+                          ))}
+                          {s.keeper && (
+                            <div className="flex items-center justify-between py-[10px]">
+                              <div>
+                                <p className="text-[13px] font-semibold">Keeper Authority</p>
+                                <p className={`text-[12px] ${c.muted}`}>
+                                  {`${s.keeper.sol.toFixed(4)} SOL · ${usd(s.keeper.usdc)} USDC`}
+                                </p>
+                              </div>
+                              <a
+                                href={explorer("address", s.keeper.address)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className={`inline-flex items-center gap-[4px] text-[12px] font-medium hover:underline ${c.muted}`}
+                              >
+                                {shortAddr(s.keeper.address)} <ExternalLink size={11} />
+                              </a>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </section>
+                </div>
+              )}
+
+              {/* ═══════════════════ COMMUNITY REVIEW QUEUE ═══════════════════ */}
+              {tab === "review" && (
+                <div className="mx-auto max-w-[740px]">
+                  <h1 className="text-[34px] leading-[40px] font-bold tracking-[-0.035em]">Review Queue</h1>
+                  <p className={`mt-[8px] text-[15px] leading-[23px] ${c.muted}`}>
+                    User-posed questions are tradable immediately via direct links and wait here for your on-chain SPL Memo sign-off before appearing on the public feed.
+                  </p>
+
+                  {/* Medium Underline Filter Bar */}
+                  <div className={`mt-[26px] flex items-center gap-[24px] border-b ${c.border}`}>
+                    {(["pending", "approved", "hidden", "all"] as const).map((f) => {
+                      const count =
+                        f === "all"
+                          ? s.communityMarkets.length
+                          : s.communityMarkets.filter((m) => m.moderation === f).length;
+                      const active = reviewFilter === f;
+                      return (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => setReviewFilter(f)}
+                          className={`relative pb-[12px] text-[14px] capitalize transition-colors ${
+                            active ? "font-semibold" : c.muted
+                          }`}
+                        >
+                          {`${f} (${count})`}
+                          {active && (
+                            <span
+                              className={`absolute inset-x-0 bottom-[-1px] h-[1.5px] ${dark ? "bg-[#f4f4f5]" : "bg-[#191919]"}`}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {filteredReviews.length === 0 ? (
+                    <div className={`py-[72px] text-center ${c.muted}`}>
+                      <p className="text-[19px] font-bold tracking-[-0.02em]">All caught up.</p>
+                      <p className="mt-[6px] text-[14px]">
+                        {reviewFilter === "pending"
+                          ? "No community questions are waiting for eligibility review right now."
+                          : `No ${reviewFilter} community markets yet.`}
                       </p>
                     </div>
-                  </div>
+                  ) : (
+                    <div className={`divide-y ${c.divide}`}>
+                      {filteredReviews.map((m) => {
+                        const yesPct = m.probYes !== null ? Math.round(m.probYes * 100) : null;
+                        const creatorHandle = handleOf(m.creator);
+                        return (
+                          <article key={m.market} className="py-[26px]">
+                            <div className="flex flex-wrap items-center gap-[8px] text-[12px]">
+                              <span
+                                className={`rounded-full px-[9px] py-[2px] font-semibold capitalize ${
+                                  m.moderation === "approved"
+                                    ? "bg-[#1a8917]/15 text-[#1a8917]"
+                                    : m.moderation === "pending"
+                                      ? "bg-[#f59e0b]/15 text-[#b45309]"
+                                      : "bg-[#c94a4a]/15 text-[#c94a4a]"
+                                }`}
+                              >
+                                {m.moderation === "pending" ? "Needs review" : m.moderation}
+                              </span>
+                              <span className={c.faint}>·</span>
+                              <a
+                                href={explorer("address", m.creator)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className={`inline-flex items-center gap-[3px] font-medium hover:underline ${c.muted}`}
+                              >
+                                {creatorHandle ? `${creatorHandle} (${shortAddr(m.creator)})` : shortAddr(m.creator)}
+                                <ExternalLink size={11} />
+                              </a>
+                              <span className={c.faint}>·</span>
+                              <span className={`tabular-nums ${c.muted}`}>{`Ends ${utcDateTime(m.expiryTs)}`}</span>
+                            </div>
 
-                  <div className={`divide-y border-y ${c.border}`}>
-                    <div className="flex flex-col justify-between gap-[8px] py-[16px] sm:flex-row sm:items-center">
-                      <div>
-                        <p className="text-[15px] font-medium">Sports, World, Polymarket & Panta Markets (Keeper-Owned)</p>
-                        <p className={`text-[13px] ${c.muted}`}>
-                          pm-AMM pays half its 2% swap fee (1%) natively to `market.authority` — straight into your keeper wallet.
-                        </p>
-                      </div>
-                      <div className="text-left sm:text-right">
-                        <span className={`inline-block text-[14px] font-semibold ${c.greenText}`}>1.00% → You (Keeper)</span>
-                        <span className={`block text-[12px] tabular-nums ${c.muted}`}>{`${s.fees.keeperFeeMarkets} fee-earning pools`}</span>
-                      </div>
-                    </div>
+                            <h3 className="mt-[10px] text-[21px] leading-[27px] font-bold tracking-[-0.02em]">
+                              {m.question}
+                            </h3>
 
-                    <div className="flex flex-col justify-between gap-[8px] py-[16px] sm:flex-row sm:items-center">
-                      <div>
-                        <p className="text-[15px] font-medium">User-Created Custom Questions (Mode B)</p>
-                        <p className={`text-[13px] ${c.muted}`}>
-                          Creator wallet is `market.authority`, earning 1% of every trade as an acquisition flywheel (1% to `$PREDICT` DAO).
-                        </p>
-                      </div>
-                      <div className="text-left sm:text-right">
-                        <span className="inline-block text-[14px] font-semibold">1.00% → Creator</span>
-                        <span className={`block text-[12px] tabular-nums ${c.muted}`}>{`${s.communityMarkets.length} community markets`}</span>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-col justify-between gap-[8px] py-[16px] sm:flex-row sm:items-center">
-                      <div>
-                        <p className="text-[15px] font-medium">Trustless Pyth Price Targets (`flick_resolver`)</p>
-                        <p className={`text-[13px] ${c.muted}`}>
-                          Authority is a keyless 0-byte PDA so no human can rig outcomes. Fees accrue in PDA ATAs (treasury sweep ready for mainnet).
-                        </p>
-                      </div>
-                      <div className="text-left sm:text-right">
-                        <span className="inline-block text-[14px] font-semibold tabular-nums">{usd(s.fees.resolverPdaFeesUsd)}</span>
-                        <span className={`block text-[12px] ${c.muted}`}>Accrued in resolver PDAs</span>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-col justify-between gap-[8px] py-[16px] sm:flex-row sm:items-center">
-                      <div>
-                        <p className="text-[15px] font-medium">Perpetual Futures (`flick_perps`)</p>
-                        <p className={`text-[13px] ${c.muted}`}>
-                          {`${s.perps.feeBps !== null ? (s.perps.feeBps / 100).toFixed(2) : "0.10"}% open & close fee compounds inside LP Pool (80%) and Insurance Fund (20%).`}
-                        </p>
-                      </div>
-                      <div className="text-left sm:text-right">
-                        <span className="inline-block text-[14px] font-semibold tabular-nums">
-                          {s.fees.perpsCumulativeFeesUsd !== null ? usd(s.fees.perpsCumulativeFeesUsd) : "—"}
-                        </span>
-                        <span className={`block text-[12px] ${c.muted}`}>Compounded in pool</span>
-                      </div>
-                    </div>
-                  </div>
-                </section>
-
-                {/* Two-Column Editorial Details: Perps & Oracles | Keeper & Config */}
-                <section className="grid gap-[40px] lg:grid-cols-2">
-                  {/* Left: Perp Markets & Oracles */}
-                  <div className="flex flex-col gap-[32px]">
-                    <div>
-                      <h2 className={`${SERIF} text-[22px] font-bold tracking-[-0.015em]`}>Perp Markets</h2>
-                      <div className={`mt-[12px] divide-y border-t ${c.border}`}>
-                        {s.perps.markets.map((m) => {
-                          const totalOi = m.longOiUsd + m.shortOiUsd;
-                          const capPct = m.oiCapUsd > 0 ? Math.min(100, (Math.max(m.longOiUsd, m.shortOiUsd) / m.oiCapUsd) * 100) : 0;
-                          return (
-                            <div key={m.symbol} className="py-[14px]">
-                              <div className="flex items-baseline justify-between">
-                                <div className="flex items-center gap-[8px]">
-                                  <span className="text-[16px] font-semibold">{m.symbol}</span>
-                                  {m.paused && (
-                                    <span className={`rounded-full px-[8px] py-[1px] text-[11px] font-semibold ${c.redText} ${c.pillBg}`}>
-                                      Paused
-                                    </span>
-                                  )}
+                            {/* Inline Probability Meter */}
+                            {yesPct !== null && (
+                              <div className="mt-[12px] flex items-center gap-[12px]">
+                                <div className={`h-[4px] w-[140px] overflow-hidden rounded-full ${c.pillBg}`}>
+                                  <div className={`h-full rounded-full ${c.greenBar}`} style={{ width: `${yesPct}%` }} />
                                 </div>
-                                <span className={`text-[13px] tabular-nums ${c.muted}`}>
-                                  {`${m.longCount}↑ ${m.shortCount}↓ swipes · ${fundingLabel(m.fundingPerHour)}`}
+                                <span className={`text-[13px] font-medium tabular-nums ${c.muted}`}>
+                                  {`${yesPct}% Yes · ${m.liquidityUsd !== null ? usd(m.liquidityUsd) : "—"} pool`}
                                 </span>
                               </div>
-                              <div className={`mt-[8px] h-[5px] w-full overflow-hidden rounded-full ${c.pillBg}`}>
-                                <div
-                                  className="h-full rounded-full bg-[#1a8917]"
-                                  style={{ width: `${Math.max(totalOi > 0 ? 3 : 0, capPct)}%` }}
-                                />
-                              </div>
-                              <p className={`mt-[6px] text-[13px] tabular-nums ${c.muted}`}>
-                                {`Long ${usdCompact(m.longOiUsd)} · Short ${usdCompact(m.shortOiUsd)} · Side cap ${usdCompact(m.oiCapUsd)}`}
-                              </p>
+                            )}
+
+                            <div className="mt-[18px] flex flex-wrap items-center gap-[8px]">
+                              {m.moderation !== "approved" && (
+                                <button
+                                  type="button"
+                                  disabled={busy !== null}
+                                  onClick={() =>
+                                    void act(
+                                      { action: "approve-market", market: m.market, approved: true },
+                                      `approve "${m.question}"`
+                                    )
+                                  }
+                                  className={`inline-flex h-[36px] items-center gap-[6px] rounded-full px-[16px] text-[13px] font-semibold disabled:opacity-45 ${c.greenBtn}`}
+                                >
+                                  <Check size={14} /> Approve for Feed
+                                </button>
+                              )}
+                              {m.moderation !== "hidden" && (
+                                <button
+                                  type="button"
+                                  disabled={busy !== null}
+                                  onClick={() =>
+                                    void act(
+                                      { action: "approve-market", market: m.market, approved: false },
+                                      `hide "${m.question}"`
+                                    )
+                                  }
+                                  className={`h-[36px] rounded-full px-[15px] text-[13px] font-medium disabled:opacity-45 ${c.outlineBtn}`}
+                                >
+                                  Hide
+                                </button>
+                              )}
+                              <a
+                                href={`/?card=prediction-${m.market}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className={`inline-flex h-[36px] items-center gap-[5px] rounded-full px-[14px] text-[13px] font-medium ${c.outlineBtn}`}
+                              >
+                                Preview <ArrowUpRight size={13} />
+                              </a>
                             </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* ═══════════════════ ALL MARKETS ("YOUR STORIES" STREAM) ═══════════════════ */}
+              {tab === "markets" && (
+                <div className="mx-auto max-w-[920px]">
+                  <div className="flex flex-col justify-between gap-[16px] sm:flex-row sm:items-end">
+                    <div>
+                      <h1 className="text-[34px] leading-[40px] font-bold tracking-[-0.035em]">Markets</h1>
+                      <p className={`mt-[4px] text-[14px] ${c.muted}`}>
+                        {`${filteredMarkets.length} of ${s.allMarkets.length} on-chain $PREDICT pm-AMM pools`}
+                      </p>
+                    </div>
+                    <div className={`flex h-[40px] w-full items-center gap-[8px] border-b sm:w-[270px] ${c.border}`}>
+                      <Search size={15} className={c.muted} />
+                      <input
+                        type="text"
+                        value={marketQuery}
+                        onChange={(e) => setMarketQuery(e.target.value)}
+                        placeholder="Search markets…"
+                        className={`w-full text-[14px] focus:outline-none ${c.inputBg}`}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Medium Horizontal Category Underline Tabs */}
+                  <div className={`no-scrollbar mt-[22px] flex items-center gap-[22px] overflow-x-auto border-b ${c.border}`}>
+                    {(
+                      [
+                        { id: "all", label: `All (${s.allMarkets.length})` },
+                        { id: "awaiting", label: `To Settle (${awaitingResolutionCount})` },
+                        { id: "pyth", label: "Pyth" },
+                        { id: "sports", label: "Sports" },
+                        { id: "world", label: "World" },
+                        { id: "polymarket", label: "Polymarket" },
+                        { id: "panta", label: "Panta" },
+                        { id: "community", label: "Community" },
+                      ] as const
+                    ).map((f) => {
+                      const active = marketFilter === f.id;
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setMarketFilter(f.id)}
+                          className={`relative shrink-0 pb-[12px] text-[13px] transition-colors ${
+                            active ? "font-semibold" : c.muted
+                          }`}
+                        >
+                          {f.label}
+                          {active && (
+                            <span
+                              className={`absolute inset-x-0 bottom-[-1px] h-[1.5px] ${dark ? "bg-[#f4f4f5]" : "bg-[#191919]"}`}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {filteredMarkets.length === 0 ? (
+                    <div className={`py-[72px] text-center text-[14px] ${c.muted}`}>No markets match your filter.</div>
+                  ) : (
+                    <div className={`divide-y ${c.divide}`}>
+                      {filteredMarkets.map((m) => {
+                        const yesPct = m.probYes !== null ? Math.round(m.probYes * 100) : null;
+                        return (
+                          <article
+                            key={m.market}
+                            className="flex flex-col justify-between gap-[16px] py-[22px] md:flex-row md:items-center"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-[8px] text-[12px]">
+                                <span className={`rounded-full px-[9px] py-[2px] font-semibold ${c.pillBg}`}>
+                                  {KIND_LABELS[m.kind]}
+                                </span>
+                                <span
+                                  className={`font-semibold ${
+                                    m.status === "live"
+                                      ? c.greenText
+                                      : m.status === "awaiting resolution"
+                                        ? c.amberText
+                                        : c.muted
+                                  }`}
+                                >
+                                  {m.status === "resolved"
+                                    ? `Resolved ${(m.winner ?? "").toUpperCase()}`
+                                    : m.status === "awaiting resolution"
+                                      ? "Awaiting settle"
+                                      : "Live"}
+                                </span>
+                                {m.keeperOwned && (
+                                  <>
+                                    <span className={c.faint}>·</span>
+                                    <span className={`font-medium ${c.greenText}`}>1% Keeper Fee</span>
+                                  </>
+                                )}
+                                <span className={c.faint}>·</span>
+                                <span className={`tabular-nums ${c.muted}`}>{utcDateTime(m.expiryTs)}</span>
+                              </div>
+
+                              <h3 className="mt-[7px] text-[18px] leading-[24px] font-bold tracking-[-0.015em]">
+                                {m.question}
+                              </h3>
+
+                              {/* Visual Probability Meter + Liquidity */}
+                              <div className="mt-[10px] flex flex-wrap items-center gap-[12px] text-[13px] tabular-nums">
+                                {yesPct !== null && (
+                                  <div className="flex items-center gap-[8px]">
+                                    <div className={`h-[4px] w-[88px] overflow-hidden rounded-full ${c.pillBg}`}>
+                                      <div className={`h-full rounded-full ${c.greenBar}`} style={{ width: `${yesPct}%` }} />
+                                    </div>
+                                    <span className="font-semibold">{`${yesPct}% Yes`}</span>
+                                  </div>
+                                )}
+                                <span className={c.muted}>
+                                  {`Pool ${m.liquidityUsd !== null ? usd(m.liquidityUsd) : "—"}`}
+                                </span>
+                                <a
+                                  href={explorer("address", m.market)}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className={`inline-flex items-center gap-[3px] hover:underline ${c.muted}`}
+                                >
+                                  {shortAddr(m.market)} <ExternalLink size={11} />
+                                </a>
+                              </div>
+                            </div>
+
+                            {/* Quiet Action Controls */}
+                            <div className="flex shrink-0 flex-wrap items-center gap-[7px]">
+                              {m.status === "awaiting resolution" && m.kind === "pyth" && (
+                                <button
+                                  type="button"
+                                  disabled={busy !== null}
+                                  onClick={() => void act({ action: "resolve", market: m.market }, `resolve ${m.question}`)}
+                                  className={`h-[34px] rounded-full px-[14px] text-[12px] font-semibold disabled:opacity-45 ${c.primaryBtn}`}
+                                >
+                                  Resolve Pyth
+                                </button>
+                              )}
+
+                              {m.status === "awaiting resolution" && m.keeperOwned && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={busy !== null}
+                                    onClick={() =>
+                                      void act(
+                                        { action: "resolve-keeper-market", market: m.market, side: "yes" },
+                                        `settle YES: ${m.question}`
+                                      )
+                                    }
+                                    className={`h-[34px] rounded-full px-[13px] text-[12px] font-semibold disabled:opacity-45 ${c.greenBtn}`}
+                                  >
+                                    Settle YES
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busy !== null}
+                                    onClick={() =>
+                                      void act(
+                                        { action: "resolve-keeper-market", market: m.market, side: "no" },
+                                        `settle NO: ${m.question}`
+                                      )
+                                    }
+                                    className="h-[34px] rounded-full bg-[#c94a4a] px-[13px] text-[12px] font-semibold text-[#ffffff] hover:bg-[#b03c3c] disabled:opacity-45"
+                                  >
+                                    Settle NO
+                                  </button>
+                                </>
+                              )}
+
+                              {m.status === "live" && (
+                                <button
+                                  type="button"
+                                  disabled={busy !== null}
+                                  onClick={() =>
+                                    void act(
+                                      { action: "add-liquidity", market: m.market, liquidityUsd: 100 },
+                                      `add $100 to ${m.question}`
+                                    )
+                                  }
+                                  className={`h-[34px] rounded-full px-[13px] text-[12px] font-medium disabled:opacity-45 ${c.outlineBtn}`}
+                                >
+                                  +$100
+                                </button>
+                              )}
+
+                              <a
+                                href={`/?card=prediction-${m.market}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className={`inline-flex h-[34px] items-center gap-[4px] rounded-full px-[12px] text-[12px] font-medium ${c.outlineBtn}`}
+                              >
+                                Card <ArrowUpRight size={12} />
+                              </a>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* ═══════════════════ WRITE MARKET (MEDIUM EDITOR CANVAS) ═══════════════════ */}
+              {tab === "write" && (
+                <div className="mx-auto max-w-[680px]">
+                  {/* Medium Editor Sticky Action Strip */}
+                  <div className={`flex items-center justify-between border-b pb-[16px] ${c.border}`}>
+                    <div className="flex items-center gap-[8px]">
+                      <Sparkles size={15} className={c.greenText} />
+                      <span className={`text-[13px] font-medium ${c.muted}`}>
+                        Draft · Trustless Pyth Market (`flick_resolver`)
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy !== null || !Number.isFinite(parsedExpiryTs) || !(parsedLiquidity >= 1)}
+                      onClick={() =>
+                        void act(
+                          {
+                            action: "create-market",
+                            symbol,
+                            expiryTs: parsedExpiryTs,
+                            strikeUsd: parsedStrike,
+                            liquidityUsd: parsedLiquidity,
+                          },
+                          `publish ${symbol} market`
+                        )
+                      }
+                      className={`h-[36px] rounded-full px-[18px] text-[13px] font-semibold transition-colors disabled:opacity-45 ${c.greenBtn}`}
+                    >
+                      Publish Market
+                    </button>
+                  </div>
+
+                  {/* Giant Live Editorial Headline Canvas */}
+                  <div className="pt-[36px]">
+                    <p className={`text-[12px] font-semibold tracking-[0.04em] uppercase ${c.greenText}`}>
+                      Live Market Question
+                    </p>
+                    <h1 className="mt-[10px] text-[34px] leading-[42px] font-bold tracking-[-0.035em]">
+                      {preview?.question || `Will ${symbol} close above spot at expiry?`}
+                    </h1>
+                    <p className={`mt-[10px] text-[14px] ${c.muted}`}>
+                      {previewLoading
+                        ? "Computing Black-Scholes Φ(d₂) opening odds from live Pyth volatility…"
+                        : preview
+                          ? `Live spot ${usd(preview.spotUsd)} · Realized annual volatility ${(preview.sigma * 100).toFixed(0)}% · Zero admin key`
+                          : "Adjust asset, strike, or expiry below to preview Black-Scholes opening odds."}
+                    </p>
+
+                    {/* Embedded Live Probability Meter */}
+                    {preview && (
+                      <div className={`mt-[22px] rounded-[14px] border p-[18px] ${c.card} ${c.border}`}>
+                        <div className="flex items-baseline justify-between">
+                          <span className="text-[13px] font-semibold">Opening pm-AMM Probability</span>
+                          <span className={`text-[14px] font-bold tabular-nums ${c.greenText}`}>
+                            {`${(preview.openingProb * 100).toFixed(1)}% Yes · ${((1 - preview.openingProb) * 100).toFixed(1)}% No`}
+                          </span>
+                        </div>
+                        <div className={`mt-[10px] h-[6px] w-full overflow-hidden rounded-full ${c.pillBg}`}>
+                          <div
+                            className={`h-full rounded-full transition-all duration-300 ${c.greenBar}`}
+                            style={{ width: `${Math.max(4, Math.min(96, Math.round(preview.openingProb * 100)))}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Clean Distraction-Free Editorial Parameters */}
+                  <div className={`mt-[32px] divide-y border-t ${c.border} ${c.divide}`}>
+                    {/* Asset Pills */}
+                    <div className="py-[20px]">
+                      <p className="text-[14px] font-semibold">Asset</p>
+                      <p className={`mt-[2px] text-[13px] ${c.muted}`}>Settled automatically from Pyth at the exact expiry second.</p>
+                      <div className="mt-[12px] flex flex-wrap gap-[8px]">
+                        {ASSET_SYMBOLS.map((sym) => {
+                          const active = symbol === sym;
+                          return (
+                            <button
+                              key={sym}
+                              type="button"
+                              onClick={() => {
+                                setSymbol(sym);
+                                setStrike("");
+                              }}
+                              className={`h-[34px] rounded-full px-[15px] text-[13px] font-semibold transition-colors ${
+                                active ? c.primaryBtn : c.outlineBtn
+                              }`}
+                            >
+                              {sym}
+                            </button>
                           );
                         })}
                       </div>
                     </div>
 
-                    <div>
-                      <div className="flex items-baseline justify-between">
-                        <h2 className={`${SERIF} text-[22px] font-bold tracking-[-0.015em]`}>Pyth Oracles</h2>
-                        <span className={`text-[12px] ${c.muted}`}>Max 30s age for trades</span>
+                    {/* Strike & Expiry */}
+                    <div className="grid gap-[24px] py-[20px] sm:grid-cols-2">
+                      <div>
+                        <label htmlFor="studio-strike" className="block text-[14px] font-semibold">
+                          Strike Price (USD)
+                        </label>
+                        <p className={`mt-[2px] text-[12px] ${c.muted}`}>Leave blank to auto-snap to live spot.</p>
+                        <input
+                          id="studio-strike"
+                          type="number"
+                          step="any"
+                          value={strike}
+                          onChange={(e) => setStrike(e.target.value)}
+                          placeholder={preview ? `${preview.spotUsd.toFixed(2)} (spot)` : "Auto spot"}
+                          className={`mt-[10px] h-[40px] w-full border-b text-[16px] font-semibold tabular-nums focus:border-[#1a8917] focus:outline-none ${c.border} ${c.inputBg}`}
+                        />
                       </div>
-                      <div className={`mt-[12px] divide-y border-t ${c.border}`}>
-                        {s.oracle.map((o) => (
-                          <div key={o.symbol} className="flex items-center justify-between py-[12px] text-[14px]">
-                            <span className="font-medium">{o.symbol}</span>
-                            <span className="flex items-center gap-[10px] tabular-nums">
-                              <span>{usd(o.priceUsd)}</span>
-                              <span className={`text-[13px] ${o.paused ? c.redText : c.greenText}`}>
-                                {`${o.ageSecs}s · ${o.paused ? "paused" : "live"}`}
-                              </span>
-                            </span>
-                          </div>
-                        ))}
+
+                      <div>
+                        <label htmlFor="studio-expiry" className="block text-[14px] font-semibold">
+                          Expiry (UTC)
+                        </label>
+                        <p className={`mt-[2px] text-[12px] ${c.muted}`}>Exact resolution timestamp.</p>
+                        <input
+                          id="studio-expiry"
+                          type="datetime-local"
+                          value={expiry}
+                          onChange={(e) => setExpiry(e.target.value)}
+                          className={`mt-[10px] h-[40px] w-full border-b text-[15px] font-medium tabular-nums focus:border-[#1a8917] focus:outline-none ${c.border} ${c.inputBg}`}
+                        />
                       </div>
                     </div>
-                  </div>
 
-                  {/* Right: Keeper Wallet & Server Config */}
-                  <div className="flex flex-col gap-[32px]">
-                    <div>
-                      <h2 className={`${SERIF} text-[22px] font-bold tracking-[-0.015em]`}>Keeper Wallet</h2>
-                      {s.keeper ? (
-                        <div className={`mt-[12px] rounded-[14px] border p-[20px] ${c.subtleBg} ${c.border}`}>
-                          <div className="flex items-center justify-between gap-[8px]">
-                            <a
-                              href={explorer("address", s.keeper.address)}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-[6px] font-mono text-[14px] underline underline-offset-2"
-                            >
-                              {shortAddr(s.keeper.address)}
-                              <ExternalLink size={13} />
-                            </a>
-                            <span className={`text-[12px] ${keeperLowSol ? c.redText : c.greenText}`}>
-                              {keeperLowSol ? "Low SOL (< 0.08)" : "SOL Healthy"}
-                            </span>
-                          </div>
-                          <div className="mt-[16px] grid grid-cols-2 gap-[16px]">
-                            <div>
-                              <p className={`text-[12px] ${c.muted}`}>SOL Balance</p>
-                              <p className={`mt-[2px] text-[22px] font-bold tabular-nums ${keeperLowSol ? c.redText : ""}`}>
-                                {`${s.keeper.sol.toFixed(4)} SOL`}
-                              </p>
-                            </div>
-                            <div>
-                              <p className={`text-[12px] ${c.muted}`}>USDC Balance</p>
-                              <p className="mt-[2px] text-[22px] font-bold tabular-nums">{usd(s.keeper.usdc)}</p>
-                            </div>
-                          </div>
-                          <p className={`mt-[12px] text-[13px] leading-[19px] ${c.muted}`}>
-                            Pays Pyth pushes, resolutions, market seeding, and SPL Memo approvals; receives 1% swap fees on all keeper-created sports & mirror markets.
-                          </p>
-                          <div className="mt-[16px] flex flex-wrap gap-[8px]">
+                    {/* Seed Liquidity */}
+                    <div className="py-[20px]">
+                      <p className="text-[14px] font-semibold">Initial Seed Liquidity (USDC)</p>
+                      <p className={`mt-[2px] text-[13px] ${c.muted}`}>Funded from keeper treasury into the $PREDICT pm-AMM pool.</p>
+                      <div className="mt-[12px] flex flex-wrap items-center gap-[8px]">
+                        {LIQUIDITY_PRESETS.map((amt) => {
+                          const active = Number(liquidity) === amt;
+                          return (
                             <button
+                              key={amt}
                               type="button"
-                              disabled={busy !== null || !s.config.faucetAuthority}
-                              onClick={() => void act({ action: "fund-keeper", usdc: 1000 }, "mint $1,000 USDC to keeper")}
-                              className={`h-[36px] rounded-full px-[16px] text-[13px] font-medium disabled:opacity-45 ${c.primaryBtn}`}
+                              onClick={() => setLiquidity(String(amt))}
+                              className={`h-[34px] rounded-full px-[15px] text-[13px] font-semibold tabular-nums transition-colors ${
+                                active ? c.primaryBtn : c.outlineBtn
+                              }`}
                             >
-                              Mint $1,000 Test USDC
+                              {`$${amt}`}
                             </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <p className={`mt-[12px] text-[14px] ${c.redText}`}>
-                          KEEPER_SECRET_KEY is not set — keeper operations and approvals are disabled.
-                        </p>
-                      )}
-                    </div>
-
-                    <div>
-                      <h2 className={`${SERIF} text-[22px] font-bold tracking-[-0.015em]`}>Environment & Safety</h2>
-                      <div className={`mt-[12px] divide-y border-t ${c.border}`}>
-                        {(
-                          [
-                            ["PYTH_API_KEY", s.config.pythApiKey, "Hermes prices, history & resolutions"],
-                            ["KEEPER_SECRET_KEY", s.config.keeperKey, "Signs pushes, resolutions & approvals"],
-                            ["CRON_SECRET", s.config.cronSecret, "5-min GitHub Actions keeper schedule"],
-                            ["ADMIN_SECRET", s.config.adminSecret, "Studio lock (falls back to CRON_SECRET)"],
-                            ["FAUCET_AUTHORITY", s.config.faucetAuthority, "User faucet & keeper USDC minting"],
-                          ] as const
-                        ).map(([name, ok, desc]) => (
-                          <div key={name} className="flex items-center justify-between gap-[12px] py-[11px]">
-                            <div>
-                              <p className="font-mono text-[13px] font-medium">{name}</p>
-                              <p className={`text-[12px] ${c.muted}`}>{desc}</p>
-                            </div>
-                            <span className={`text-[13px] font-medium ${ok ? c.greenText : c.redText}`}>
-                              {ok ? "Set" : "Missing"}
-                            </span>
-                          </div>
-                        ))}
-                        <div className="flex items-center justify-between py-[11px] text-[14px]">
-                          <span className={c.muted}>Open TP / SL Trigger Orders</span>
-                          <span className="font-semibold tabular-nums">{s.perps.triggerOrders}</span>
-                        </div>
+                          );
+                        })}
+                        <input
+                          type="number"
+                          min={10}
+                          max={10000}
+                          value={liquidity}
+                          onChange={(e) => setLiquidity(e.target.value)}
+                          aria-label="Custom liquidity USD"
+                          className={`h-[34px] w-[96px] border-b px-[6px] text-[14px] font-semibold tabular-nums focus:border-[#1a8917] focus:outline-none ${c.border} ${c.inputBg}`}
+                        />
                       </div>
                     </div>
                   </div>
-                </section>
-              </div>
-            )}
+                </div>
+              )}
 
-            {/* ───────────────────────── REVIEW QUEUE TAB ───────────────────────── */}
-            {tab === "review" && (
-              <div className="mx-auto max-w-[760px]">
-                <h1 className={`${SERIF} text-[36px] leading-[42px] font-bold tracking-[-0.025em]`}>
-                  Community Review Queue
-                </h1>
-                <p className={`mt-[8px] text-[15px] leading-[22px] ${c.muted}`}>
-                  User-posed custom questions (`5e9` namespace) are tradable immediately via direct share links, and wait here until you verify eligibility and sign an on-chain SPL Memo v2 approval for the public feed.
-                </p>
-
-                <div className={`mt-[24px] flex flex-wrap gap-[8px] border-b pb-[16px] ${c.border}`}>
-                  {(["pending", "approved", "hidden", "all"] as const).map((f) => {
-                    const count =
-                      f === "all"
-                        ? s.communityMarkets.length
-                        : s.communityMarkets.filter((m) => m.moderation === f).length;
-                    const active = reviewFilter === f;
-                    return (
+              {/* ═══════════════════ ACTIVITY TIMELINE ═══════════════════ */}
+              {tab === "activity" && (
+                <div className="mx-auto max-w-[740px]">
+                  <div className="flex items-end justify-between">
+                    <div>
+                      <h1 className="text-[34px] leading-[40px] font-bold tracking-[-0.035em]">Activity</h1>
+                      <p className={`mt-[4px] text-[14px] ${c.muted}`}>
+                        On-chain transactions executed during this Studio session.
+                      </p>
+                    </div>
+                    {log.length > 0 && (
                       <button
-                        key={f}
                         type="button"
-                        onClick={() => setReviewFilter(f)}
-                        className={`h-[34px] rounded-full px-[14px] text-[13px] font-medium capitalize transition-colors ${
-                          active ? c.primaryBtn : c.pillBg
-                        }`}
+                        onClick={() => setLog([])}
+                        className={`text-[13px] font-medium hover:underline ${c.muted}`}
                       >
-                        {`${f} (${count})`}
+                        Clear
                       </button>
-                    );
-                  })}
-                </div>
-
-                {filteredReviews.length === 0 ? (
-                  <div className={`py-[64px] text-center ${c.muted}`}>
-                    <p className={`${SERIF} text-[20px]`}>All caught up.</p>
-                    <p className="mt-[6px] text-[14px]">
-                      {reviewFilter === "pending"
-                        ? "No user-created custom questions are waiting for eligibility review."
-                        : `No ${reviewFilter} community markets yet.`}
-                    </p>
-                  </div>
-                ) : (
-                  <div className={`divide-y ${c.border}`}>
-                    {filteredReviews.map((m) => (
-                      <article key={m.market} className="py-[24px]">
-                        <div className="flex flex-wrap items-center gap-[8px] text-[12px]">
-                          <span
-                            className={`rounded-full px-[9px] py-[2px] font-semibold uppercase ${
-                              m.moderation === "approved"
-                                ? "bg-[#1a8917]/15 text-[#1a8917]"
-                                : m.moderation === "pending"
-                                  ? "bg-[#f59e0b]/15 text-[#b45309]"
-                                  : "bg-[#c94a4a]/15 text-[#c94a4a]"
-                            }`}
-                          >
-                            {m.moderation === "pending" ? "Pending Review" : m.moderation}
-                          </span>
-                          <span className={c.muted}>·</span>
-                          <a
-                            href={explorer("address", m.creator)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className={`inline-flex items-center gap-[3px] hover:underline ${c.muted}`}
-                          >
-                            {handleOf(m.creator)
-                              ? `Creator ${handleOf(m.creator)} (${shortAddr(m.creator)})`
-                              : `Creator ${shortAddr(m.creator)}`}{" "}
-                            <ExternalLink size={11} />
-                          </a>
-                          <span className={c.muted}>·</span>
-                          <span className={`tabular-nums ${c.muted}`}>{`Ends ${utcDateTime(m.expiryTs)}`}</span>
-                        </div>
-
-                        <h3 className={`${SERIF} mt-[10px] text-[22px] leading-[28px] font-bold`}>{m.question}</h3>
-
-                        <div className={`mt-[10px] flex flex-wrap items-center gap-[16px] text-[14px] tabular-nums ${c.muted}`}>
-                          <span>{`Yes ${m.probYes === null ? "—" : `${(m.probYes * 100).toFixed(1)}%`}`}</span>
-                          <span>{`Liquidity ${m.liquidityUsd === null ? "—" : usd(m.liquidityUsd)}`}</span>
-                          <span className="capitalize">
-                            {m.marketStatus === "resolved" ? `Resolved (${m.winner ?? "?"})` : m.marketStatus}
-                          </span>
-                        </div>
-
-                        <div className="mt-[18px] flex flex-wrap items-center gap-[10px]">
-                          {m.moderation !== "approved" && (
-                            <button
-                              type="button"
-                              disabled={busy !== null}
-                              onClick={() =>
-                                void act(
-                                  { action: "approve-market", market: m.market, approved: true },
-                                  `approve "${m.question}"`
-                                )
-                              }
-                              className={`inline-flex h-[36px] items-center gap-[6px] rounded-full px-[18px] text-[13px] font-medium disabled:opacity-45 ${c.greenBtn}`}
-                            >
-                              <Check size={14} /> Approve for Public Feed
-                            </button>
-                          )}
-                          {m.moderation !== "hidden" && (
-                            <button
-                              type="button"
-                              disabled={busy !== null}
-                              onClick={() =>
-                                void act(
-                                  { action: "approve-market", market: m.market, approved: false },
-                                  `hide "${m.question}"`
-                                )
-                              }
-                              className={`h-[36px] rounded-full px-[16px] text-[13px] font-medium disabled:opacity-45 ${c.outlineBtn}`}
-                            >
-                              Hide
-                            </button>
-                          )}
-                          <a
-                            href={`/?card=prediction-${m.market}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className={`inline-flex h-[36px] items-center gap-[4px] rounded-full px-[14px] text-[13px] ${c.muted} hover:underline`}
-                          >
-                            Preview Card <ArrowUpRight size={14} />
-                          </a>
-                          <a
-                            href={explorer("address", m.market)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className={`inline-flex h-[36px] items-center gap-[4px] rounded-full px-[10px] text-[13px] ${c.muted} hover:underline`}
-                          >
-                            Explorer <ExternalLink size={12} />
-                          </a>
-                        </div>
-                      </article>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* ───────────────────────── ALL MARKETS TAB ───────────────────────── */}
-            {tab === "markets" && (
-              <div>
-                <div className="flex flex-col justify-between gap-[16px] md:flex-row md:items-end">
-                  <div>
-                    <h1 className={`${SERIF} text-[36px] leading-[42px] font-bold tracking-[-0.025em]`}>All Markets</h1>
-                    <p className={`mt-[6px] text-[15px] ${c.muted}`}>
-                      {`${filteredMarkets.length} of ${s.allMarkets.length} Flick markets on $PREDICT pm-AMM`}
-                    </p>
+                    )}
                   </div>
 
-                  <div className="relative w-full md:w-[300px]">
-                    <Search size={15} className={`pointer-events-none absolute top-1/2 left-[14px] -translate-y-1/2 ${c.muted}`} />
-                    <input
-                      type="text"
-                      value={marketQuery}
-                      onChange={(e) => setMarketQuery(e.target.value)}
-                      placeholder="Search questions or addresses…"
-                      aria-label="search markets"
-                      className={`h-[40px] w-full rounded-full pr-[16px] pl-[38px] text-[14px] focus:outline-none ${c.input}`}
-                    />
-                  </div>
-                </div>
-
-                {/* Filter Pills */}
-                <div className={`mt-[20px] flex flex-wrap gap-[8px] border-b pb-[16px] ${c.border}`}>
-                  {(
-                    [
-                      { id: "all", label: "All" },
-                      { id: "awaiting", label: `Awaiting Settle (${awaitingResolutionCount})` },
-                      { id: "pyth", label: "Pyth" },
-                      { id: "sports", label: "Sports" },
-                      { id: "world", label: "World" },
-                      { id: "polymarket", label: "Polymarket" },
-                      { id: "panta", label: "Panta" },
-                      { id: "community", label: "Community" },
-                    ] as const
-                  ).map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => setMarketFilter(f.id)}
-                      className={`h-[32px] rounded-full px-[13px] text-[13px] font-medium transition-colors ${
-                        marketFilter === f.id ? c.primaryBtn : c.pillBg
-                      }`}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Editorial Market Directory */}
-                <div className={`divide-y ${c.border}`}>
-                  {filteredMarkets.map((m) => (
-                    <div
-                      key={m.market}
-                      className="flex flex-col justify-between gap-[12px] py-[18px] md:flex-row md:items-center"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-[8px] text-[12px]">
-                          <span className={`rounded-full px-[8px] py-[2px] font-medium ${c.pillBg}`}>
-                            {KIND_LABELS[m.kind]}
-                          </span>
-                          {m.keeperOwned && (
-                            <span className={`font-medium ${c.greenText}`}>1% fee → Keeper</span>
-                          )}
-                          {m.moderation && (
-                            <span className={`font-medium capitalize ${m.moderation === "approved" ? c.greenText : m.moderation === "pending" ? c.amberText : c.redText}`}>
-                              {m.moderation}
-                            </span>
-                          )}
-                          <span className={c.muted}>·</span>
-                          <span className={`tabular-nums ${c.muted}`}>{utcDateTime(m.expiryTs)}</span>
-                        </div>
-
-                        <p className="mt-[6px] text-[16px] leading-[22px] font-medium">{m.question}</p>
-
-                        <div className={`mt-[6px] flex flex-wrap items-center gap-[14px] text-[13px] tabular-nums ${c.muted}`}>
-                          <span>{`Yes ${m.probYes === null ? "—" : `${(m.probYes * 100).toFixed(1)}%`}`}</span>
-                          <span>{`Pool ${m.liquidityUsd === null ? "—" : usd(m.liquidityUsd)}`}</span>
-                          <span
-                            className={
-                              m.status === "awaiting resolution"
-                                ? c.amberText
-                                : m.status === "live"
-                                  ? c.greenText
-                                  : c.muted
-                            }
-                          >
-                            {m.status === "resolved"
-                              ? `${(m.winner ?? "?").toUpperCase()} won${m.resolvedPriceUsd !== null ? ` · ${usd(m.resolvedPriceUsd)}` : ""}`
-                              : m.status}
-                          </span>
-                          <a
-                            href={`/?card=prediction-${m.market}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-[2px] underline underline-offset-2"
-                          >
-                            Open <ArrowUpRight size={12} />
-                          </a>
-                          <a
-                            href={explorer("address", m.market)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-[2px] underline underline-offset-2"
-                          >
-                            Explorer <ExternalLink size={11} />
-                          </a>
-                        </div>
-                      </div>
-
-                      {/* Contextual Operator Actions */}
-                      <div className="flex shrink-0 flex-wrap items-center gap-[8px]">
-                        {m.kind === "pyth" && m.status === "awaiting resolution" && (
-                          <button
-                            type="button"
-                            disabled={busy !== null}
-                            onClick={() => void act({ action: "resolve", market: m.market }, `resolve pyth "${m.question}"`)}
-                            className={`h-[34px] rounded-full px-[14px] text-[13px] font-medium disabled:opacity-45 ${c.primaryBtn}`}
-                          >
-                            Resolve Pyth
-                          </button>
-                        )}
-                        {m.keeperOwned && m.status === "awaiting resolution" && (
-                          <>
-                            <button
-                              type="button"
-                              disabled={busy !== null}
-                              onClick={() =>
-                                void act(
-                                  { action: "resolve-keeper-market", market: m.market, side: "yes" },
-                                  `settle YES "${m.question}"`
-                                )
-                              }
-                              className={`h-[34px] rounded-full px-[13px] text-[13px] font-medium disabled:opacity-45 ${c.greenBtn}`}
-                            >
-                              Settle YES
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy !== null}
-                              onClick={() =>
-                                void act(
-                                  { action: "resolve-keeper-market", market: m.market, side: "no" },
-                                  `settle NO "${m.question}"`
-                                )
-                              }
-                              className={`h-[34px] rounded-full px-[13px] text-[13px] font-medium disabled:opacity-45 ${c.outlineBtn}`}
-                            >
-                              Settle NO
-                            </button>
-                          </>
-                        )}
-                        {m.status === "live" && (
-                          <button
-                            type="button"
-                            disabled={busy !== null}
-                            onClick={() =>
-                              void act({ action: "add-liquidity", market: m.market, liquidityUsd: 100 }, `add $100 to "${m.question}"`)
-                            }
-                            className={`inline-flex h-[34px] items-center gap-[4px] rounded-full px-[13px] text-[13px] font-medium disabled:opacity-45 ${c.outlineBtn}`}
-                          >
-                            <Plus size={13} /> $100
-                          </button>
-                        )}
-                        {m.kind === "community" && m.moderation !== "approved" && (
-                          <button
-                            type="button"
-                            disabled={busy !== null}
-                            onClick={() =>
-                              void act({ action: "approve-market", market: m.market, approved: true }, `approve "${m.question}"`)
-                            }
-                            className={`h-[34px] rounded-full px-[13px] text-[13px] font-medium disabled:opacity-45 ${c.greenBtn}`}
-                          >
-                            Approve
-                          </button>
-                        )}
-                        {m.kind === "community" && m.moderation !== "hidden" && (
-                          <button
-                            type="button"
-                            disabled={busy !== null}
-                            onClick={() =>
-                              void act({ action: "approve-market", market: m.market, approved: false }, `hide "${m.question}"`)
-                            }
-                            className={`h-[34px] rounded-full px-[13px] text-[13px] font-medium disabled:opacity-45 ${c.outlineBtn}`}
-                          >
-                            Hide
-                          </button>
-                        )}
-                      </div>
+                  {log.length === 0 ? (
+                    <div className={`mt-[32px] border-t py-[72px] text-center text-[14px] ${c.border} ${c.muted}`}>
+                      No actions run yet. Trigger the keeper, approve a market, or publish a price target to see live Solana signatures here.
                     </div>
-                  ))}
-                  {filteredMarkets.length === 0 && (
-                    <p className={`py-[48px] text-center text-[15px] ${c.muted}`}>No markets match that filter.</p>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* ───────────────────────── CREATE MARKET TAB ───────────────────────── */}
-            {tab === "create" && (
-              <div className="mx-auto max-w-[600px]">
-                <h1 className={`${SERIF} text-[36px] leading-[42px] font-bold tracking-[-0.025em]`}>
-                  Publish a Pyth Market
-                </h1>
-                <p className={`mt-[8px] text-[15px] leading-[22px] ${c.muted}`}>
-                  Creates a trustless `flick_resolver` market seeded from the keeper wallet. Minimum 1 hour out; settles permissionlessly from Pyth at expiry with zero human key.
-                </p>
-
-                <div className="mt-[28px] flex flex-col gap-[22px]">
-                  <div>
-                    <p className={`mb-[10px] text-[13px] font-medium ${c.muted}`}>Asset</p>
-                    <div className="flex flex-wrap gap-[8px]">
-                      {ASSET_SYMBOLS.map((sym) => (
-                        <button
-                          key={sym}
-                          type="button"
-                          aria-pressed={symbol === sym}
-                          onClick={() => {
-                            setSymbol(sym);
-                            setPreview(null);
-                          }}
-                          className={`h-[36px] rounded-full px-[16px] text-[13px] font-medium transition-colors ${
-                            symbol === sym ? c.primaryBtn : c.pillBg
-                          }`}
-                        >
-                          {sym}
-                        </button>
+                  ) : (
+                    <div className={`mt-[24px] divide-y border-y ${c.border} ${c.divide}`}>
+                      {log.map((entry, idx) => (
+                        <div key={`${entry.at}-${idx}`} className="py-[18px]">
+                          <div className="flex items-center justify-between gap-[12px]">
+                            <span className="flex items-center gap-[8px] text-[14px] font-semibold">
+                              <span
+                                className={`size-[7px] rounded-full ${entry.ok ? "bg-[#1a8917]" : "bg-[#c94a4a]"}`}
+                              />
+                              {entry.action}
+                            </span>
+                            <span className={`text-[12px] tabular-nums ${c.muted}`}>
+                              {new Date(entry.at).toLocaleTimeString()}
+                            </span>
+                          </div>
+                          <p className={`mt-[6px] break-all text-[13px] leading-[20px] ${entry.ok ? c.muted : c.redText}`}>
+                            <Linkify text={entry.text} accent={c.greenText} />
+                          </p>
+                        </div>
                       ))}
                     </div>
-                  </div>
-
-                  <div className="grid gap-[16px] sm:grid-cols-2">
-                    <label className="block">
-                      <span className={`mb-[6px] block text-[13px] font-medium ${c.muted}`}>Expiry (UTC)</span>
-                      <input
-                        type="datetime-local"
-                        className={`h-[44px] w-full rounded-[10px] px-[14px] text-[14px] focus:outline-none ${c.input}`}
-                        value={expiry}
-                        onChange={(e) => {
-                          setExpiry(e.target.value);
-                          setPreview(null);
-                        }}
-                      />
-                    </label>
-
-                    <label className="block">
-                      <span className={`mb-[6px] block text-[13px] font-medium ${c.muted}`}>Strike USD (blank = spot)</span>
-                      <input
-                        inputMode="decimal"
-                        placeholder="Auto-rounded spot"
-                        className={`h-[44px] w-full rounded-[10px] px-[14px] text-[14px] focus:outline-none ${c.input}`}
-                        value={strike}
-                        onChange={(e) => {
-                          setStrike(e.target.value);
-                          setPreview(null);
-                        }}
-                      />
-                    </label>
-                  </div>
-
-                  <label className="block">
-                    <span className={`mb-[6px] block text-[13px] font-medium ${c.muted}`}>Initial Keeper Liquidity (USDC)</span>
-                    <input
-                      inputMode="decimal"
-                      className={`h-[44px] w-full rounded-[10px] px-[14px] text-[14px] focus:outline-none ${c.input}`}
-                      value={liquidity}
-                      onChange={(e) => setLiquidity(e.target.value)}
-                    />
-                  </label>
-
-                  {preview && (
-                    <div className={`rounded-[14px] border p-[20px] ${c.subtleBg} ${c.border}`}>
-                      <p className={`text-[12px] font-semibold tracking-[0.04em] uppercase ${c.greenText}`}>
-                        Black-Scholes Preview
-                      </p>
-                      <p className={`${SERIF} mt-[6px] text-[22px] leading-[28px] font-bold`}>{preview.question}</p>
-                      <p className={`mt-[8px] text-[14px] tabular-nums ${c.muted}`}>
-                        {`Spot ${usd(preview.spotUsd)} · σ ${(preview.sigma * 100).toFixed(0)}% · Opens at ${(preview.openingProb * 100).toFixed(1)}% Yes`}
-                      </p>
-                    </div>
                   )}
-
-                  <div className="flex flex-wrap gap-[10px] pt-[4px]">
-                    <button
-                      type="button"
-                      disabled={busy !== null || !Number.isFinite(expiryTs)}
-                      onClick={async () => {
-                        const r = await act({ action: "propose-market", ...marketBody }, `preview ${symbol} market`);
-                        const t = r?.terms as typeof preview | undefined;
-                        if (t) setPreview(t);
-                      }}
-                      className={`h-[44px] rounded-full px-[24px] text-[14px] font-medium disabled:opacity-45 ${c.outlineBtn}`}
-                    >
-                      Preview Odds
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy !== null || preview === null}
-                      onClick={async () => {
-                        await act(
-                          { action: "create-market", ...marketBody, liquidityUsd: Number(liquidity) },
-                          `publish ${symbol} market`
-                        );
-                        setPreview(null);
-                      }}
-                      className={`h-[44px] rounded-full px-[28px] text-[14px] font-medium disabled:opacity-40 ${c.greenBtn}`}
-                    >
-                      Publish Market
-                    </button>
-                  </div>
                 </div>
-              </div>
-            )}
-
-            {/* ───────────────────────── ACTIVITY LOG TAB ───────────────────────── */}
-            {tab === "activity" && (
-              <div className="mx-auto max-w-[760px]">
-                <h1 className={`${SERIF} text-[36px] leading-[42px] font-bold tracking-[-0.025em]`}>Activity Log</h1>
-                <p className={`mt-[6px] text-[15px] ${c.muted}`}>
-                  Transactions and keeper runs executed during this Studio session.
-                </p>
-
-                {log.length === 0 ? (
-                  <p className={`py-[64px] text-center text-[15px] ${c.muted}`}>
-                    No actions run yet. Trigger any operation from Overview, Review Queue, or All Markets.
-                  </p>
-                ) : (
-                  <div className={`mt-[24px] divide-y border-t ${c.border}`}>
-                    {log.map((e) => {
-                      const sigs = [...new Set(e.text.match(SIGNATURE) ?? [])];
-                      return (
-                        <div key={e.at} className="py-[20px]">
-                          <div className="flex items-center justify-between gap-[12px]">
-                            <span className="text-[15px] font-medium">{e.action}</span>
-                            <span className={`text-[13px] font-medium ${e.ok ? c.greenText : c.redText}`}>
-                              {`${new Date(e.at).toLocaleTimeString()} · ${e.ok ? "Confirmed" : "Failed"}`}
-                            </span>
-                          </div>
-                          {sigs.length > 0 && (
-                            <div className="mt-[8px] flex flex-wrap gap-[8px]">
-                              {sigs.map((sig) => (
-                                <a
-                                  key={sig}
-                                  href={explorer("tx", sig)}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className={`inline-flex items-center gap-[4px] rounded-full px-[10px] py-[3px] font-mono text-[12px] ${c.pillBg} hover:underline`}
-                                >
-                                  {`${sig.slice(0, 8)}…`} <ExternalLink size={11} />
-                                </a>
-                              ))}
-                            </div>
-                          )}
-                          <pre
-                            className={`mt-[10px] max-h-[220px] overflow-auto rounded-[10px] border p-[12px] font-mono text-[12px] whitespace-pre-wrap ${c.subtleBg} ${c.border} ${c.muted}`}
-                          >
-                            {e.text}
-                          </pre>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-          </>
-        )}
-      </main>
+              )}
+            </>
+          )}
+        </main>
+      </div>
     </div>
   );
 }

@@ -59,7 +59,7 @@ export function SideBadge({ up, children }: { up: boolean; children: string }) {
 }
 
 /**
- * Apple iOS Segmented Control with spring-animated sliding active thumb (`layoutId`).
+ * Medium-style horizontal editorial underline tabs with a crisp spring-animated indicator.
  */
 export function Tabs<T extends string>({
   tabs,
@@ -75,7 +75,7 @@ export function Tabs<T extends string>({
   const groupId = useId();
   return (
     <div className="px-2">
-      <div role="tablist" className="relative flex rounded-full bg-fill p-[3px]">
+      <div role="tablist" className="no-scrollbar flex items-center gap-2.5 overflow-x-auto border-b border-border">
         {tabs.map((k) => {
           const active = value === k;
           return (
@@ -85,19 +85,18 @@ export function Tabs<T extends string>({
               type="button"
               aria-selected={active}
               onClick={() => onChange(k)}
-              className={`relative z-10 flex h-[32px] flex-1 items-center justify-center rounded-full px-1 text-[13px] font-semibold transition-colors ${
-                active ? "text-text" : "text-muted"
+              className={`relative shrink-0 pb-1.25 pt-0.5 text-[14px] tracking-[-0.01em] transition-colors ${
+                active ? "font-semibold text-text" : "font-medium text-muted hover:text-text"
               }`}
             >
+              <span className="truncate">{label(k)}</span>
               {active && (
                 <motion.span
-                  layoutId={`seg-${groupId}`}
-                  transition={{ type: "spring", visualDuration: 0.24, bounce: 0.08 }}
-                  className="absolute inset-0 -z-10 rounded-full bg-surface-2"
-                  style={{ boxShadow: "inset 0 1px 0 var(--specular), 0 1px 4px rgb(0 0 0 / 0.25)" }}
+                  layoutId={`tab-underline-${groupId}`}
+                  transition={{ type: "spring", visualDuration: 0.22, bounce: 0.06 }}
+                  className="absolute inset-x-0 bottom-[-1px] h-[1.5px] rounded-full bg-text"
                 />
               )}
-              <span className="truncate">{label(k)}</span>
             </button>
           );
         })}

@@ -27,8 +27,8 @@
   --color-current: currentColor;
 
   --font-*: initial;
-  /* Native Apple SF Pro optical stack first, falling back smoothly to Satoshi & Inter. */
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", Satoshi, Inter, sans-serif;
+  /* Satoshi everywhere (loaded via Fontshare variable font in layout.tsx), with crisp system fallback. */
+  --font-sans: "Satoshi", -apple-system, BlinkMacSystemFont, sans-serif;
 
   --text-*: initial;
   --text-price: 52px;
@@ -297,6 +297,13 @@
     -webkit-touch-callout: none;
     -webkit-user-select: none;
     user-select: none;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font-family: inherit;
   }
 
   button {

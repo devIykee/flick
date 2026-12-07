@@ -8,7 +8,6 @@ import { useState } from "react";
 
 import { useActivity } from "@/hooks/use-activity";
 import { usePasskey } from "@/hooks/use-passkey";
-import { TILE } from "@/lib/colors";
 import type { FeedCard, MarketSymbol } from "@/lib/feed-types";
 import { devnetExplorerTxUrl } from "@/lib/flick";
 import { buildSetHandleIx, HANDLE_MAX_LEN, normalizeHandle } from "@/lib/handles";
@@ -155,48 +154,48 @@ export function WalletView({
   };
 
   const action =
-    "inset-group flex h-[68px] flex-1 flex-col items-center justify-center gap-0.75 rounded-tile text-[12px] font-semibold text-text disabled:text-muted";
+    "flex h-[62px] flex-1 flex-col items-center justify-center gap-[5px] rounded-[14px] border border-border bg-transparent text-[12px] font-medium text-text transition-colors hover:bg-fill disabled:text-muted";
 
   return (
-    <div className="flex flex-col gap-2 pb-2">
-      {/* Apple Titanium Matte Balance Card */}
+    <div className="flex flex-col gap-2 pb-3">
+      {/* Editorial Balance Hero */}
       <div
-        className="relative overflow-hidden rounded-group px-2.5 py-2 text-white"
+        className="relative overflow-hidden rounded-[20px] px-2.5 py-2 text-white"
         style={{
           background:
-            "radial-gradient(110% 90% at 95% 0%, rgb(143 181 255 / 0.22) 0%, transparent 55%), linear-gradient(145deg, #27272d 0%, #17171b 55%, #111114 100%)",
-          boxShadow: "inset 0 1px 0 rgb(255 255 255 / 0.18), 0 8px 24px rgb(0 0 0 / 0.35)",
+            "radial-gradient(110% 90% at 95% 0%, rgb(143 181 255 / 0.16) 0%, transparent 55%), linear-gradient(155deg, #1f1f23 0%, #141417 60%, #0e0e11 100%)",
+          boxShadow: "inset 0 1px 0 rgb(255 255 255 / 0.14)",
           border: "1px solid rgb(255 255 255 / 0.08)",
         }}
       >
         <div className="flex items-center justify-between">
-          <p className="text-[11px] font-semibold tracking-[0.06em] text-white/65 uppercase">
+          <p className="text-[12px] font-medium text-white/65">
             {currentHandle ? `${currentHandle} · Devnet` : "USDC Balance · Devnet"}
           </p>
-          <span className="rounded-full bg-white/10 px-1 py-[2px] text-[11px] font-semibold text-white/80 tabular-nums">
+          <span className="rounded-full bg-white/10 px-1 py-[2px] text-[11px] font-medium text-white/80 tabular-nums">
             {balances.loaded ? `${balances.sol.toFixed(3)} SOL` : "—"}
           </span>
         </div>
         <p className="mt-1 text-[34px] leading-[38px] font-bold tracking-[-0.03em] tabular-nums">
           {balances.loaded ? usd(balances.usdc) : "—"}
         </p>
-        <div className="mt-1.5 flex items-center gap-2 border-t border-white/10 pt-1.25 text-[12px] font-medium text-white/75 tabular-nums">
+        <div className="mt-1.5 flex items-center gap-2 border-t border-white/10 pt-1.25 text-[12px] font-medium text-white/70 tabular-nums">
           <span>{`In positions ${balances.loaded ? usd(inPositions) : "—"}`}</span>
           <span className="text-white/30">·</span>
           <span>{`Total ${balances.loaded ? usd(balances.usdc + inPositions) : "—"}`}</span>
         </div>
       </div>
 
-      {/* On-chain @username Profile Row */}
-      <div className="inset-group px-2 py-1.5">
+      {/* On-chain @username Editorial Row */}
+      <div className="border-y border-border py-1.75">
         {editingHandle ? (
           <div className="flex flex-col gap-1.25">
             <div className="flex items-center justify-between">
-              <p className="text-[12px] font-semibold tracking-[0.03em] text-muted uppercase">On-Chain Username</p>
+              <p className="text-[13px] font-semibold text-text">On-chain username</p>
               <span className="text-[11px] text-muted tabular-nums">{`${normalizeHandle(handleDraft).length}/${HANDLE_MAX_LEN}`}</span>
             </div>
-            <div className="flex items-center gap-0.75 rounded-full bg-fill px-1.5 py-[2px] focus-within:ring-1 focus-within:ring-accent">
-              <span className="text-[15px] font-semibold text-muted">@</span>
+            <div className="flex items-center gap-0.5 border-b border-border pb-0.75 focus-within:border-text">
+              <span className="text-[16px] font-semibold text-muted">@</span>
               <input
                 type="text"
                 autoFocus
@@ -211,11 +210,11 @@ export function WalletView({
                   if (e.key === "Escape") setEditingHandle(false);
                 }}
                 placeholder="satoshi"
-                className="h-[36px] min-w-0 flex-1 bg-transparent text-[15px] font-semibold text-text placeholder:font-normal placeholder:text-muted focus:outline-none"
+                className="h-[34px] min-w-0 flex-1 bg-transparent text-[16px] font-semibold text-text placeholder:font-normal placeholder:text-muted focus:outline-none"
               />
             </div>
             <p
-              className={`px-0.5 text-[12px] font-medium ${
+              className={`text-[12px] font-medium ${
                 !avail
                   ? "text-muted"
                   : unchanged
@@ -235,14 +234,14 @@ export function WalletView({
             </p>
             <div className="flex gap-1">
               <Pressable
-                className="h-[36px] flex-1 rounded-full bg-fill text-[13px] font-semibold text-muted"
+                className="h-[34px] flex-1 rounded-full border border-border text-[13px] font-medium text-muted hover:bg-fill"
                 onClick={() => setEditingHandle(false)}
                 disabled={savingHandle}
               >
                 Cancel
               </Pressable>
               <Pressable
-                className="h-[36px] flex-1 rounded-full bg-accent text-[13px] font-semibold text-on-accent disabled:opacity-40"
+                className="h-[34px] flex-1 rounded-full bg-text text-[13px] font-semibold text-bg disabled:opacity-40"
                 disabled={!canSaveHandle}
                 onClick={() => void saveHandle()}
               >
@@ -253,11 +252,8 @@ export function WalletView({
         ) : (
           <div className="flex items-center justify-between gap-1.5">
             <div className="flex min-w-0 items-center gap-1.25">
-              <span
-                className="flex size-[32px] shrink-0 items-center justify-center rounded-full text-white"
-                style={{ background: TILE.blue }}
-              >
-                <AtSign size={15} strokeWidth={2.2} />
+              <span className="flex size-[32px] shrink-0 items-center justify-center rounded-full border border-border text-text">
+                <AtSign size={14} strokeWidth={1.9} />
               </span>
               <div className="min-w-0">
                 <p className="truncate text-[14px] font-semibold text-text">
@@ -269,7 +265,7 @@ export function WalletView({
               </div>
             </div>
             <Pressable
-              className="h-[32px] shrink-0 rounded-full bg-fill px-1.5 text-[12px] font-semibold text-text"
+              className="h-[32px] shrink-0 rounded-full border border-border px-1.5 text-[12px] font-medium text-text hover:bg-fill"
               onClick={startEditHandle}
             >
               {currentHandle ? "Edit" : "Set"}
@@ -278,19 +274,19 @@ export function WalletView({
         )}
       </div>
 
-      {/* Concentric 4-action row */}
+      {/* Minimal 4-Action Editorial Strip */}
       {revealKey && wallet.keypair ? (
-        <div className="inset-group border border-short/35 p-2">
+        <div className="rounded-[16px] border border-short/35 p-2">
           <p className="text-[14px] font-semibold text-short">Anyone with this key controls the wallet.</p>
           <p className="mt-0.5 text-[13px] text-muted">For Solflare: copy it, then Add Wallet → Import Private Key (Devnet).</p>
           <div className="mt-1.5 flex gap-1">
             <Pressable
-              className="h-[40px] flex-1 rounded-full bg-fill text-[14px] font-semibold text-text"
+              className="h-[38px] flex-1 rounded-full bg-text text-[13px] font-semibold text-bg"
               onClick={() => wallet.keypair && void copy(bs58.encode(wallet.keypair.secretKey), "private key")}
             >
               Copy Private Key
             </Pressable>
-            <Pressable className="h-[40px] flex-1 rounded-full bg-surface text-[14px] font-semibold text-muted" onClick={() => setRevealKey(false)}>
+            <Pressable className="h-[38px] flex-1 rounded-full border border-border text-[13px] font-medium text-muted" onClick={() => setRevealKey(false)}>
               Done
             </Pressable>
           </div>
@@ -298,9 +294,7 @@ export function WalletView({
       ) : (
         <div className="flex gap-1">
           <Pressable className={action} disabled={wallet.isFunding} onClick={() => void getFunds()}>
-            <span className="flex size-[30px] items-center justify-center rounded-full text-white" style={{ background: TILE.blue }}>
-              <Droplet size={15} strokeWidth={2.2} />
-            </span>
+            <Droplet size={16} strokeWidth={1.8} />
             {wallet.isFunding ? "Funding…" : "Get Funds"}
           </Pressable>
           <Pressable
@@ -309,96 +303,90 @@ export function WalletView({
             disabled={!passkey.supported || passkey.busy}
             onClick={() => (passkey.linked ? passkey.signOut() : void passkey.create())}
           >
-            <span className="flex size-[30px] items-center justify-center rounded-full text-white" style={{ background: passkey.linked ? TILE.green : "#0A84FF" }}>
-              <Fingerprint size={16} strokeWidth={2.1} />
-            </span>
+            <Fingerprint size={16} strokeWidth={1.8} />
             {passkey.linked ? "Sign Out" : "Passkey"}
           </Pressable>
           <Pressable className={action} aria-label="export private key" onClick={() => setRevealKey(true)}>
-            <span className="flex size-[30px] items-center justify-center rounded-full text-white" style={{ background: TILE.orange }}>
-              <KeyRound size={15} strokeWidth={2.2} />
-            </span>
+            <KeyRound size={16} strokeWidth={1.8} />
             Export
           </Pressable>
           <Pressable className={action} onClick={() => void activity.reload()}>
-            <span className="flex size-[30px] items-center justify-center rounded-full text-white" style={{ background: TILE.gray }}>
-              <RefreshCw size={15} strokeWidth={2.2} />
-            </span>
+            <RefreshCw size={16} strokeWidth={1.8} />
             Refresh
           </Pressable>
         </div>
       )}
 
       {/* Receive Address & Framed QR */}
-      <div className="inset-group flex items-center gap-2 p-1.5">
-        <div className="shrink-0 overflow-hidden rounded-[12px] bg-white p-[4px]">
+      <div className="flex items-center gap-2 rounded-[16px] border border-border p-1.5">
+        <div className="shrink-0 overflow-hidden rounded-[10px] bg-white p-[4px]">
           <QrCode value={address} />
         </div>
         <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-semibold tracking-[0.04em] text-muted uppercase">Your Solana Address</p>
-          <p className="mt-0.25 truncate text-[14px] font-semibold text-text tabular-nums">
+          <p className="text-[12px] font-medium text-muted">Your Solana Address</p>
+          <p className="mt-[2px] truncate text-[14px] font-semibold text-text tabular-nums">
             {address ? `${address.slice(0, 8)}…${address.slice(-8)}` : "—"}
           </p>
           <div className="mt-1 flex gap-1">
             <Pressable
               aria-label="copy address"
-              className="flex h-[32px] items-center gap-0.75 rounded-full bg-fill px-1.5 text-[12px] font-semibold text-text"
+              className="flex h-[30px] items-center gap-[5px] rounded-full border border-border px-1.25 text-[12px] font-medium text-text hover:bg-fill"
               onClick={() => void copy(address, "address")}
             >
-              <Copy size={13} strokeWidth={2} />
+              <Copy size={12} strokeWidth={1.9} />
               Copy
             </Pressable>
             <a
               aria-label="view on explorer"
-              className="flex h-[32px] items-center gap-0.75 rounded-full bg-fill px-1.5 text-[12px] font-semibold text-text"
+              className="flex h-[30px] items-center gap-[5px] rounded-full border border-border px-1.25 text-[12px] font-medium text-text hover:bg-fill"
               href={explorerAddress(address)}
               target="_blank"
               rel="noreferrer"
             >
-              <ExternalLink size={13} strokeWidth={2} />
+              <ExternalLink size={12} strokeWidth={1.9} />
               Explorer
             </a>
           </div>
         </div>
       </div>
 
-      <p className="px-0.5 text-[13px] leading-[18px] text-muted">
+      <p className="text-[13px] leading-[19px] text-muted">
         {passkey.linked
           ? "Secured with your passkey — sign in on any device to restore this wallet."
           : passkey.supported
             ? "Stored on this browser. Add a passkey to sync across devices. "
             : "Stored locally on this browser."}
         {!passkey.linked && passkey.supported && (
-          <button type="button" className="font-semibold text-accent disabled:opacity-60" disabled={passkey.busy} onClick={() => void passkey.signIn()}>
+          <button type="button" className="font-semibold text-text underline underline-offset-2 disabled:opacity-60" disabled={passkey.busy} onClick={() => void passkey.signIn()}>
             Sign in
           </button>
         )}
       </p>
 
-      {/* Recent Activity — iOS Inset Grouped List */}
-      <div>
-        <p className="mb-1 px-0.5 text-[12px] font-semibold tracking-[0.03em] text-muted uppercase">Recent Activity</p>
+      {/* Recent Activity — Flat Editorial List */}
+      <div className="pt-0.5">
+        <p className="mb-1 text-[13px] font-semibold text-text">Recent Activity</p>
         {activity.error ? (
-          <div className="inset-group px-2 py-1.5 text-[14px] text-muted">Couldn&apos;t load activity. Tap Refresh.</div>
+          <div className="border-t border-border py-1.5 text-[13px] text-muted">Couldn&apos;t load activity. Tap Refresh.</div>
         ) : activity.items === null ? (
-          <div className="inset-group px-2 py-1.5 text-[14px] text-muted">Loading…</div>
+          <div className="border-t border-border py-1.5 text-[13px] text-muted">Loading…</div>
         ) : activity.items.length === 0 ? (
-          <div className="inset-group px-2 py-1.5 text-[14px] text-muted">No transactions yet.</div>
+          <div className="border-t border-border py-1.5 text-[13px] text-muted">No transactions yet.</div>
         ) : (
-          <div className="inset-group overflow-hidden px-2">
+          <div className="border-y border-border">
             <ul className="divide-y divide-border">
               {(showAll ? activity.items : activity.items.slice(0, 3)).map((a) => (
                 <li key={a.signature}>
-                  <a href={devnetExplorerTxUrl(a.signature)} target="_blank" rel="noreferrer" className="flex items-center justify-between gap-2 py-1.25 text-[14px]">
+                  <a href={devnetExplorerTxUrl(a.signature)} target="_blank" rel="noreferrer" className="flex items-center justify-between gap-2 py-1.25 text-[14px] hover:opacity-80">
                     <span className={a.failed ? "font-medium text-short" : "font-medium text-text"}>{a.label}</span>
-                    <span className="text-[13px] text-muted tabular-nums">{a.time ? ago(a.time) : "Pending"}</span>
+                    <span className="text-[12px] text-muted tabular-nums">{a.time ? ago(a.time) : "Pending"}</span>
                   </a>
                 </li>
               ))}
             </ul>
             {activity.items.length > 3 && (
-              <Pressable className="w-full border-t border-border py-1.25 text-[13px] font-semibold text-accent" onClick={() => setShowAll((v) => !v)}>
-                {showAll ? "Show Less" : `See All ${activity.items.length}`}
+              <Pressable className="w-full border-t border-border py-1.25 text-[13px] font-medium text-muted hover:text-text" onClick={() => setShowAll((v) => !v)}>
+                {showAll ? "Show less" : `See all ${activity.items.length}`}
               </Pressable>
             )}
           </div>

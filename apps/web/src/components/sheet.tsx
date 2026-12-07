@@ -17,8 +17,8 @@ import { VelocityTracker } from "@/lib/velocity-tracker";
 import { Pressable } from "./pressable";
 
 /**
- * Standard iOS sheet header bar: optional back chevron, crisp title/subtitle, optional trailing
- * action, and a circular frosted close (`×`) button so dismissal is always unmistakable.
+ * Medium-inspired editorial sheet header: crisp Satoshi title, subtle subtitle, optional trailing
+ * pill, and quiet circular hairline controls.
  */
 export function SheetHeader({
   title,
@@ -41,25 +41,25 @@ export function SheetHeader({
         {onBack && (
           <Pressable
             aria-label={backLabel}
-            className="flex size-[32px] shrink-0 items-center justify-center rounded-full bg-fill text-text"
+            className="flex size-[32px] shrink-0 items-center justify-center rounded-full border border-border text-text"
             onClick={onBack}
           >
-            <ChevronLeft size={18} strokeWidth={2} />
+            <ChevronLeft size={17} strokeWidth={1.8} />
           </Pressable>
         )}
         <div className="min-w-0">
-          <h2 className="truncate text-[18px] leading-[22px] font-semibold tracking-[-0.02em] text-text">{title}</h2>
-          {subtitle && <p className="truncate text-label text-muted">{subtitle}</p>}
+          <h2 className="truncate text-[20px] leading-[24px] font-bold tracking-[-0.025em] text-text">{title}</h2>
+          {subtitle && <p className="mt-[2px] truncate text-[12px] text-muted">{subtitle}</p>}
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-1">
         {trailing}
         <Pressable
           aria-label="close"
-          className="flex size-[32px] items-center justify-center rounded-full bg-fill text-muted"
+          className="flex size-[32px] items-center justify-center rounded-full border border-border text-muted hover:text-text"
           onClick={onClose}
         >
-          <X size={16} strokeWidth={2.2} />
+          <X size={15} strokeWidth={1.9} />
         </Pressable>
       </div>
     </div>

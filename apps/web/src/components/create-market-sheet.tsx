@@ -322,8 +322,8 @@ export function CreateMarketSheet({
           </div>
         ) : (
           <div className="flex flex-col gap-2 px-2 pb-4">
-            {/* Apple Sliding Mode Segmented Control */}
-            <div className="relative grid grid-cols-2 rounded-full bg-fill p-[3px]" role="tablist" aria-label="market type">
+            {/* Medium-style Horizontal Underline Mode Tabs */}
+            <div className="flex items-center gap-2.5 border-b border-border" role="tablist" aria-label="market type">
               {(
                 [
                   { id: "pyth", label: "Price Target" },
@@ -341,18 +341,18 @@ export function CreateMarketSheet({
                       setMode(t.id);
                       setError(null);
                     }}
-                    className={`relative z-10 flex h-[34px] items-center justify-center rounded-full text-[13px] font-semibold transition-colors ${
-                      active ? "text-text" : "text-muted"
+                    className={`relative pb-1.25 pt-0.5 text-[14px] tracking-[-0.01em] transition-colors ${
+                      active ? "font-semibold text-text" : "font-medium text-muted hover:text-text"
                     }`}
                   >
+                    {t.label}
                     {active && (
                       <motion.span
                         layoutId="create-market-mode"
-                        transition={{ type: "spring", visualDuration: 0.25, bounce: 0.08 }}
-                        className="absolute inset-0 -z-10 rounded-full bg-surface shadow-[0_1px_3px_rgba(0,0,0,0.22)]"
+                        transition={{ type: "spring", visualDuration: 0.22, bounce: 0.06 }}
+                        className="absolute inset-x-0 bottom-[-1px] h-[1.5px] rounded-full bg-text"
                       />
                     )}
-                    {t.label}
                   </button>
                 );
               })}

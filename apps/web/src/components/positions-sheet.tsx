@@ -9,7 +9,7 @@ import {
 } from "@flick/sdk";
 import NumberFlow from "@number-flow/react";
 import type { MotionValue } from "framer-motion";
-import { ChevronDown, Settings as SettingsIcon, Share, Trophy, Wallet } from "lucide-react";
+import { ChevronDown, Share, Trophy } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import type { TradePrefs } from "@/hooks/use-trade-prefs";
@@ -33,7 +33,6 @@ import { useToast } from "./toast";
 import { positionsValueUsd, WalletView } from "./wallet-view";
 import { useFlickWallet } from "./WalletProvider";
 
-const ICON = { size: 17, strokeWidth: 1.9 } as const;
 type View = "positions" | "wallet" | "settings";
 
 const HEIGHT_FRACTION = 0.8;
@@ -378,144 +377,152 @@ export function PositionsSheet({
   }, 0);
   const hasPerps = positions.some((p) => p.kind === "perp");
 
+  const headerTitle =
+    view === "wallet"
+      ? "Wallet"
+      : view === "settings"
+        ? settingsTitle(settingsPage)
+        : "Portfolio";
+
+  const showBack = view === "settings" && settingsPage !== "root";
+
   return (
     <Sheet open={open} onClose={onClose} heightFraction={HEIGHT_FRACTION} progress={progress} label={view}>
-      {view === "wallet" ? (
-        <>
-          <SheetHeader title="Wallet" onBack={() => setView("positions")} backLabel="back to positions" onClose={onClose} />
-          <ScrollArea className="flex-1 px-2">
-            <WalletView positions={positions} prices={prices} cards={cards} active={open && view === "wallet"} />
-          </ScrollArea>
-        </>
-      ) : view === "settings" ? (
-        <>
-          <SheetHeader
-            title={settingsTitle(settingsPage)}
-            backLabel={settingsPage === "root" ? "back to positions" : "back to settings"}
-            onBack={() => (settingsPage === "root" ? setView("positions") : setSettingsPage("root"))}
-            onClose={onClose}
-          />
-          <ScrollArea className="flex-1 px-2">
-            <SettingsView
-              prefs={prefs}
-              onPrefs={onPrefs}
-              prices={prices}
-              active={open && view === "settings"}
-              page={settingsPage}
-              onPage={setSettingsPage}
-              onReplayTutorial={() => {
-                onReplayTutorial();
-                onClose();
-              }}
-            />
-          </ScrollArea>
-        </>
-      ) : (
-        <>
-          <SheetHeader
-            title="Positions"
-            subtitle={loaded ? `${positions.length} active on Solana devnet` : undefined}
-            onClose={onClose}
-          />
-          {loaded && positions.length === 0 ? (
-            <div className="flex flex-1 flex-col items-center justify-center gap-2 px-3 pb-4 text-center">
-              <div className="inset-group flex w-full flex-col items-center gap-1.5 px-3 py-4">
-                <p className="text-[16px] font-semibold text-text">No open positions yet</p>
-                <p className="text-[14px] text-muted">Swipe right for Long / Yes, left for Short / No, or tap the dock buttons below any card.</p>
-                <Pressable
-                  className="mt-1 h-[44px] rounded-full bg-accent px-3 text-[14px] font-semibold text-on-accent"
-                  onClick={onClose}
-                >
-                  Back to Feed
-                </Pressable>
-              </div>
-            </div>
-          ) : (
-            <ScrollArea className="flex-1 px-2 pb-2">
-              <div className="flex flex-col gap-2">
-                {/* Apple Stocks Portfolio Summary Card */}
-                <div className="inset-group flex items-center justify-between gap-2 px-2 py-1.75">
-                  <div>
-                    <p className="text-[11px] font-semibold tracking-[0.04em] text-muted uppercase">Portfolio Value</p>
-                    <p className="mt-0.25 text-[24px] leading-[28px] font-bold tracking-[-0.025em] text-text tabular-nums">
-                      {balances.loaded ? usd(balances.usdc + inPositions) : "—"}
-                    </p>
-                  </div>
-                  <div className="text-right tabular-nums">
-                    {hasPerps ? (
-                      <>
-                        <p className="text-[11px] font-semibold tracking-[0.04em] text-muted uppercase">Open PnL</p>
-                        <p className={`mt-0.25 text-[15px] font-bold ${perpPnlTotal >= 0 ? "text-long" : "text-short"}`}>
-                          {signedUsd(perpPnlTotal)}
-                        </p>
-                      </>
-                    ) : (
-                      <>
-                        <p className="text-[11px] font-semibold tracking-[0.04em] text-muted uppercase">In Positions</p>
-                        <p className="mt-0.25 text-[15px] font-bold text-text">{usd(inPositions)}</p>
-                      </>
-                    )}
-                  </div>
-                </div>
-
-                {/* Inset Grouped Position Rows */}
-                <ul className="inset-group divide-y divide-border px-2">
-                  {positions.map((p) => (
-                    <Row
-                      key={p.id}
-                      p={p}
-                      price={isMarketSymbol(p.title) ? prices[p.title] : undefined}
-                      card={cardFor(p)}
-                      order={p.marketId === undefined ? undefined : orders[p.marketId]}
-                      upgraded={upgraded}
-                      onClose={() => onClosePosition(p)}
-                      onClaim={() => onClaim(p)}
-                      onDecrease={(pct) => onDecrease(p, pct)}
-                      onSetTriggers={(tp, sl) => onSetTriggers(p, tp, sl)}
-                    />
-                  ))}
-                </ul>
-              </div>
-            </ScrollArea>
-          )}
-        </>
-      )}
-
-      {/* Clean Bottom Utility Bar */}
-      <div className="pb-safe flex min-h-[60px] shrink-0 items-center justify-between border-t border-border px-2 py-1">
-        <Pressable
-          aria-label="wallet"
-          aria-pressed={view === "wallet"}
-          className={`flex h-[38px] items-center gap-1 rounded-full px-1.5 text-[14px] font-semibold tabular-nums ${
-            view === "wallet" ? "bg-text text-bg" : "bg-fill text-text"
-          }`}
-          onClick={() => setView(view === "wallet" ? "positions" : "wallet")}
-        >
-          <Wallet {...ICON} />
-          {balances.loaded ? balances.usdc.toLocaleString("en-US", { style: "currency", currency: "USD" }) : "—"}
-        </Pressable>
-
-        <div className="flex items-center gap-1">
-          <Pressable
-            aria-label="settings"
-            aria-pressed={view === "settings"}
-            className={`flex size-[38px] items-center justify-center rounded-full ${
-              view === "settings" ? "bg-text text-bg" : "bg-fill text-text"
-            }`}
-            onClick={() => setView(view === "settings" ? "positions" : "settings")}
-          >
-            <SettingsIcon {...ICON} />
-          </Pressable>
+      <SheetHeader
+        title={headerTitle}
+        onBack={showBack ? () => setSettingsPage("root") : undefined}
+        backLabel="back to settings"
+        onClose={onClose}
+        trailing={
           <Pressable
             aria-label="leaderboard"
-            className="flex h-[38px] items-center gap-0.75 rounded-full bg-fill px-1.5 text-[13px] font-semibold text-text"
+            className="flex h-[32px] items-center gap-[5px] rounded-full border border-border px-1.25 text-[12px] font-semibold text-text hover:bg-fill"
             onClick={onOpenLeaderboard}
           >
-            <Trophy {...ICON} />
+            <Trophy size={13} strokeWidth={1.9} />
             <span>Leaders</span>
           </Pressable>
+        }
+      />
+
+      {/* Medium-style horizontal editorial navigation bar */}
+      <div className="shrink-0 px-2 pb-1.5">
+        <div role="tablist" aria-label="Account sections" className="flex items-center gap-2.5 border-b border-border">
+          {(
+            [
+              { id: "positions", label: positions.length > 0 ? `Positions (${positions.length})` : "Positions" },
+              {
+                id: "wallet",
+                label: balances.loaded
+                  ? `Wallet · ${balances.usdc.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 })}`
+                  : "Wallet",
+              },
+              { id: "settings", label: "Settings" },
+            ] as const
+          ).map((item) => {
+            const active = view === item.id;
+            return (
+              <button
+                key={item.id}
+                role="tab"
+                type="button"
+                aria-selected={active}
+                onClick={() => {
+                  setView(item.id);
+                  if (item.id === "settings") setSettingsPage("root");
+                }}
+                className={`relative shrink-0 pb-1.25 pt-0.5 text-[14px] tracking-[-0.01em] transition-colors ${
+                  active ? "font-semibold text-text" : "font-medium text-muted hover:text-text"
+                }`}
+              >
+                {item.label}
+                {active && (
+                  <span className="absolute inset-x-0 bottom-[-1px] h-[1.5px] rounded-full bg-text" aria-hidden />
+                )}
+              </button>
+            );
+          })}
         </div>
       </div>
+
+      {view === "wallet" ? (
+        <ScrollArea className="flex-1 px-2">
+          <WalletView positions={positions} prices={prices} cards={cards} active={open && view === "wallet"} />
+        </ScrollArea>
+      ) : view === "settings" ? (
+        <ScrollArea className="flex-1 px-2">
+          <SettingsView
+            prefs={prefs}
+            onPrefs={onPrefs}
+            prices={prices}
+            active={open && view === "settings"}
+            page={settingsPage}
+            onPage={setSettingsPage}
+            onReplayTutorial={() => {
+              onReplayTutorial();
+              onClose();
+            }}
+          />
+        </ScrollArea>
+      ) : loaded && positions.length === 0 ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-1.5 px-3 pb-4 text-center">
+          <p className="text-[18px] font-bold tracking-[-0.02em] text-text">No open positions yet</p>
+          <p className="max-w-[280px] text-[14px] leading-[20px] text-muted">
+            Swipe right for Long or Yes, left for Short or No, or tap the dock buttons below any card.
+          </p>
+          <Pressable
+            className="mt-1.5 h-[40px] rounded-full bg-text px-2.5 text-[14px] font-semibold text-bg"
+            onClick={onClose}
+          >
+            Explore Feed
+          </Pressable>
+        </div>
+      ) : (
+        <ScrollArea className="flex-1 px-2 pb-3">
+          {/* Flat Editorial Portfolio Summary Strip */}
+          <div className="flex items-end justify-between gap-2 border-b border-border pb-2 pt-0.5">
+            <div>
+              <p className="text-[12px] font-medium text-muted">Total Portfolio</p>
+              <p className="mt-[2px] text-[28px] leading-[32px] font-bold tracking-[-0.03em] text-text tabular-nums">
+                {balances.loaded ? usd(balances.usdc + inPositions) : "—"}
+              </p>
+            </div>
+            <div className="text-right tabular-nums">
+              {hasPerps ? (
+                <>
+                  <p className="text-[12px] font-medium text-muted">Open PnL</p>
+                  <p className={`mt-[2px] text-[16px] font-bold ${perpPnlTotal >= 0 ? "text-long" : "text-short"}`}>
+                    {signedUsd(perpPnlTotal)}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="text-[12px] font-medium text-muted">In Positions</p>
+                  <p className="mt-[2px] text-[16px] font-bold text-text">{usd(inPositions)}</p>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Flat Hairline-Divided Position Rows */}
+          <ul className="divide-y divide-border">
+            {positions.map((p) => (
+              <Row
+                key={p.id}
+                p={p}
+                price={isMarketSymbol(p.title) ? prices[p.title] : undefined}
+                card={cardFor(p)}
+                order={p.marketId === undefined ? undefined : orders[p.marketId]}
+                upgraded={upgraded}
+                onClose={() => onClosePosition(p)}
+                onClaim={() => onClaim(p)}
+                onDecrease={(pct) => onDecrease(p, pct)}
+                onSetTriggers={(tp, sl) => onSetTriggers(p, tp, sl)}
+              />
+            ))}
+          </ul>
+        </ScrollArea>
+      )}
     </Sheet>
   );
 }
