@@ -123,7 +123,9 @@ Taken with Playwright at `390x844`, `deviceScaleFactor: 2`. Each has a `-grey` t
 | Sports card (badges over highlights, where to watch) | [29](screenshots/29-sports-card.png) | [29-grey](screenshots/29-sports-card-grey.png) |
 | Prediction card: price vs strike, strike line, countdown | [30](screenshots/30-prediction-strike.png) | [30-grey](screenshots/30-prediction-strike-grey.png) |
 | Settings › appearance (one header, back to the list) | [31](screenshots/31-settings-appearance.png) | [31-grey](screenshots/31-settings-appearance-grey.png) |
-| Market view: candles, numbers, short / long | [32](screenshots/32-market-view.png) | [32-grey](screenshots/32-market-view-grey.png) |
+| Market view: header, chart with axes, holders tab (on-chain positions) | [32](screenshots/32-market-view.png) | [32-grey](screenshots/32-market-view-grey.png) |
+| Market view, feed tab (recent trades on chain) | [35](screenshots/35-market-feed.png) | [35-grey](screenshots/35-market-feed-grey.png) |
+| Market view, about tab, line chart | [36](screenshots/36-market-about-line.png) | [36-grey](screenshots/36-market-about-line-grey.png) |
 | Desktop, 1837x904 | [33](screenshots/33-desktop-short.png) | [33-grey](screenshots/33-desktop-short-grey.png) |
 | Desktop, 1366x640 (card shrinks its chart, footer stays inside) | [34](screenshots/34-desktop-very-short.png) | [34-grey](screenshots/34-desktop-very-short-grey.png) |
 
@@ -260,7 +262,12 @@ The owner asked for less abstraction: every number behind a trade should be one 
 - **Phoenix reference:** perp cards show `phoenix mainnet $61.45 ↗` when there is no "since you looked" line.
 - **Themes (settings):** night (default), sky, butter, paper, matcha; swatches show each palette. Applied before first paint; all meet WCAG 2.2 contrast (design-notes §3.5). The spec's single palette is "night".
 - **Onboarding, passkey first (owner's request):** where passkeys work the screen offers "create passkey" (accent), "have a passkey? sign in" and "continue without passkey". Creating one funds the new wallet after the reload. Browsers without passkeys keep "get devnet funds".
-- **Market view (owner's request):** tapping a perp card's chart opens a tall sheet with candles (5m–1d), the market's numbers and Phoenix's price and link, with short / long at the bottom. The candle colours are long / short, and rising candles are hollow so direction survives greyscale (WCAG 1.4.1).
+- **Market view (owner's request, after fomo's market screen):** tapping a perp card's chart opens a tall sheet. It has a ticker with the max-leverage badge, share, the price with ▲/▼ 24h change in dollars and percent, and open interest. A full-width chart has a price axis, gridlines, time labels and a live-price tag, plus a candle/line toggle and 5m–1d intervals. Then come three tabs:
+  - **holders (n):** each open position on-chain, with address (or "you"), "5x long", average entry, leveraged size and live PnL.
+  - **feed:** recent opens and closes on that market, each linking to the explorer.
+  - **about:** the market's numbers and Phoenix's price and link.
+
+  Short / long stay at the bottom. Addresses appear as neutral monograms; there are no avatars or invented usernames. "Following" from fomo is left out because flick has no social graph. The candle colours are long / short, and rising candles are hollow so direction survives greyscale (WCAG 1.4.1).
 - **World cards and venues:** mirrored questions (weather, culture, tech, science, economy, politics, NFL, tennis) show the source's image with "via polymarket", the category chip, and the rule. Sports cards list other venues' prices on one line and a price-gap chip when one exists.
 - **Passkey (wallet view and onboarding):** "secure with passkey" derives a wallet from a passkey (WebAuthn PRF) and moves the funds into it; "have a passkey? sign in" on onboarding restores the same wallet on any device. See design-notes §3.1.
 - **Cards:** chips for "moving" and "closing soon"; your position or a live countdown top right; predictions show `SOL $61.34 · needs +1.0% to $62.00`, a dashed strike line on the sparkline and `yes 49¢ · no 51¢ · pays $1`; perps show the 24h range; both show "+0.8% since you looked 4m ago" on repeats. Fixed line heights, no new colours.

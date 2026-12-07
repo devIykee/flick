@@ -2,22 +2,51 @@
 
 import { useMemo, useState } from "react";
 
-import type { Candle } from "@/app/api/candles/route";
+import type { Candle, Timeframe } from "@/app/api/candles/route";
 import { formatUsd } from "@/lib/assets";
 
-const H = 220;
-const PAD_Y = 8;
+const H = 260;
+const PAD_Y = 10;
+/** Right gutter for the price axis and the live price tag, in px. */
+const GUTTER = 64;
+const SHOWN = 80;
+const STEP = 10;
+
+/** Round tick spacing (1, 2, 2.5 or 5 × 10^n) giving about `count` lines across `range`. */
+function tickStep(range: number, count: number): number {
+  const raw = range / count;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const n = raw / mag;
+  return (n < 1.5 ? 1 : n < 2.25 ? 2 : n < 3.5 ? 2.5 : n < 7.5 ? 5 : 10) * mag;
+}
+
+function timeLabel(t: number, tf: Timeframe): string {
+  const d = new Date(t * 1000);
+  return tf === "6h" || tf === "1d"
+    ? d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
+    : d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
+}
 
 /**
- * Candlesticks drawn in SVG: green body when close >= open, red otherwise, wick from low to high,
- * and a dashed line at the live price. Touch or hover a candle to read its open / high / low /
- * close; lifting the finger returns to the latest candle. No axes, only the high / low of the
- * window and the live price as labels, so the shape stays the point.
+ * Price chart for the market view: candlesticks (rising hollow, falling filled, so direction reads
+ * without colour) or a close-price line, with a price axis and gridlines on the right, time labels
+ * (UTC) below, and the live price as a dashed line with a tag in the gutter (axis labels under the
+ * tag are hidden). Touching or hovering shows one candle's open / high / low / close over the chart.
  */
-export function CandleChart({ candles, live }: { candles: readonly Candle[]; live: number | null }) {
+export function CandleChart({
+  candles,
+  live,
+  tf,
+  mode,
+}: {
+  candles: readonly Candle[];
+  live: number | null;
+  tf: Timeframe;
+  mode: "candles" | "line";
+}) {
   const [hover, setHover] = useState<number | null>(null);
-  const view = candles.slice(-60);
-  const { min, max } = useMemo(() => {
+  const view = useMemo(() => candles.slice(-SHOWN), [candles]);
+  const { min, max, ticks } = useMemo(() => {
     let lo = Infinity;
     let hi = -Infinity;
     for (const [, , h, l] of view) {
@@ -28,15 +57,25 @@ export function CandleChart({ candles, live }: { candles: readonly Candle[]; liv
       lo = Math.min(lo, live);
       hi = Math.max(hi, live);
     }
-    return { min: lo, max: hi };
+    const step = tickStep(hi - lo || hi * 0.01 || 1, 4);
+    const out: number[] = [];
+    for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) out.push(v);
+    return { min: lo, max: hi, ticks: out };
   }, [view, live]);
-  if (view.length === 0) return <div className="flex h-[220px] items-center justify-center text-body text-muted">loading chart…</div>;
 
-  const W = view.length * 10;
-  const y = (v: number) => PAD_Y + (1 - (v - min) / (max - min || 1)) * (H - PAD_Y * 2);
+  if (view.length === 0) {
+    return <div className="flex items-center justify-center text-body text-muted" style={{ height: H + 40 }}>loading chart…</div>;
+  }
+
+  const W = view.length * STEP;
+  const yFrac = (v: number) => (PAD_Y + (1 - (v - min) / (max - min || 1)) * (H - PAD_Y * 2)) / H;
+  const y = (v: number) => yFrac(v) * H;
   const shown = view[hover ?? view.length - 1]!;
   const [t, o, h, l, c] = shown;
   const change = (c - o) / o;
+  const first = view[0]!;
+  const rising = (live ?? view[view.length - 1]![4]) >= first[1];
+  const timeIdx = [0.12, 0.38, 0.64, 0.9].map((f) => Math.floor(f * (view.length - 1)));
 
   const pick = (e: React.PointerEvent<SVGSVGElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -46,16 +85,28 @@ export function CandleChart({ candles, live }: { candles: readonly Candle[]; liv
 
   return (
     <div>
-      <div className="flex h-2.5 items-baseline justify-between gap-1 text-label text-muted tabular-nums">
-        <span>{new Date(t * 1000).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "UTC" })} UTC</span>
-        <span>
-          {`o ${formatUsd(o)} h ${formatUsd(h)} l ${formatUsd(l)} c ${formatUsd(c)} `}
-          <span className={change >= 0 ? "text-long" : "text-short"}>{`${change >= 0 ? "+" : ""}${(change * 100).toFixed(2)}%`}</span>
-        </span>
-      </div>
-      <div className="relative mt-1">
+      <div className="relative" style={{ height: H }}>
+        {/* One candle's numbers while touching, over the chart's top-left, so the chart never shifts */}
+        {hover !== null && (
+          <div className="pointer-events-none absolute top-0 left-2 z-10 rounded-[8px] border border-border bg-surface px-1 py-0.5 text-label text-muted tabular-nums">
+            <p>{`${new Date(t * 1000).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "UTC" })} UTC`}</p>
+            <p>
+              {`o ${formatUsd(o)} h ${formatUsd(h)} l ${formatUsd(l)} c ${formatUsd(c)} `}
+              <span className={change >= 0 ? "text-long" : "text-short"}>{`${change >= 0 ? "+" : ""}${(change * 100).toFixed(2)}%`}</span>
+            </p>
+          </div>
+        )}
+        {/* Gridlines and price axis */}
+        {ticks.filter((v) => !live || Math.abs(y(v) - y(live)) > 22).map((v) => (
+          <div key={v} className="pointer-events-none absolute inset-x-0 flex items-center" style={{ top: `${yFrac(v) * 100}%` }}>
+            <div className="h-px flex-1 bg-border" />
+            <span className="w-[64px] shrink-0 -translate-y-1/2 pr-2 text-right text-label text-muted tabular-nums">{formatUsd(v)}</span>
+          </div>
+        ))}
+
         <svg
-          className="h-[220px] w-full touch-none"
+          className="absolute inset-y-0 left-0 touch-none"
+          style={{ width: `calc(100% - ${GUTTER}px)`, height: H }}
           viewBox={`0 0 ${W} ${H}`}
           preserveAspectRatio="none"
           onPointerDown={pick}
@@ -63,48 +114,79 @@ export function CandleChart({ candles, live }: { candles: readonly Candle[]; liv
           onPointerUp={() => setHover(null)}
           onPointerLeave={() => setHover(null)}
           role="img"
-          aria-label="price candles"
+          aria-label={`price ${mode === "line" ? "line" : "candles"}, ${tf}`}
         >
-          {view.map(([, open, high, low, close], i) => {
-            const up = close >= open;
-            const x = i * 10 + 5;
-            const top = y(Math.max(open, close));
-            const bottom = y(Math.min(open, close));
-            return (
-              <g key={i} className={up ? "text-long" : "text-short"} opacity={hover === null || hover === i ? 1 : 0.45}>
-                {/* Rising candles are hollow and falling ones filled, so direction reads without
-                    colour (WCAG 1.4.1). The wick stops at the body so a hollow body stays empty. */}
-                <line x1={x} x2={x} y1={y(high)} y2={top} stroke="currentColor" strokeWidth={1} vectorEffect="non-scaling-stroke" />
-                <line x1={x} x2={x} y1={bottom} y2={y(low)} stroke="currentColor" strokeWidth={1} vectorEffect="non-scaling-stroke" />
-                <rect
-                  x={x - 3.2}
-                  y={top}
-                  width={6.4}
-                  height={Math.max(1, bottom - top)}
-                  fill={up ? "none" : "currentColor"}
-                  stroke="currentColor"
-                  strokeWidth={1.25}
-                  vectorEffect="non-scaling-stroke"
-                />
-              </g>
-            );
-          })}
-          {live && (
+          {mode === "line" ? (
+            <polyline
+              className={rising ? "text-long" : "text-short"}
+              points={view.map(([, , , , close], i) => `${i * STEP + STEP / 2},${y(close)}`).join(" ")}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.75}
+              strokeLinejoin="round"
+              vectorEffect="non-scaling-stroke"
+            />
+          ) : (
+            view.map(([, open, high, low, close], i) => {
+              const up = close >= open;
+              const x = i * STEP + STEP / 2;
+              const top = y(Math.max(open, close));
+              const bottom = y(Math.min(open, close));
+              return (
+                <g key={i} className={up ? "text-long" : "text-short"} opacity={hover === null || hover === i ? 1 : 0.45}>
+                  {/* The wick stops at the body so a hollow (rising) body stays empty. */}
+                  <line x1={x} x2={x} y1={y(high)} y2={top} stroke="currentColor" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+                  <line x1={x} x2={x} y1={bottom} y2={y(low)} stroke="currentColor" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+                  <rect
+                    x={x - 3.2}
+                    y={top}
+                    width={6.4}
+                    height={Math.max(1, bottom - top)}
+                    fill={up ? "none" : "currentColor"}
+                    stroke="currentColor"
+                    strokeWidth={1.25}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </g>
+              );
+            })
+          )}
+          {hover !== null && (
             <line
-              x1={0}
-              x2={W}
-              y1={y(live)}
-              y2={y(live)}
+              x1={hover * STEP + STEP / 2}
+              x2={hover * STEP + STEP / 2}
+              y1={0}
+              y2={H}
               className="text-muted"
               stroke="currentColor"
-              strokeDasharray="4 4"
               strokeWidth={1}
               vectorEffect="non-scaling-stroke"
             />
           )}
         </svg>
-        <span className="pointer-events-none absolute top-0 right-0 text-label text-muted tabular-nums">{formatUsd(max)}</span>
-        <span className="pointer-events-none absolute right-0 bottom-0 text-label text-muted tabular-nums">{formatUsd(min)}</span>
+
+        {/* Live price: dashed line across the plot and a tag in the gutter */}
+        {live && (
+          <div className="pointer-events-none absolute inset-x-0 flex items-center" style={{ top: `${yFrac(live) * 100}%` }}>
+            <div className={`flex-1 border-t border-dashed ${rising ? "border-long" : "border-short"}`} />
+            <span
+              className={`w-[64px] shrink-0 -translate-y-1/2 rounded-l-[6px] py-0.5 pr-1 text-right text-label font-semibold text-on-media tabular-nums ${
+                rising ? "bg-long" : "bg-short"
+              }`}
+            >
+              {formatUsd(live)}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Time axis (UTC) */}
+      <div className="relative mt-1 h-2.5 text-label text-muted tabular-nums" style={{ marginRight: GUTTER }}>
+        {timeIdx.map((i) => (
+          <span key={i} className="absolute -translate-x-1/2" style={{ left: `${((i + 0.5) / view.length) * 100}%` }}>
+            {timeLabel(view[i]![0], tf)}
+          </span>
+        ))}
       </div>
     </div>
   );

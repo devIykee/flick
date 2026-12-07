@@ -13,7 +13,7 @@ Trading apps make people learn order books, leverage menus and wallet pop-ups be
 
 ## What you can do
 
-- **Perps on SOL, BTC, ETH** (`flick_perps`): 2–10x, live on-chain Pyth price, liquidation and fees shown before you trade, partial close, take-profit and stop-loss. Long and short are netted per market. Tap a card's chart for candles (5m–1d), the market's numbers and Phoenix's price.
+- **Perps on SOL, BTC, ETH** (`flick_perps`): 2–10x, live on-chain Pyth price, liquidation and fees shown before you trade, partial close, take-profit and stop-loss. Long and short are netted per market. Tap a card's chart for a trading view: candles or a line (5m–1d), who holds the market (open positions on chain, with live PnL), a feed of recent trades, the market's numbers and Phoenix's price.
 - **Prediction markets** (`$PREDICT` pm-AMM):
   - Crypto price questions on seven Pyth assets ("will SOL be above $62 by monday 6pm UTC?"). Strikes sit at spot, opening odds come from realized volatility, and settlement is trustless from Pyth at the expiry second.
   - Football, NBA, NFL and NHL matches ("will Arsenal beat Real Madrid?") with team badges, the latest official highlights playing behind the card, and where to watch. flick's keeper settles these from the final score; the card says so.
