@@ -14,6 +14,7 @@ import { useEffect, useState } from "react";
 
 import type { TradePrefs } from "@/hooks/use-trade-prefs";
 import type { MarketSymbol } from "@/lib/feed-types";
+import { THEMES, type ThemeName } from "@/lib/themes";
 import { ago } from "@/lib/trade-details";
 
 import { Details } from "./details";
@@ -52,6 +53,26 @@ function Hint({ children }: { children: React.ReactNode }) {
   return <p className="text-body text-muted">{children}</p>;
 }
 
+/** A theme choice drawn in its own colours: page, a card, and its accent. */
+function ThemeSwatch({ name, selected, onPress }: { name: ThemeName; selected: boolean; onPress: () => void }) {
+  const t = THEMES[name];
+  return (
+    <Pressable
+      aria-pressed={selected}
+      aria-label={`${t.label} theme`}
+      onClick={onPress}
+      className={`flex flex-1 flex-col items-center gap-0.5 rounded-card p-0.5 ${selected ? "ring-2 ring-text" : ""}`}
+    >
+      <span className="flex h-7 w-full items-end justify-center rounded-[16px] pb-1" style={{ backgroundColor: t.bg }}>
+        <span className="flex h-4 w-3/5 items-center justify-center rounded-[10px]" style={{ backgroundColor: t.surface }}>
+          <span className="size-1.5 rounded-full" style={{ backgroundColor: t.accent }} />
+        </span>
+      </span>
+      <span className="text-label font-medium">{t.label}</span>
+    </Pressable>
+  );
+}
+
 /** Worst-case priority fee for one trade at a speed, SOL. */
 function maxPriorityFeeSol(speed: Speed): number {
   return (SPEEDS[speed] * PREDICTION_CU) / 1e6 / 1e9;
@@ -65,7 +86,7 @@ const PROGRAMS: { label: string; address: string }[] = [
 ];
 
 /**
- * User settings: default size and leverage, transaction speed (priority fee), prediction
+ * User settings: theme, default size and leverage, transaction speed (priority fee), prediction
  * slippage, haptics, the tutorial, live network and oracle status, and how each product works.
  */
 export function SettingsView({
@@ -101,6 +122,15 @@ export function SettingsView({
 
   return (
     <div className="flex flex-col gap-3 pb-2">
+      <Section title="theme">
+        <div className="flex gap-0.5">
+          {(Object.keys(THEMES) as ThemeName[]).map((name) => (
+            <ThemeSwatch key={name} name={name} selected={settings.theme === name} onPress={() => update({ theme: name })} />
+          ))}
+        </div>
+        <Hint>night is the default. light themes read easier in daylight; every theme keeps text at 4.5:1 contrast or better.</Hint>
+      </Section>
+
       <Section title="default size">
         <div className="flex gap-1">
           {SIZE_CHIPS_USD.map((s) => (

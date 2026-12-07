@@ -51,7 +51,9 @@ Set these in Vercel (Production), then redeploy the web app:
 | `KEEPER_SECRET_KEY` | JSON byte array of a fresh devnet keypair (`solana-keygen new -o keeper.json`). Fund it with ~0.05 SOL; the faucet route funds a new address once. It pays for price pushes (≈0.00003 SOL per three-feed push) and resolutions, and earns 0.10 USDC per executed TP/SL. |
 | `CRON_SECRET` | any long random string (`openssl rand -hex 32`) |
 | `ADMIN_SECRET` | optional, a different long random string for `/admin`; without it `/admin` accepts `CRON_SECRET` |
-| `FAUCET_AUTHORITY_SECRET_KEY` | already set for the faucet; `/admin` also uses it to mint test USDC to the keeper |
+| `FAUCET_AUTHORITY_SECRET_KEY` | already set for the faucet; `/admin` and rolling markets also use it to mint test USDC to the keeper |
+| `NEXT_PUBLIC_SOLANA_RPC_URL` | a Helius (or other) devnet RPC URL. Without it the app uses public devnet RPC, which rate-limits (429) |
+| `ROLLING_MARKETS` | optional; `off` stops the keeper creating markets |
 
 Then add the same `CRON_SECRET` as a GitHub Actions repository secret. `.github/workflows/keeper.yml` calls `GET /api/keeper` every 5 minutes (set the repository variable `KEEPER_URL` if the app is not at `flick-lovat.vercel.app`). Trigger it once by hand from the Actions tab to check.
 

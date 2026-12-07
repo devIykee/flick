@@ -90,7 +90,7 @@ export function SizeSheet({
           <Details rows={rows} />
         </ScrollArea>
         <Pressable
-          className="mt-2 h-6 w-full shrink-0 rounded-full bg-accent text-body font-semibold text-bg"
+          className="mt-2 h-6 w-full shrink-0 rounded-full bg-accent text-body font-semibold text-on-accent"
           onClick={() => onDone(draft)}
         >
           done

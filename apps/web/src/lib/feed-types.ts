@@ -1,5 +1,7 @@
 import type { PYTH_PRICE_ACCOUNTS } from "@flick/sdk";
 
+import type { AssetSymbol } from "./assets";
+
 /** Assets with a sponsored on-chain Pyth price account in the SDK. */
 export type MarketSymbol = keyof typeof PYTH_PRICE_ACCOUNTS;
 
@@ -50,7 +52,7 @@ export interface PerpCard extends CardBase {
 export interface PredictionCard extends CardBase {
   kind: "prediction";
   /** The asset the question is about. */
-  symbol: MarketSymbol;
+  symbol: AssetSymbol;
   /** The market's on-chain name. */
   question: string;
   /** Resolution time, Unix seconds: the resolver's expiry when one exists, else `end_ts`. */

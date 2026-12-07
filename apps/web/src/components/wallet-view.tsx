@@ -2,10 +2,11 @@
 
 import { computeUnrealizedPnl1e6, USDC_PRECISION, type PythPriceSnapshot } from "@flick/sdk";
 import bs58 from "bs58";
-import { Copy, ExternalLink, KeyRound, RefreshCw } from "lucide-react";
+import { Copy, ExternalLink, Fingerprint, KeyRound, RefreshCw } from "lucide-react";
 import { useState } from "react";
 
 import { useActivity } from "@/hooks/use-activity";
+import { usePasskey } from "@/hooks/use-passkey";
 import type { FeedCard, MarketSymbol } from "@/lib/feed-types";
 import { devnetExplorerTxUrl } from "@/lib/flick";
 import type { PositionItem } from "@/lib/prediction-positions";
@@ -68,6 +69,7 @@ export function WalletView({
   const wallet = useFlickWallet();
   const toast = useToast();
   const activity = useActivity(active);
+  const passkey = usePasskey(positions.length);
   const [revealKey, setRevealKey] = useState(false);
   const address = wallet.publicKey?.toBase58() ?? "";
   const inPositions = positionsValueUsd(positions, prices, cards);
@@ -115,7 +117,7 @@ export function WalletView({
       </div>
 
       <Pressable
-        className="h-6 w-full rounded-full bg-accent text-body font-semibold text-bg disabled:opacity-60"
+        className="h-6 w-full rounded-full bg-accent text-body font-semibold text-on-accent disabled:opacity-60"
         disabled={wallet.isFunding}
         onClick={() => void getFunds()}
       >
@@ -136,6 +138,50 @@ export function WalletView({
         <p className="mt-0.5 text-body text-muted">
           this wallet lives in this browser. clearing site data deletes it, so export the key to keep it.
         </p>
+      </div>
+
+      <div>
+        <p className="text-label font-medium text-muted uppercase">passkey</p>
+        {passkey.linked ? (
+          <>
+            <p className="mt-1 flex items-center gap-1 text-body">
+              <Fingerprint {...ICON} className="text-long" />
+              secured with your passkey
+            </p>
+            <p className="mt-0.5 text-body text-muted">
+              sign in on any device with the same passkey (synced by icloud keychain or google password manager) to get
+              this exact wallet back.
+            </p>
+            <Pressable className="mt-1 h-5 w-full rounded-full border border-border text-body font-medium" onClick={passkey.signOut}>
+              sign out of this device
+            </Pressable>
+          </>
+        ) : (
+          <>
+            <p className="mt-1 text-body text-muted">
+              {passkey.supported
+                ? "save this wallet to a passkey: it syncs to your other devices and survives clearing this browser. funds move over automatically."
+                : "passkeys need https and a recent browser (safari 18, chrome 116+, android)."}
+            </p>
+            <div className="mt-1 flex gap-1">
+              <Pressable
+                className="flex h-5 flex-1 items-center justify-center gap-1 rounded-full border border-border text-body font-medium disabled:text-muted"
+                disabled={!passkey.supported || passkey.busy}
+                onClick={() => void passkey.create()}
+              >
+                <Fingerprint {...ICON} />
+                secure with passkey
+              </Pressable>
+              <Pressable
+                className="h-5 flex-1 rounded-full border border-border text-body font-medium disabled:text-muted"
+                disabled={!passkey.supported || passkey.busy}
+                onClick={() => void passkey.signIn()}
+              >
+                sign in
+              </Pressable>
+            </div>
+          </>
+        )}
       </div>
 
       <div>

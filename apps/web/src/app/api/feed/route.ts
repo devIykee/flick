@@ -6,12 +6,12 @@ import {
   getMarketRiskPda,
   getPoolPda,
   PM_AMM_PROGRAM_ID,
-  PYTH_FEED_IDS,
 } from "@flick/sdk";
 import { PublicKey } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 
-import type { FeedCard, FeedResponse, MarketSymbol, PerpCard, PredictionCard } from "@/lib/feed-types";
+import { ASSET_SYMBOLS, ASSETS, type AssetSymbol } from "@/lib/assets";
+import type { FeedCard, FeedResponse, PerpCard, PredictionCard } from "@/lib/feed-types";
 import { PERP_MARKETS } from "@/lib/markets";
 import { decodeMarket, decodePool, decodeRisk, fundingRatePerHour, oiCapBps } from "@/lib/perp-accounts";
 import { probYesFromReserves } from "@/lib/prediction-price";
@@ -24,8 +24,9 @@ export const dynamic = "force-dynamic";
 const HOUR = 3600;
 const DAY = 24 * HOUR;
 const SPARKLINE_POINTS = 25;
-const MAX_PREDICTIONS = 6;
-const FEED_IDS: readonly string[] = Object.values(PYTH_FEED_IDS);
+const MAX_PREDICTIONS = 40;
+/** History for every listed asset: perps and prediction underlyings share one Hermes call per hour. */
+const FEED_IDS: readonly string[] = ASSET_SYMBOLS.map((s) => ASSETS[s].feedId);
 /** SPL token account size; the mint is at offset 0 and the amount (u64 LE) at 64. */
 const TOKEN_ACCOUNT_SIZE = 165;
 /** `MAX_LEVERAGE` and `MIN_COLLATERAL` in `programs/flick_perps/src/math.rs`. */
@@ -55,8 +56,8 @@ async function holders(yesMint: PublicKey, noMint: PublicKey): Promise<{ yes: nu
 /** Hourly USD closes for each feed over the last 24h, oldest first. */
 type History = Awaited<ReturnType<typeof fetchHistoricalUsd>>[];
 
-function sparklineFor(history: History, symbol: MarketSymbol): number[] {
-  const feedId = PYTH_FEED_IDS[symbol];
+function sparklineFor(history: History, symbol: AssetSymbol): number[] {
+  const feedId = ASSETS[symbol].feedId;
   return history.flatMap((h) => (h?.[feedId] === undefined ? [] : [h[feedId]]));
 }
 
@@ -88,7 +89,7 @@ async function perpCards(now: number): Promise<{ cards: PerpCard[]; history: His
       symbol,
       marketId,
       sparkline: sparklineFor(history, symbol),
-      open24hUsd: open24h?.[PYTH_FEED_IDS[symbol]] ?? null,
+      open24hUsd: open24h?.[ASSETS[symbol].feedId] ?? null,
       sentimentPct: market && swipes > 0 ? (market.longCount / swipes) * 100 : null,
       stats:
         market && pool
@@ -110,12 +111,12 @@ async function perpCards(now: number): Promise<{ cards: PerpCard[]; history: His
   return { cards, history };
 }
 
-/** The perp asset named in a market's question, if any. */
-function symbolInName(name: string): MarketSymbol | null {
-  return PERP_MARKETS.find(({ symbol }) => new RegExp(`\\b${symbol}\\b`).test(name))?.symbol ?? null;
+/** The listed asset named in a market's question, if any. */
+function symbolInName(name: string): AssetSymbol | null {
+  return ASSET_SYMBOLS.find((symbol) => new RegExp(`\\b${symbol}\\b`).test(name)) ?? null;
 }
 
-const RANK = new Map(PERP_MARKETS.map(({ symbol }, i) => [symbol, i]));
+const RANK = new Map(ASSET_SYMBOLS.map((symbol, i) => [symbol, i]));
 
 async function predictions(
   now: number,
@@ -132,13 +133,13 @@ async function predictions(
   type Candidate = {
     m: (typeof markets)[number];
     name: string;
-    symbol: MarketSymbol;
+    symbol: AssetSymbol;
     expiryTs: number;
     probYes: number;
     term: ResolverTerms | undefined;
   };
   const backed: Candidate[] = [];
-  const unbacked = new Map<MarketSymbol, Candidate>();
+  const unbacked = new Map<AssetSymbol, Candidate>();
   for (const m of markets) {
     const a = m.account;
     const term = terms.get(m.publicKey.toBase58());
@@ -198,8 +199,8 @@ async function predictions(
 }
 
 /**
- * The curated card list: each SOL/BTC/ETH perp followed by the live Flick pm-AMM markets about
- * that asset, soonest resolution first.
+ * The card inventory: each SOL/BTC/ETH perp followed by the live Flick pm-AMM markets about
+ * that asset, then markets on every other listed Pyth asset (`lib/assets.ts`), soonest first.
  * Live perp prices are not included; the client reads them from Pyth on-chain every second.
  */
 export async function GET(): Promise<Response> {
@@ -214,10 +215,13 @@ export async function GET(): Promise<Response> {
     ).catch(() => ({ cards: [] as PredictionCard[], allFlickMarkets: [] as string[] })),
   ]);
 
-  const cards: FeedCard[] = perps.cards.flatMap((perp) => [
-    perp,
-    ...prediction.cards.filter(({ symbol }) => symbol === perp.symbol),
-  ]);
+  // Perps each followed by markets on their asset, then markets on other listed assets. The
+  // client re-orders for novelty and variety (`lib/feed-order.ts`); this is only the inventory.
+  const perpSymbols = new Set<string>(perps.cards.map(({ symbol }) => symbol));
+  const cards: FeedCard[] = [
+    ...perps.cards.flatMap((perp) => [perp, ...prediction.cards.filter(({ symbol }) => symbol === perp.symbol)]),
+    ...prediction.cards.filter(({ symbol }) => !perpSymbols.has(symbol)),
+  ];
   const body: FeedResponse = { cards, predictionMarkets: prediction.allFlickMarkets, updatedAt: Date.now() };
   return Response.json(body, { headers: { "Cache-Control": "no-store" } });
 }

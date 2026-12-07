@@ -241,6 +241,10 @@ The owner asked for less abstraction: every number behind a trade should be one 
 - **Bottom bar of the positions sheet, fixed:** left, the USDC balance with a wallet icon; right, a settings icon. Each swaps the sheet's content for its view, with a back chevron.
   - **Wallet:** USDC balance, value in positions, total, SOL for fees and why, network, get devnet funds (the screen's accent), address with copy and explorer, export private key behind a warning, last 10 transactions with labels and explorer links.
   - **Settings:** default size and leverage, transaction speed (normal / fast / turbo priority fee), prediction slippage (0.5–5%), haptics, replay tutorial, network (RPC latency, each price's age), how perps and predictions work, contract addresses.
+- **Themes (settings):** night (default), sky, butter, paper, matcha; swatches show each palette. Applied before first paint; all meet WCAG 2.2 contrast (design-notes §3.5). The spec's single palette is "night".
+- **Passkey (wallet view and onboarding):** "secure with passkey" derives a wallet from a passkey (WebAuthn PRF) and moves the funds into it; "have a passkey? sign in" on onboarding restores the same wallet on any device. See design-notes §3.1.
+- **Cards:** chips for "moving" and "closing soon"; your position or a live countdown top right; predictions show `SOL $61.34 · needs +1.0% to $62.00`, a dashed strike line on the sparkline and `yes 49¢ · no 51¢ · pays $1`; perps show the 24h range; both show "+0.8% since you looked 4m ago" on repeats. Fixed line heights, no new colours.
+- **Order:** ranked and diversified rounds instead of a loop (design-notes §3.2); more markets on PYTH, DOGE, XRP and HYPE; the feed refreshes every minute.
 - **`/admin` (operators, not linked from the app, `noindex`):** locked by `ADMIN_SECRET`. Server config, keeper wallet, oracle freshness with "push now", pool / fees / insurance / TP/SL orders with "run keeper", perp markets, every resolver market with resolve and add-liquidity, mint test USDC to the keeper, and a new-market form that previews Pyth-derived terms before creating.
 
 ## Quality Checklist

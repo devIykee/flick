@@ -2,9 +2,14 @@
 
 import type { PythPriceSnapshot } from "@flick/sdk";
 import { ArrowLeft, ArrowRight, ArrowUp } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import type { SpotResponse } from "@/app/api/spot/route";
+import type { AssetSymbol } from "@/lib/assets";
+import { headline, rankRound, sinceSeen, type SeenRecord } from "@/lib/feed-order";
 import type { FeedCard as FeedCardData, MarketSymbol } from "@/lib/feed-types";
+import type { PositionItem } from "@/lib/prediction-positions";
+import { safeStorage } from "@/lib/storage";
 
 import { DesktopControls } from "./desktop-controls";
 import { FeedCard } from "./feed-card";
@@ -20,6 +25,28 @@ interface Slot {
   card: FeedCardData;
 }
 
+/** A queued card by id; the card itself is looked up fresh at render so its numbers stay live. */
+interface QueueEntry {
+  key: string;
+  id: string;
+}
+
+const SEEN_KEY = "flick_seen_v1";
+const SEEN_MAX = 200;
+
+function loadSeen(): Map<string, SeenRecord> {
+  try {
+    return new Map(Object.entries(JSON.parse(safeStorage.get(SEEN_KEY) ?? "{}") as Record<string, SeenRecord>));
+  } catch {
+    return new Map();
+  }
+}
+
+function saveSeen(seen: Map<string, SeenRecord>): void {
+  const recent = [...seen.entries()].sort((a, b) => b[1].at - a[1].at).slice(0, SEEN_MAX);
+  safeStorage.set(SEEN_KEY, JSON.stringify(Object.fromEntries(recent)));
+}
+
 const LABELS = {
   perp: { right: "long", left: "short" },
   prediction: { right: "yes", left: "no" },
@@ -28,11 +55,18 @@ const LABELS = {
 /**
  * The swipe stack: the top card plus the next two, mounted ahead of time. A committed card
  * moves to an `exiting` list and keeps its own spring running while the next card is already
- * live, so input is never locked during an exit. The list loops.
+ * live, so input is never locked during an exit.
+ *
+ * The order is not a loop: each round of the inventory is ranked (`lib/feed-order.ts`, MMR) from
+ * what the user has seen, what changed since, what closes soon and what they hold, and the next
+ * round is built when this one runs low. "Seen" persists across visits, so a returning user
+ * leads with what moved.
  */
 export function CardStack({
   cards,
   prices,
+  spot,
+  positions,
   sizeUsd,
   leverage,
   onSwipe,
@@ -45,6 +79,10 @@ export function CardStack({
 }: {
   cards: readonly FeedCardData[];
   prices: Partial<Record<MarketSymbol, PythPriceSnapshot>>;
+  /** Latest Pyth price per listed asset, for prediction cards. */
+  spot: SpotResponse;
+  /** The wallet's positions: held assets rank higher and show on their cards. */
+  positions: readonly PositionItem[];
   sizeUsd: number;
   leverage: number;
   /** A committed swipe on `card`. */
@@ -62,6 +100,51 @@ export function CardStack({
   onTutorialDone: () => void;
 }) {
   const [index, setIndex] = useState(0);
+  const [queue, setQueue] = useState<QueueEntry[]>([]);
+  const seen = useRef<Map<string, SeenRecord>>(new Map());
+  const lap = useRef(0);
+  useEffect(() => {
+    seen.current = loadSeen();
+  }, []);
+
+  const byId = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards]);
+  const held = useMemo(() => new Set<AssetSymbol>(positions.map((p) => p.title as AssetSymbol)), [positions]);
+  const valueOf = useCallback(
+    (card: FeedCardData) => headline(card, card.kind === "perp" ? prices[card.symbol]?.priceUsd : undefined),
+    [prices]
+  );
+  const pricesRef = useRef(valueOf);
+  pricesRef.current = valueOf;
+
+  // Drop queued cards that left the inventory (expired or resolved markets).
+  useEffect(() => {
+    setQueue((q) => [...q.slice(0, index), ...q.slice(index).filter((e) => byId.has(e.id))]);
+  }, [byId, index]);
+
+  // Keep at least two screens of cards queued: append a freshly ranked round when it runs low.
+  useEffect(() => {
+    if (cards.length === 0 || queue.length - index > DEPTH + 1) return;
+    const previous = queue.length > 0 ? byId.get(queue[queue.length - 1]!.id) : undefined;
+    const now = Date.now() / 1000;
+    // Cards still queued will have been seen by the time this round shows: rank as if they were.
+    const projected = new Map(seen.current);
+    for (const e of queue.slice(index)) {
+      const card = byId.get(e.id);
+      const value = card ? pricesRef.current(card) : null;
+      if (card && value !== null) projected.set(card.id, { at: now, value });
+    }
+    const round = rankRound(cards, {
+      now,
+      seen: projected,
+      held,
+      valueOf: pricesRef.current,
+      previous,
+    });
+    // Never the same card twice in a row across a round boundary.
+    if (round.length > 1 && previous && round[0]!.id === previous.id) round.push(round.shift()!);
+    const l = lap.current++;
+    setQueue((q) => [...q, ...round.map((c) => ({ key: `${c.id}#${l}`, id: c.id }))]);
+  }, [cards, queue, index, byId, held]);
   const [exiting, setExiting] = useState<Slot[]>([]);
   const top = useRef<SwipeCardHandle>(null);
   const [hintStep, setHintStep] = useState(0);
@@ -73,12 +156,12 @@ export function CardStack({
     return () => clearInterval(timer);
   }, [tutorialOn]);
 
-  const n = cards.length;
-  const visible: Slot[] = Array.from({ length: Math.min(DEPTH, n) }, (_, depth) => {
-    const p = index + depth;
-    // Keys carry the lap so a card that comes round again is a fresh instance.
-    return { key: `${cards[p % n]!.id}#${Math.floor(p / n)}`, card: cards[p % n]! };
-  });
+  const visible: Slot[] = queue
+    .slice(index, index + DEPTH)
+    .flatMap((e) => {
+      const card = byId.get(e.id);
+      return card ? [{ key: e.key, card }] : [];
+    });
   const topSlot = visible[0];
   const topPaused = (slot: Slot | undefined) =>
     slot?.card.kind === "perp" && (prices[slot.card.symbol]?.isPaused ?? true);
@@ -87,6 +170,11 @@ export function CardStack({
     (slot: Slot, direction: SwipeDirection) => {
       setExiting((prev) => [...prev, slot]);
       setIndex((i) => i + 1);
+      const value = pricesRef.current(slot.card);
+      if (value !== null) {
+        seen.current.set(slot.card.id, { at: Date.now() / 1000, value });
+        saveSeen(seen.current);
+      }
       if (tutorial) onTutorialDone();
       onSwipe(slot.card, direction);
     },
@@ -132,6 +220,11 @@ export function CardStack({
         <FeedCard
           card={card}
           price={card.kind === "perp" ? prices[card.symbol] : undefined}
+          spotUsd={card.kind === "prediction" ? (spot[card.symbol]?.priceUsd ?? (prices[card.symbol as MarketSymbol]?.priceUsd)) : undefined}
+          since={sinceSeen(card, seen.current.get(card.id), Date.now() / 1000, valueOf(card))}
+          position={positions.find((p) =>
+            card.kind === "perp" ? p.kind === "perp" && p.marketId === card.marketId : p.pmAmmMarketPda === card.marketPda
+          )}
           sizeUsd={sizeUsd}
           leverage={leverage}
           onSizePress={() => onOpenSize(card)}

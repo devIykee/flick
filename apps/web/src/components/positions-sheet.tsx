@@ -363,7 +363,7 @@ export function PositionsSheet({
       ) : loaded && positions.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-2 pb-6">
           <p className="text-body text-muted">no positions. go flick something.</p>
-          <Pressable className="h-6 rounded-full bg-accent px-4 text-body font-semibold text-bg" onClick={onClose}>
+          <Pressable className="h-6 rounded-full bg-accent px-4 text-body font-semibold text-on-accent" onClick={onClose}>
             back to feed
           </Pressable>
         </div>

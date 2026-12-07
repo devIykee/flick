@@ -10,6 +10,7 @@ import { useFlickWallet } from "@/components/WalletProvider";
 import { useFeed } from "@/hooks/use-feed";
 import { useLivePrices } from "@/hooks/use-live-prices";
 import { useOracleRefresh } from "@/hooks/use-oracle-refresh";
+import { useSpotPrices } from "@/hooks/use-spot-prices";
 import { usePositions } from "@/hooks/use-positions";
 import { useTrader } from "@/hooks/use-trader";
 import { useTriggerOrders } from "@/hooks/use-trigger-orders";
@@ -50,6 +51,7 @@ export function Feed({
   const cards = feed?.cards ?? null;
   const prices = useLivePrices();
   useOracleRefresh(prices);
+  const spot = useSpotPrices();
   const [prefs, setPrefs] = useTradePrefs();
   const [sheet, setSheet] = useState<OpenSheet>(null);
   // The size sheet keeps showing its card while it animates closed.
@@ -132,6 +134,8 @@ export function Feed({
             <CardStack
               cards={cards}
               prices={prices}
+              spot={spot}
+              positions={positions}
               sizeUsd={prefs.sizeUsd}
               leverage={prefs.leverage}
               onOpenSize={openSize}

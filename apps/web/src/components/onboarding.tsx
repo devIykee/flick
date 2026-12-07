@@ -5,6 +5,7 @@ import { LoaderCircle } from "lucide-react";
 import { useState } from "react";
 
 import { useFlickWallet } from "@/components/WalletProvider";
+import { usePasskey } from "@/hooks/use-passkey";
 import { SPRING } from "@/lib/physics";
 
 import { Pressable } from "./pressable";
@@ -12,11 +13,13 @@ import { Pressable } from "./pressable";
 /**
  * First-visit screen (docs/ui.md a): wordmark, one line, and "get devnet funds" for the embedded
  * wallet. On success it hands over to the feed. The button waits for the first balance read so a
- * funded wallet never flashes it.
+ * funded wallet never flashes it. A returning user on a new device signs in with their passkey
+ * instead and gets the same wallet back.
  */
 export function Onboarding({ onDone }: { onDone: () => void }) {
   const { balancesLoaded, isFunding, fundWallet } = useFlickWallet();
   const [failed, setFailed] = useState(false);
+  const passkey = usePasskey(0);
 
   const fund = async () => {
     setFailed(false);
@@ -48,13 +51,22 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
           {failed ? "faucet failed. tap to retry." : ""}
         </p>
         <Pressable
-          className="mt-2 flex h-6 w-full items-center justify-center gap-1 rounded-full bg-accent text-body font-semibold text-bg disabled:opacity-60"
+          className="mt-2 flex h-6 w-full items-center justify-center gap-1 rounded-full bg-accent text-body font-semibold text-on-accent disabled:opacity-60"
           disabled={!balancesLoaded || isFunding}
           onClick={() => void fund()}
         >
           {isFunding && <LoaderCircle size={20} strokeWidth={1.5} className="animate-spin" aria-hidden />}
           get devnet funds
         </Pressable>
+        {passkey.supported && (
+          <Pressable
+            className="mt-1 h-6 w-full rounded-full text-body font-medium text-muted disabled:opacity-60"
+            disabled={passkey.busy}
+            onClick={() => void passkey.signIn()}
+          >
+            have a passkey? sign in
+          </Pressable>
+        )}
       </div>
     </motion.section>
   );

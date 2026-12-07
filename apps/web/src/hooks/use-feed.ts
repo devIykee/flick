@@ -5,10 +5,13 @@ import { useEffect, useState } from "react";
 import type { FeedResponse } from "@/lib/feed-types";
 
 const MAX_RETRY_MS = 30_000;
+/** New markets (the keeper adds rolling ones) and fresh odds arrive without a reload. */
+const REFRESH_MS = 60_000;
 
 /**
- * Loads the card list once. The spec has no feed error screen, so a failed load keeps the
- * skeleton up and retries with backoff instead of surfacing an error.
+ * Loads the card inventory, then refreshes it every minute while the page is visible. The spec
+ * has no feed error screen, so a failed first load keeps the skeleton up and retries with
+ * backoff; a failed refresh keeps the last good inventory.
  *
  * @returns The feed, or null while loading.
  */
@@ -32,10 +35,14 @@ export function useFeed(): FeedResponse | null {
       }
     };
     void load(1000);
+    const refresh = setInterval(() => {
+      if (document.visibilityState === "visible") void load(MAX_RETRY_MS);
+    }, REFRESH_MS);
 
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      clearInterval(refresh);
     };
   }, []);
 

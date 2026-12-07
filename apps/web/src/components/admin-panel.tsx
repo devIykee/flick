@@ -4,13 +4,12 @@ import { ExternalLink, LogOut, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import type { AdminAction, AdminStatus } from "@/lib/admin-types";
-import type { MarketSymbol } from "@/lib/feed-types";
+import { ASSET_SYMBOLS, type AssetSymbol } from "@/lib/assets";
 import { fundingLabel, usd, usdCompact, utcDateTime } from "@/lib/trade-details";
 
 const ICON = { size: 20, strokeWidth: 1.5 } as const;
 const SECRET_KEY = "flick_admin_secret";
 const REFRESH_MS = 15_000;
-const SYMBOLS: MarketSymbol[] = ["SOL", "BTC", "ETH"];
 const explorer = (kind: "tx" | "address", id: string) => `https://explorer.solana.com/${kind}/${id}?cluster=devnet`;
 /** Base58 transaction signatures inside any result, for explorer links. */
 const SIGNATURE = /\b[1-9A-HJ-NP-Za-km-z]{86,88}\b/g;
@@ -70,7 +69,7 @@ export function AdminPanel() {
   const [log, setLog] = useState<LogEntry[]>([]);
 
   const now = Math.floor(Date.now() / 1000);
-  const [symbol, setSymbol] = useState<MarketSymbol>("SOL");
+  const [symbol, setSymbol] = useState<AssetSymbol>("SOL");
   const [expiry, setExpiry] = useState(() => toInputUtc(now - (now % 3600) + 24 * 3600));
   const [strike, setStrike] = useState("");
   const [liquidity, setLiquidity] = useState("100");
@@ -171,7 +170,7 @@ export function AdminPanel() {
           onKeyDown={(e) => e.key === "Enter" && unlock()}
           aria-label="admin secret"
         />
-        <button type="button" className="h-6 rounded-full bg-accent text-body font-semibold text-bg" onClick={unlock}>
+        <button type="button" className="h-6 rounded-full bg-accent text-body font-semibold text-on-accent" onClick={unlock}>
           unlock
         </button>
         {loadError && <p className="text-body text-short">{loadError}</p>}
@@ -285,13 +284,13 @@ export function AdminPanel() {
 
           <Card title="new prediction market">
             <div className="flex flex-col gap-1">
-              <div className="flex gap-1">
-                {SYMBOLS.map((sym) => (
+              <div className="grid grid-cols-6 gap-1">
+                {ASSET_SYMBOLS.map((sym) => (
                   <button
                     key={sym}
                     type="button"
                     aria-pressed={symbol === sym}
-                    className={`h-4 flex-1 rounded-full text-label font-medium ${symbol === sym ? "bg-text text-bg" : "border border-border"}`}
+                    className={`h-4 rounded-full text-label font-medium ${symbol === sym ? "bg-text text-bg" : "border border-border"}`}
                     onClick={() => {
                       setSymbol(sym);
                       setPreview(null);
@@ -350,7 +349,7 @@ export function AdminPanel() {
                 </button>
                 <button
                   type="button"
-                  className="h-5 flex-1 rounded-full bg-accent text-body font-semibold text-bg disabled:opacity-50"
+                  className="h-5 flex-1 rounded-full bg-accent text-body font-semibold text-on-accent disabled:opacity-50"
                   disabled={busy !== null || preview === null}
                   onClick={async () => {
                     await act({ action: "create-market", ...marketBody, liquidityUsd: Number(liquidity) }, "create market");

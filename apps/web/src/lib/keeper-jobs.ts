@@ -19,7 +19,9 @@ import { PythSolanaReceiver } from "@pythnetwork/pyth-solana-receiver";
 import { Keypair, PublicKey, Transaction, sendAndConfirmTransaction } from "@solana/web3.js";
 import bs58 from "bs58";
 
+import { ASSET_SYMBOLS, type AssetSymbol } from "./assets";
 import { keypairWallet } from "./keeper";
+import { createMarket, mintUsdc, proposeTerms } from "./market-admin";
 import { PERP_MARKETS } from "./markets";
 import { fetchResolverTerms, RESOLVER_PROGRAM, type ResolverTerms } from "./resolver";
 import { hermesConfig } from "./server-env";
@@ -149,4 +151,64 @@ export async function resolveExpiredMarkets(keeper: Keypair): Promise<{ market: 
     resolved.push({ market: t.market.toBase58(), outcome });
   }
   return resolved;
+}
+
+/** Keep this much SOL on the keeper beyond a market's cost, for price pushes and resolutions. */
+const KEEPER_SOL_RESERVE = 0.02;
+const MARKET_SOL_ON_HAND = 0.06;
+const ROLLING_LIQUIDITY_USD = 100;
+const HOUR_SECS = 3600;
+
+/** Where rolling markets expire for an asset right now: the next slots far enough away to trade. */
+export function rollingSlots(symbol: AssetSymbol, nowSecs: number): number[] {
+  const day = 86_400;
+  // Daily close at 20:00 UTC, at least 3h out.
+  let daily = nowSecs - (nowSecs % day) + 20 * HOUR_SECS;
+  while (daily - nowSecs < 3 * HOUR_SECS) daily += day;
+  const slots = [daily];
+  if (symbol === "SOL" || symbol === "BTC" || symbol === "ETH") {
+    // Intraday at the next 4-hour boundary at least 90 minutes out.
+    let intraday = nowSecs - (nowSecs % (4 * HOUR_SECS)) + 4 * HOUR_SECS;
+    while (intraday - nowSecs < 1.5 * HOUR_SECS) intraday += 4 * HOUR_SECS;
+    if (intraday !== daily) slots.unshift(intraday);
+  }
+  return slots;
+}
+
+/**
+ * Keeps the feed stocked: creates the first missing rolling market (`rollingSlots`) for any listed
+ * asset, so there is always something new to swipe without anyone running a script. One market
+ * per call (each takes two confirmed transactions), and only while the keeper keeps its SOL
+ * reserve; tops up the keeper's test USDC from the faucet mint authority when it runs low.
+ * `ROLLING_MARKETS=off` disables it.
+ */
+export async function ensureRollingMarkets(keeper: Keypair): Promise<{ created: string | null; reason: string }> {
+  if (process.env.ROLLING_MARKETS === "off") return { created: null, reason: "disabled" };
+  const connection = getConnection();
+  const now = Math.floor(Date.now() / 1000);
+  const terms = await fetchResolverTerms();
+  const existing = new Set([...terms.values()].filter((t) => !t.resolved).map((t) => `${t.symbol}:${t.expiryTs}`));
+  const missing = ASSET_SYMBOLS.flatMap((symbol) =>
+    rollingSlots(symbol, now)
+      .filter((ts) => !existing.has(`${symbol}:${ts}`))
+      .map((ts) => ({ symbol, ts }))
+  );
+  const next = missing[0];
+  if (!next) return { created: null, reason: "stocked" };
+
+  const sol = (await connection.getBalance(keeper.publicKey)) / 1e9;
+  if (sol < MARKET_SOL_ON_HAND + KEEPER_SOL_RESERVE) {
+    return { created: null, reason: `keeper has ${sol.toFixed(4)} SOL; needs ${MARKET_SOL_ON_HAND + KEEPER_SOL_RESERVE}` };
+  }
+  const usdc = await connection
+    .getTokenAccountBalance(getAssociatedTokenAddressSync(DEVNET_USDC_MINT, keeper.publicKey))
+    .then((b) => Number(b.value.amount) / USDC_PRECISION)
+    .catch(() => 0);
+  if (usdc < ROLLING_LIQUIDITY_USD) {
+    if (!process.env.FAUCET_AUTHORITY_SECRET_KEY) return { created: null, reason: "keeper out of USDC" };
+    await mintUsdc(keeper.publicKey, 1_000);
+  }
+  const marketTerms = await proposeTerms(next.symbol, next.ts);
+  const result = await createMarket(keeper, marketTerms, ROLLING_LIQUIDITY_USD);
+  return { created: result.market, reason: marketTerms.question };
 }

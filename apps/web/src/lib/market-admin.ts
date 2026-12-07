@@ -8,7 +8,6 @@ import {
   getMarketAuthorityPda,
   getResolverConfigPda,
   PM_AMM_PROGRAM_ID,
-  PYTH_FEED_IDS,
   USDC_PRECISION,
 } from "@flick/sdk";
 import {
@@ -28,14 +27,12 @@ import {
   TransactionInstruction,
 } from "@solana/web3.js";
 
-import type { MarketSymbol } from "./feed-types";
+import { ASSETS, formatUsd, type AssetSymbol } from "./assets";
 import { fetchHistoricalUsd } from "./pyth-history";
 import { RESOLVER_PROGRAM } from "./resolver";
 import { getConnection } from "./solana";
 
 const TOKEN_METADATA = new PublicKey("metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s");
-/** Strike rounding per asset, so a question reads cleanly and opens near 50/50. */
-export const STRIKE_STEP_USD: Record<MarketSymbol, number> = { SOL: 1, BTC: 500, ETH: 25 };
 /** pm-AMM rejects shorter markets (`InvalidDuration`). */
 export const MIN_DURATION_SECS = 3600;
 const HOUR = 3600;
@@ -56,7 +53,7 @@ function normCdf(z: number): number {
 
 /** Proposed terms for a new market, all from Pyth data. */
 export interface MarketTerms {
-  symbol: MarketSymbol;
+  symbol: AssetSymbol;
   spotUsd: number;
   strikeUsd: number;
   /** Annualized realized volatility from the last 24 hourly Pyth prices. */
@@ -68,23 +65,23 @@ export interface MarketTerms {
 }
 
 /** `will SOL be above $62 by monday 6pm UTC?` (minutes shown only when not on the hour). */
-export function questionFor(symbol: MarketSymbol, strikeUsd: number, expiryTs: number): string {
+export function questionFor(symbol: AssetSymbol, strikeUsd: number, expiryTs: number): string {
   const end = new Date(expiryTs * 1000);
   const day = end.toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" }).toLowerCase();
   const h = end.getUTCHours();
   const m = end.getUTCMinutes();
   const hour = `${h % 12 === 0 ? 12 : h % 12}${m === 0 ? "" : `:${String(m).padStart(2, "0")}`}${h < 12 ? "am" : "pm"}`;
-  return `will ${symbol} be above $${strikeUsd.toLocaleString("en-US")} by ${day} ${hour} UTC?`;
+  return `will ${symbol} be above ${formatUsd(strikeUsd)} by ${day} ${hour} UTC?`;
 }
 
 /**
  * Strike at spot (rounded to the asset's step unless given) and the Black-Scholes opening
  * probability from 24h realized volatility, the same method as `scripts/create-markets.ts`.
  */
-export async function proposeTerms(symbol: MarketSymbol, expiryTs: number, strikeUsd?: number): Promise<MarketTerms> {
+export async function proposeTerms(symbol: AssetSymbol, expiryTs: number, strikeUsd?: number): Promise<MarketTerms> {
   const now = Math.floor(Date.now() / 1000);
   if (expiryTs - now < MIN_DURATION_SECS) throw new Error("expiry must be at least 1 hour away");
-  const feed = PYTH_FEED_IDS[symbol];
+  const feed = ASSETS[symbol].feedId;
   const lastHour = now - (now % HOUR);
   const [latest, ...hourly] = await Promise.all([
     fetchHistoricalUsd([feed], now - 5, 5),
@@ -97,8 +94,10 @@ export async function proposeTerms(symbol: MarketSymbol, expiryTs: number, strik
   const mean = r.reduce((a, b) => a + b, 0) / r.length;
   const variance = r.reduce((a, b) => a + (b - mean) ** 2, 0) / (r.length - 1);
   const sigma = Math.sqrt(variance * 24 * 365);
-  const step = STRIKE_STEP_USD[symbol];
-  const strike = strikeUsd && strikeUsd > 0 ? strikeUsd : Math.round(spot / step) * step;
+  const step = ASSETS[symbol].strikeStep;
+  // Rounded through micro-dollars so float steps (0.01, 0.05) give clean strikes.
+  const strike =
+    strikeUsd && strikeUsd > 0 ? strikeUsd : Math.round(Math.round(spot / step) * step * USDC_PRECISION) / USDC_PRECISION;
   const years = (expiryTs - now) / (365 * 86_400);
   const d2 = (Math.log(spot / strike) - (sigma * sigma * years) / 2) / (sigma * Math.sqrt(years));
   const openingProb = Math.min(0.95, Math.max(0.05, normCdf(d2)));
@@ -151,7 +150,7 @@ export async function createMarket(
   o = data.writeUInt32LE(nameBytes.length, o);
   o += nameBytes.copy(data, o);
   o = data.writeUInt16LE(Math.round(terms.openingProb * 10_000), o);
-  o += Buffer.from(PYTH_FEED_IDS[terms.symbol], "hex").copy(data, o);
+  o += Buffer.from(ASSETS[terms.symbol].feedId, "hex").copy(data, o);
   data.writeBigUInt64LE(BigInt(Math.round(terms.strikeUsd * USDC_PRECISION)), o);
 
   const create = new TransactionInstruction({

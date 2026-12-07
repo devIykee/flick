@@ -1,3 +1,4 @@
+import type { AssetSymbol } from "./assets";
 import type { MarketSymbol } from "./feed-types";
 
 /** `GET /api/admin/status` body. */
@@ -26,7 +27,7 @@ export interface AdminStatus {
   predictions: {
     market: string;
     question: string;
-    symbol: MarketSymbol | null;
+    symbol: AssetSymbol | null;
     strikeUsd: number;
     expiryTs: number;
     status: "live" | "awaiting resolution" | "resolved";
@@ -43,7 +44,7 @@ export type AdminAction =
   | { action: "run-keeper" }
   | { action: "push-prices" }
   | { action: "resolve"; market: string }
-  | { action: "propose-market"; symbol: MarketSymbol; expiryTs: number; strikeUsd?: number }
-  | { action: "create-market"; symbol: MarketSymbol; expiryTs: number; strikeUsd?: number; liquidityUsd: number }
+  | { action: "propose-market"; symbol: AssetSymbol; expiryTs: number; strikeUsd?: number }
+  | { action: "create-market"; symbol: AssetSymbol; expiryTs: number; strikeUsd?: number; liquidityUsd: number }
   | { action: "add-liquidity"; market: string; liquidityUsd: number }
   | { action: "fund-keeper"; usdc: number };

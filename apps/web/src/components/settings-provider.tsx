@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 
 import { safeStorage } from "@/lib/storage";
+import { applyTheme, isThemeName, type ThemeName } from "@/lib/themes";
 
 /** Priority fee tiers, micro-lamports per compute unit added to every trade. */
 export const SPEEDS = {
@@ -21,9 +22,10 @@ export interface Settings {
   speed: Speed;
   slippageBps: SlippageBps;
   haptics: boolean;
+  theme: ThemeName;
 }
 
-const DEFAULTS: Settings = { speed: "normal", slippageBps: 100, haptics: true };
+const DEFAULTS: Settings = { speed: "normal", slippageBps: 100, haptics: true, theme: "night" };
 const STORAGE_KEY = "flick_settings_v1";
 
 function parse(raw: string | null): Settings {
@@ -36,6 +38,7 @@ function parse(raw: string | null): Settings {
         ? (v.slippageBps as SlippageBps)
         : DEFAULTS.slippageBps,
       haptics: typeof v.haptics === "boolean" ? v.haptics : DEFAULTS.haptics,
+      theme: isThemeName(v.theme) ? v.theme : DEFAULTS.theme,
     };
   } catch {
     return DEFAULTS;
@@ -47,7 +50,16 @@ const SettingsContext = createContext<{ settings: Settings; update: (patch: Part
 /** Holds the persisted settings for the whole app; storage failures keep them in memory only. */
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const [settings, setSettings] = useState<Settings>(DEFAULTS);
-  useEffect(() => setSettings(parse(safeStorage.get(STORAGE_KEY))), []);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    setSettings(parse(safeStorage.get(STORAGE_KEY)));
+    setLoaded(true);
+  }, []);
+  // The boot script in layout.tsx applies the saved theme before paint; this follows changes. It
+  // waits for the stored settings so the defaults never flash the night theme over a saved one.
+  useEffect(() => {
+    if (loaded) applyTheme(settings.theme);
+  }, [loaded, settings.theme]);
   const update = useCallback((patch: Partial<Settings>) => {
     setSettings((prev) => {
       const next = { ...prev, ...patch };

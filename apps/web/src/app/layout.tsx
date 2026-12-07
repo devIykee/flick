@@ -5,6 +5,8 @@ import { ToastProvider } from "@/components/toast";
 import { WalletProvider } from "@/components/WalletProvider";
 import { SettingsProvider } from "@/components/settings-provider";
 
+import { THEME_BOOT_SCRIPT } from "@/lib/themes";
+
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -35,8 +37,10 @@ export const viewport: Viewport = {
 /** Root document shell. Holds no UI of its own so every screen owns its safe-area handling. */
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    // The boot script may set data-theme before React hydrates.
+    <html lang="en" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
         {/* `appleWebApp.capable` makes Next emit only the unprefixed tag; iOS before 16.4 keys
             standalone mode off this prefixed one. */}
         <meta name="apple-mobile-web-app-capable" content="yes" />

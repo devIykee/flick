@@ -1,7 +1,7 @@
-import { DEFAULT_FLICK_RESOLVER_PROGRAM_ID, PYTH_FEED_IDS } from "@flick/sdk";
+import { DEFAULT_FLICK_RESOLVER_PROGRAM_ID } from "@flick/sdk";
 import { PublicKey } from "@solana/web3.js";
 
-import type { MarketSymbol } from "./feed-types";
+import { assetForFeed, type AssetSymbol } from "./assets";
 import { getConnection } from "./solana";
 
 /** `flick_resolver` `ResolverConfig` account size, discriminator included. */
@@ -12,9 +12,6 @@ export const RESOLVER_PROGRAM = new PublicKey(
   process.env.NEXT_PUBLIC_FLICK_RESOLVER_PROGRAM_ID ?? DEFAULT_FLICK_RESOLVER_PROGRAM_ID.toBase58()
 );
 
-const SYMBOL_BY_FEED = new Map(
-  (Object.entries(PYTH_FEED_IDS) as [MarketSymbol, string][]).map(([symbol, feed]) => [feed, symbol])
-);
 
 /** What `flick_resolver` will settle a pm-AMM market against. */
 export interface ResolverTerms {
@@ -23,7 +20,7 @@ export interface ResolverTerms {
   /** Pyth feed id, hex without `0x`. */
   feedId: string;
   /** The asset, when the feed is one Flick lists. */
-  symbol: MarketSymbol | null;
+  symbol: AssetSymbol | null;
   /** YES wins if the Pyth price at expiry is at or above this, USD. */
   strikeUsd: number;
   /** Unix seconds; resolution uses the Pyth update published in `[expiry, expiry + 2s]`. */
@@ -53,7 +50,7 @@ export async function fetchResolverTerms(): Promise<Map<string, ResolverTerms>> 
     out.set(market.toBase58(), {
       market,
       feedId,
-      symbol: SYMBOL_BY_FEED.get(feedId) ?? null,
+      symbol: assetForFeed(feedId),
       strikeUsd: Number(data.readBigUInt64LE(72)) / 1e6,
       expiryTs: Number(data.readBigInt64LE(80)),
       resolved,

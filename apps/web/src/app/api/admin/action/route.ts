@@ -1,18 +1,18 @@
 import { PublicKey } from "@solana/web3.js";
 
 import { isAuthorized } from "@/lib/admin-auth";
+import { ASSET_SYMBOLS } from "@/lib/assets";
 import type { AdminAction } from "@/lib/admin-types";
 import { keeperKeypair } from "@/lib/keeper";
 import { executeReachedTriggers, resolveExpiredMarkets, resolveMarket } from "@/lib/keeper-jobs";
 import { addLiquidity, createMarket, mintUsdc, proposeTerms } from "@/lib/market-admin";
-import { PERP_MARKETS } from "@/lib/markets";
 import { pushPrices } from "@/lib/price-push";
 import { fetchResolverTerms } from "@/lib/resolver";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const SYMBOLS = new Set<string>(PERP_MARKETS.map(({ symbol }) => symbol));
+const SYMBOLS = new Set<string>(ASSET_SYMBOLS);
 /** Per-call ceilings so a mistyped number cannot drain or flood anything. */
 const MAX_LIQUIDITY_USD = 10_000;
 const MAX_MINT_USD = 50_000;
