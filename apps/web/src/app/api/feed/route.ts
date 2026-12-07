@@ -14,7 +14,7 @@ import { ASSET_SYMBOLS, ASSETS, type AssetSymbol } from "@/lib/assets";
 import { keeperKeypair } from "@/lib/keeper";
 import { lookupExternal, mirrorSourceId, splitMirrorName } from "@/lib/external-markets";
 import { eventMedia, lookupEvent, sportsEventId } from "@/lib/sports";
-import { worldHomeWinOdds } from "@/lib/world";
+import { bestGap, pantaQuote, polymarketHomeWin, worldQuote, type VenueQuote } from "@/lib/venues";
 import type { EventInfo, FeedCard, FeedResponse, PerpCard, PredictionCard } from "@/lib/feed-types";
 import { PERP_MARKETS } from "@/lib/markets";
 import { decodeMarket, decodePool, decodeRisk, fundingRatePerHour, oiCapBps } from "@/lib/perp-accounts";
@@ -230,6 +230,14 @@ async function predictions(
       .catch(() => chosen.map(() => null)),
     history,
   ]);
+  // Assets without Pyth history (no PYTH_API_KEY) fall back to Coinbase hourly closes, one
+  // cached request per asset.
+  const assetsNeedingFallback = [...new Set(chosen.map(({ symbol }) => symbol))].filter(
+    (sym) => sparklineFor(hourly, sym).length < 2
+  );
+  const fallbackLines = new Map(
+    await Promise.all(assetsNeedingFallback.map(async (sym) => [sym, (await coinbaseHourly(sym))?.closes ?? []] as const))
+  );
   const cards = chosen.map(({ m, name, symbol, expiryTs, probYes, term }, i): PredictionCard => {
     const { yes, no } = held[i] ?? { yes: null, no: null };
     const vault = vaults[i];
@@ -239,11 +247,13 @@ async function predictions(
     symbol,
     event: null,
     external: null,
+    venues: [],
+    gap: null,
     question: name,
     expiryTs,
     probYes,
     marketPda: m.publicKey.toBase58(),
-    sparkline: sparklineFor(hourly, symbol),
+    sparkline: fallbackLines.get(symbol) ?? sparklineFor(hourly, symbol),
     sentimentPct: yes !== null && no !== null && yes + no > 0 ? (yes / (yes + no)) * 100 : null,
     strikeUsd: term?.strikeUsd ?? null,
     resolverBacked: term !== undefined,
@@ -271,16 +281,25 @@ async function mirrorCard(c: {
   sourceId: string;
 }): Promise<PredictionCard | null> {
   const { question, category } = splitMirrorName(c.name);
-  const [src, held, vault] = await Promise.all([
+  const [src, world, panta, held, vault] = await Promise.all([
     lookupExternal(c.sourceId, category),
+    worldQuote(question),
+    pantaQuote(question),
     holders(c.m.account.yesMint, c.m.account.noMint),
     getConnection().getAccountInfo(c.m.account.vault).catch(() => null),
   ]);
+  const mirrorVenues = [
+    src && !src.closed ? ({ venue: "polymarket", yes: src.yes, url: src.url } as VenueQuote) : null,
+    world,
+    panta,
+  ].filter((q): q is VenueQuote => q !== null);
   return {
     kind: "prediction",
     id: `prediction-${c.m.publicKey.toBase58()}`,
     symbol: null,
     event: null,
+    venues: mirrorVenues,
+    gap: bestGap([{ venue: "flick", yes: c.probYes, url: "" }, ...mirrorVenues]),
     external: {
       source: "polymarket",
       category,
@@ -313,9 +332,11 @@ async function sportsCard(c: {
 }): Promise<PredictionCard | null> {
   const fixture = await lookupEvent(c.idEvent);
   if (!fixture) return null;
-  const [media, world, held, vault] = await Promise.all([
+  const [media, poly, world, panta, held, vault] = await Promise.all([
     eventMedia(fixture),
-    worldHomeWinOdds(fixture.home, fixture.away),
+    polymarketHomeWin(fixture.home, fixture.away, fixture.kickoffTs),
+    worldQuote(c.name),
+    pantaQuote(c.name),
     holders(c.m.account.yesMint, c.m.account.noMint),
     getConnection().getAccountInfo(c.m.account.vault).catch(() => null),
   ]);
@@ -327,14 +348,17 @@ async function sportsCard(c: {
     kickoffTs: fixture.kickoffTs,
     venue: fixture.venue,
     ...media,
-    world,
+    world: world ? { yes: world.yes, url: world.url } : null,
   };
+  const venues = [poly, world, panta].filter((q): q is VenueQuote => q !== null);
   return {
     kind: "prediction",
     id: `prediction-${c.m.publicKey.toBase58()}`,
     symbol: null,
     event,
     external: null,
+    venues,
+    gap: bestGap([{ venue: "flick", yes: c.probYes, url: "" }, ...venues]),
     question: c.name,
     expiryTs: c.expiryTs,
     probYes: c.probYes,

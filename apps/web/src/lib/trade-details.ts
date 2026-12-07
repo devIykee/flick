@@ -123,6 +123,17 @@ export function predictionOrderDetails(card: PredictionCard, stakeUsd: number, s
             : "by the market creator",
     },
   ];
+  if (card.venues.length > 0) {
+    rows.push({ label: "other venues", value: card.venues.map((v) => `${v.venue} ${Math.round(v.yes * 100)}¢`).join(" · ") });
+  }
+  if (card.gap) {
+    const g = card.gap;
+    rows.push({
+      label: "price gap",
+      value: `yes on ${g.buyYesOn} ${Math.round(g.yesPrice * 100)}¢ + no on ${g.buyNoOn} ${Math.round(g.noPrice * 100)}¢ pays $1 either way: ${Math.round(g.edge * 100)}¢ before fees and spreads`,
+    });
+  }
+  if (card.venues.some((v) => v.venue === "panta")) rows.push({ label: "data", value: "Powered by Panta" });
   if (card.liquidityUsd !== null) rows.push({ label: "liquidity", value: usd(card.liquidityUsd) });
   if (card.yesHolders !== null && card.noHolders !== null) {
     rows.push({ label: "holders", value: `${card.yesHolders} yes · ${card.noHolders} no` });

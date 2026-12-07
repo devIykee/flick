@@ -1,6 +1,7 @@
 import type { PYTH_PRICE_ACCOUNTS } from "@flick/sdk";
 
 import type { AssetSymbol } from "./assets";
+import type { PriceGap, VenueQuote } from "./venues";
 
 /** Assets with a sponsored on-chain Pyth price account in the SDK. */
 export type MarketSymbol = keyof typeof PYTH_PRICE_ACCOUNTS;
@@ -90,6 +91,10 @@ export interface PredictionCard extends CardBase {
   event: EventInfo | null;
   /** The source market behind a mirrored real-world question; null otherwise. */
   external: ExternalInfo | null;
+  /** The same question's YES price on other venues (Polymarket, World, Panta), when matched. */
+  venues: VenueQuote[];
+  /** The widest buy-YES-here / buy-NO-there gap across flick and those venues, if ≥ 3 points. */
+  gap: PriceGap | null;
   /** The market's on-chain name. */
   question: string;
   /** Resolution time, Unix seconds: the resolver's expiry when one exists, else `end_ts`. */

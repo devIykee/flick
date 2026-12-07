@@ -8,7 +8,7 @@ const INSET = 2;
  * so the gap between price and strike reads at a glance.
  */
 export function Sparkline({ points, reference }: { points: readonly number[]; reference?: number | null }) {
-  if (points.length < 2) return <div className="h-15" aria-hidden />;
+  if (points.length < 2) return <div className="h-full w-full" aria-hidden />;
   const ref = reference ?? null;
   const min = Math.min(...points, ...(ref === null ? [] : [ref]));
   const max = Math.max(...points, ...(ref === null ? [] : [ref]));
@@ -22,7 +22,7 @@ export function Sparkline({ points, reference }: { points: readonly number[]; re
     .join(" ");
 
   return (
-    <svg className="h-15 w-full text-text" viewBox={`0 0 100 ${HEIGHT}`} preserveAspectRatio="none" aria-hidden>
+    <svg className="h-full w-full text-text" viewBox={`0 0 100 ${HEIGHT}`} preserveAspectRatio="none" aria-hidden>
       {ref !== null && (
         <line
           x1={0}

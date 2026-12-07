@@ -20,7 +20,7 @@ export function EventMedia({ event, active }: { event: EventInfo; active: boolea
     ? `https://www.youtube-nocookie.com/embed/${vid}?autoplay=1&mute=1&loop=1&playlist=${vid}&controls=0&playsinline=1&modestbranding=1&rel=0&disablekb=1`
     : null;
   return (
-    <div className="relative h-21 w-full overflow-hidden rounded-[16px] border border-border bg-bg">
+    <div className="relative h-21 min-h-10 w-full shrink overflow-hidden rounded-[16px] border border-border bg-bg">
       {/* The thumbnail always sits underneath, so a video that will not embed still shows the match. */}
       {vid && (
         <Image
