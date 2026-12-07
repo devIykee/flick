@@ -22,21 +22,24 @@ import { PERP_MARKETS } from "@/lib/markets";
 import { FEED_SCALE_UNDER_SHEET } from "@/lib/physics";
 
 import { CardStack } from "./card-stack";
+import { LeaderboardSheet } from "./leaderboard-sheet";
 import { MarketSheet } from "./market-sheet";
 import { PredictionSheet } from "./prediction-sheet";
 import { PositionsSheet } from "./positions-sheet";
-import { SizeSheet } from "./size-sheet";
+import { SizeSheet, type MirrorContext } from "./size-sheet";
 import { SkeletonCard } from "./skeleton-card";
+import type { MirrorAction } from "./takes-tab";
 import { useToast } from "./toast";
 import { TopBar } from "./top-bar";
+import { TraderSheet, type TraderMirrorRequest } from "./trader-sheet";
 
-type OpenSheet = "size" | "positions" | "market" | "prediction" | null;
+type OpenSheet = "size" | "positions" | "market" | "prediction" | "trader" | "leaderboard" | null;
 
 /** SOL kept back for fees; below it a trade cannot be paid for even with USDC. */
 const MIN_SOL_FOR_FEES = 0.002;
 
 /**
- * The feed screen and its two sheets. Shows the skeleton until both the card list and the first
+ * The feed screen and its sheets. Shows the skeleton until both the card list and the first
  * live prices are in, so a perp card never renders a placeholder price. While a sheet is up the
  * feed scales to 0.94 and rounds its top corners, driven by the sheet's progress every frame.
  */
@@ -61,6 +64,11 @@ export function Feed({
   const [sheet, setSheet] = useState<OpenSheet>(null);
   // The size sheet keeps showing its card while it animates closed.
   const [sizeCard, setSizeCard] = useState<FeedCard | null>(null);
+  const [mirrorContext, setMirrorContext] = useState<MirrorContext | null>(null);
+  const [traderWallet, setTraderWallet] = useState<string | null>(null);
+  const [positionsInitialView, setPositionsInitialView] = useState<"positions" | "wallet" | "settings">("positions");
+  const [pinnedCardId, setPinnedCardId] = useState<string | null>(null);
+  const [sharedByLabel, setSharedByLabel] = useState<string | null>(null);
   const ready = cards !== null && Object.keys(prices).length > 0;
   const wallet = useFlickWallet();
   const balances = useBalances();
@@ -68,6 +76,19 @@ export function Feed({
   // Unknown balances do not block: the trade itself would fail and say so.
   const tradeBlocked =
     balances.loaded && (balances.usdc < prefs.sizeUsd || balances.sol < MIN_SOL_FOR_FEES);
+
+  // Parse deep-linked call receipt params (`?card=<id>&ref=<wallet>&side=<side>`).
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const cardParam = params.get("card")?.trim();
+    const refParam = params.get("ref")?.trim();
+    const sideParam = params.get("side")?.trim();
+    if (cardParam) setPinnedCardId(cardParam);
+    if (refParam) {
+      const shortRef = refParam.length > 10 ? `${refParam.slice(0, 4)}…${refParam.slice(-4)}` : refParam;
+      setSharedByLabel(sideParam ? `${shortRef} · ${sideParam}` : shortRef);
+    }
+  }, []);
 
   const needFunds = useCallback(() => {
     const getFunds = async () => {
@@ -139,15 +160,61 @@ export function Feed({
     }
   }, []);
   const openSize = useCallback((card: FeedCard) => {
+    setMirrorContext(null);
     setSizeCard(card);
     setSheet("size");
   }, []);
-  const close = useCallback(() => setSheet(null), []);
+  const openTrader = useCallback((w: string) => {
+    setTraderWallet(w);
+    setSheet("trader");
+  }, []);
+  const openMirror = useCallback((card: FeedCard, action: MirrorAction) => {
+    setSizeCard(card);
+    setMirrorContext(action);
+    setSheet("size");
+  }, []);
+  const handleTraderMirror = useCallback(
+    (req: TraderMirrorRequest) => {
+      const target = (cards ?? []).find((c) =>
+        req.kind === "perp"
+          ? c.kind === "perp" && c.marketId === req.marketId
+          : c.kind === "prediction" && c.marketPda === req.marketPda
+      );
+      if (!target) {
+        toast.show({ tone: "neutral", text: "market is no longer active on the feed", autoDismissMs: 2500 });
+        return;
+      }
+      setSizeCard(target);
+      setMirrorContext({
+        mode: req.mode,
+        side: req.side,
+        trader: req.trader,
+        entryLabel: req.entryLabel,
+      });
+      setSheet("size");
+    },
+    [cards, toast]
+  );
+  const close = useCallback(() => {
+    setSheet(null);
+    setTraderWallet(null);
+    setMirrorContext(null);
+  }, []);
 
   return (
     <>
       <motion.main ref={main} className="h-dvh overflow-hidden bg-bg" style={{ scale }}>
-        <TopBar positionCount={positions.length} onPositionsPress={() => setSheet("positions")} />
+        <TopBar
+          positionCount={positions.length}
+          onPositionsPress={() => {
+            setPositionsInitialView("positions");
+            setSheet("positions");
+          }}
+          onWalletPress={() => {
+            setPositionsInitialView("wallet");
+            setSheet("positions");
+          }}
+        />
         <div className="feed-frame mx-auto max-w-feed">
           {ready ? (
             <CardStack
@@ -165,6 +232,8 @@ export function Feed({
               onNeedFunds={needFunds}
               tutorial={tutorial}
               onTutorialDone={onTutorialDone}
+              pinnedCardId={pinnedCardId}
+              sharedByLabel={sharedByLabel}
             />
           ) : (
             <SkeletonCard />
@@ -184,6 +253,8 @@ export function Feed({
           trader.trade(card, direction, prefs.sizeUsd, prefs.leverage);
           close();
         }}
+        onSelectTrader={openTrader}
+        onMirrorFade={openMirror}
       />
       <PredictionSheet
         open={sheet === "prediction"}
@@ -197,6 +268,8 @@ export function Feed({
           trader.trade(card, direction, prefs.sizeUsd, prefs.leverage);
           close();
         }}
+        onSelectTrader={openTrader}
+        onMirrorFade={openMirror}
       />
       <SizeSheet
         open={sheet === "size"}
@@ -209,9 +282,21 @@ export function Feed({
           setPrefs(next);
           close();
         }}
+        mirrorContext={mirrorContext}
+        onExecuteMirror={(next, side) => {
+          setPrefs(next);
+          if (!sizeCard) return close();
+          if (balances.loaded && (balances.usdc < next.sizeUsd || balances.sol < MIN_SOL_FOR_FEES)) {
+            close();
+            return needFunds();
+          }
+          trader.trade(sizeCard, side, next.sizeUsd, next.leverage);
+          close();
+        }}
       />
       <PositionsSheet
         open={sheet === "positions"}
+        initialView={positionsInitialView}
         onClose={close}
         progress={progress}
         positions={positions}
@@ -227,6 +312,19 @@ export function Feed({
         prefs={prefs}
         onPrefs={setPrefs}
         onReplayTutorial={onReplayTutorial}
+        onOpenLeaderboard={() => setSheet("leaderboard")}
+      />
+      <TraderSheet
+        wallet={sheet === "trader" ? traderWallet : null}
+        onClose={close}
+        progress={progress}
+        onMirrorFade={handleTraderMirror}
+      />
+      <LeaderboardSheet
+        open={sheet === "leaderboard"}
+        onClose={close}
+        progress={progress}
+        onSelectTrader={openTrader}
       />
     </>
   );

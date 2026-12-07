@@ -9,37 +9,39 @@ import {
 } from "@flick/sdk";
 import NumberFlow from "@number-flow/react";
 import type { MotionValue } from "framer-motion";
-import { ChevronLeft, Settings as SettingsIcon, Wallet } from "lucide-react";
+import { ChevronDown, Settings as SettingsIcon, Share, Trophy, Wallet } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import type { TradePrefs } from "@/hooks/use-trade-prefs";
 import type { TriggerOrder } from "@/hooks/use-trigger-orders";
+import { ASSET_COLORS, addressGradient } from "@/lib/colors";
 import type { FeedCard, MarketSymbol, PredictionCard } from "@/lib/feed-types";
 import type { OpenPositionItem } from "@/lib/flick";
 import type { PositionItem } from "@/lib/prediction-positions";
+import { buildShareUrl } from "@/lib/social";
 import { resolutionRule, utcDateTime, type DetailRow } from "@/lib/trade-details";
-import { ASSET_COLORS, addressGradient } from "@/lib/colors";
 
+import { useBalances } from "./balance-provider";
 import { Details } from "./details";
+import { signedUsd } from "./market-bits";
 import { Pressable } from "./pressable";
 import { ScrollArea } from "./scroll-area";
 import { SettingsView, settingsTitle, type SettingsPage } from "./settings-view";
-import { Sheet } from "./sheet";
-import { WalletView } from "./wallet-view";
-import { useBalances } from "./balance-provider";
+import { Sheet, SheetHeader } from "./sheet";
+import { useToast } from "./toast";
+import { positionsValueUsd, WalletView } from "./wallet-view";
+import { useFlickWallet } from "./WalletProvider";
 
-const ICON = { size: 20, strokeWidth: 1.5 } as const;
+const ICON = { size: 17, strokeWidth: 1.9 } as const;
 type View = "positions" | "wallet" | "settings";
 
-const HEIGHT_FRACTION = 0.7;
-const to1e6 = (usd: number) => BigInt(Math.round(usd * USDC_PRECISION));
+const HEIGHT_FRACTION = 0.8;
+const to1e6 = (usdVal: number) => BigInt(Math.round(usdVal * USDC_PRECISION));
 
-/** Perp rows carry their market symbol as the title. */
 function isMarketSymbol(s: string): s is MarketSymbol {
   return s === "SOL" || s === "BTC" || s === "ETH";
 }
 
-/** Live perp PnL in USD from the SDK's on-chain-matching math, or null without a usable price. */
 function livePnlUsd(p: OpenPositionItem, price: PythPriceSnapshot | undefined): number | null {
   if (p.entryPriceUsd === undefined || !price || price.priceUsd <= 0) return null;
   const pnl = computeUnrealizedPnl1e6(to1e6(p.sizeUsd), to1e6(p.entryPriceUsd), to1e6(price.priceUsd), p.side === "long");
@@ -47,13 +49,11 @@ function livePnlUsd(p: OpenPositionItem, price: PythPriceSnapshot | undefined): 
 }
 
 const PNL_FORMAT = { style: "currency", currency: "USD", signDisplay: "always", minimumFractionDigits: 2, maximumFractionDigits: 2 } as const;
-
 const TP_STEPS = [5, 10, 25] as const;
 const SL_STEPS = [5, 10, 25] as const;
 const usd = (v: number) =>
   v.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: v >= 10_000 ? 0 : 2 });
 
-/** The numbers behind an open perp, recomputed from the live price. */
 function perpRows(p: OpenPositionItem, price: PythPriceSnapshot | undefined, card: FeedCard | undefined): DetailRow[] {
   const entry = p.entryPriceUsd ?? 0;
   const lev = p.leverage ?? 1;
@@ -62,13 +62,13 @@ function perpRows(p: OpenPositionItem, price: PythPriceSnapshot | undefined, car
   const collateral = p.sizeUsd / lev;
   const pnl = livePnlUsd(p, price);
   const rows: DetailRow[] = [
-    { label: "entry", value: usd(entry) },
-    { label: "pyth price", value: price ? usd(price.priceUsd) : "—" },
-    { label: "liquidation", value: usd(computeLiquidationPriceUsd(entry, lev, isLong, mm)) },
-    { label: "position size", value: `${usd(p.sizeUsd)} · ${lev}x` },
-    { label: "collateral", value: usd(collateral) },
+    { label: "Entry", value: usd(entry) },
+    { label: "Pyth Price", value: price ? usd(price.priceUsd) : "—" },
+    { label: "Liquidation", value: usd(computeLiquidationPriceUsd(entry, lev, isLong, mm)) },
+    { label: "Position Size", value: `${usd(p.sizeUsd)} · ${lev}x` },
+    { label: "Collateral", value: usd(collateral) },
     {
-      label: "pnl",
+      label: "Unrealized PnL",
       value: pnl === null ? "—" : `${pnl >= 0 ? "+" : ""}${usd(pnl)} (${((pnl / collateral) * 100).toFixed(1)}%)`,
     },
   ];
@@ -76,44 +76,41 @@ function perpRows(p: OpenPositionItem, price: PythPriceSnapshot | undefined, car
     const f = card.stats.fundingPerHour;
     const pays = (f > 0) === isLong;
     rows.push({
-      label: "funding",
-      value: Math.abs(f) < 1e-8 ? "none right now" : `you ${pays ? "pay" : "earn"} ${usd(Math.abs(f) * p.sizeUsd)}/h`,
+      label: "Funding",
+      value: Math.abs(f) < 1e-8 ? "None right now" : `You ${pays ? "pay" : "earn"} ${usd(Math.abs(f) * p.sizeUsd)}/h`,
     });
   }
   return rows;
 }
 
-/** The numbers behind a prediction holding: from its feed card when listed, else from the market itself. */
 function predictionRows(p: PositionItem, card: PredictionCard | undefined): DetailRow[] {
-  const rows: DetailRow[] = [{ label: "shares", value: `${p.sizeUsd.toFixed(2)} ${p.side}` }];
+  const rows: DetailRow[] = [{ label: "Shares", value: `${p.sizeUsd.toFixed(2)} ${p.side.toUpperCase()}` }];
   if (p.resolved) {
-    rows.push({ label: "outcome", value: p.canClaim ? `won · claim ${usd(p.sizeUsd)}` : "lost" });
+    rows.push({ label: "Outcome", value: p.canClaim ? `Won · Claim ${usd(p.sizeUsd)}` : "Lost" });
     return rows;
   }
-  rows.push({ label: "pays if right", value: usd(p.sizeUsd) });
+  rows.push({ label: "Pays if Right", value: usd(p.sizeUsd) });
   const probYes = card?.probYes ?? p.market?.probYes ?? null;
   if (probYes !== null) {
     const sidePrice = p.side === "yes" ? probYes : 1 - probYes;
-    rows.push({ label: "price now", value: `${Math.round(sidePrice * 100)}¢ · worth ${usd(p.sizeUsd * sidePrice)}` });
+    rows.push({ label: "Worth Now", value: `${Math.round(sidePrice * 100)}¢ · ${usd(p.sizeUsd * sidePrice)}` });
   }
-  if (card) rows.push({ label: "rule", value: resolutionRule(card) });
+  if (card) rows.push({ label: "Rule", value: resolutionRule(card) });
   const expiry = card?.expiryTs ?? p.market?.endTs;
   if (expiry !== undefined) {
     rows.push({
-      label: "resolves",
-      value: expiry * 1000 <= Date.now() ? `${utcDateTime(expiry)} · awaiting resolution` : utcDateTime(expiry),
+      label: "Resolves",
+      value: expiry * 1000 <= Date.now() ? `${utcDateTime(expiry)} · awaiting` : utcDateTime(expiry),
     });
   }
   return rows;
 }
 
-/** Trigger price `pct` away from entry in the profitable (`tp`) or losing (`sl`) direction. */
 function triggerPrice(entry: number, isLong: boolean, kind: "tp" | "sl", pct: number): number {
   const up = (kind === "tp") === isLong;
   return Math.round(entry * (1 + (up ? pct : -pct) / 100) * 100) / 100;
 }
 
-/** Which chip a stored price corresponds to (within 0.5% of entry), or null for "custom". */
 function matchStep(entry: number, isLong: boolean, kind: "tp" | "sl", price: number | null, steps: readonly number[]) {
   if (price === null) return 0;
   return steps.find((s) => Math.abs(triggerPrice(entry, isLong, kind, s) - price) <= entry * 0.005) ?? null;
@@ -124,8 +121,8 @@ function Chip({ selected, onPress, children }: { selected: boolean; onPress: () 
     <Pressable
       aria-pressed={selected}
       onClick={onPress}
-      className={`h-4 flex-1 rounded-full text-label font-medium uppercase ${
-        selected ? "bg-text text-bg" : "border border-border text-text"
+      className={`h-[34px] flex-1 rounded-full text-[12px] font-semibold uppercase ${
+        selected ? "bg-text text-bg" : "bg-fill text-text"
       }`}
     >
       {children}
@@ -133,10 +130,6 @@ function Chip({ selected, onPress, children }: { selected: boolean; onPress: () 
   );
 }
 
-/**
- * Partial close and TP/SL for one perp. One tap sends: chips, no inputs, like the size sheet.
- * Percentages are from entry and flip direction for shorts.
- */
 function PerpControls({
   p,
   order,
@@ -157,21 +150,21 @@ function PerpControls({
   const setTp = (pct: number) => onSetTriggers(pct === 0 ? 0 : triggerPrice(entry, isLong, "tp", pct), sl ?? 0);
   const setSl = (pct: number) => onSetTriggers(tp ?? 0, pct === 0 ? 0 : triggerPrice(entry, isLong, "sl", pct));
   return (
-    <div className="flex flex-col gap-1 pb-2">
+    <div className="flex flex-col gap-1 pt-1">
       <div className="flex gap-1">
-        <Chip selected={false} onPress={() => onDecrease(25)}>close 25%</Chip>
-        <Chip selected={false} onPress={() => onDecrease(50)}>close 50%</Chip>
+        <Chip selected={false} onPress={() => onDecrease(25)}>Close 25%</Chip>
+        <Chip selected={false} onPress={() => onDecrease(50)}>Close 50%</Chip>
       </div>
-      <p className="mt-1 text-label font-medium text-muted uppercase">take profit</p>
+      <p className="mt-1 text-[11px] font-semibold tracking-[0.04em] text-muted uppercase">Take Profit</p>
       <div className="flex gap-1">
-        <Chip selected={tpStep === 0} onPress={() => setTp(0)}>off</Chip>
+        <Chip selected={tpStep === 0} onPress={() => setTp(0)}>Off</Chip>
         {TP_STEPS.map((s) => (
           <Chip key={s} selected={tpStep === s} onPress={() => setTp(s)}>{`+${s}%`}</Chip>
         ))}
       </div>
-      <p className="mt-1 text-label font-medium text-muted uppercase">stop loss</p>
+      <p className="mt-1 text-[11px] font-semibold tracking-[0.04em] text-muted uppercase">Stop Loss</p>
       <div className="flex gap-1">
-        <Chip selected={slStep === 0} onPress={() => setSl(0)}>off</Chip>
+        <Chip selected={slStep === 0} onPress={() => setSl(0)}>Off</Chip>
         {SL_STEPS.map((s) => (
           <Chip key={s} selected={slStep === s} onPress={() => setSl(s)}>{`−${s}%`}</Chip>
         ))}
@@ -193,10 +186,8 @@ function Row({
 }: {
   p: PositionItem;
   price: PythPriceSnapshot | undefined;
-  /** The feed card for this market, when it is still listed. */
   card: FeedCard | undefined;
   order: TriggerOrder | undefined;
-  /** The upgraded program (partial close, TP/SL) is live. */
   upgraded: boolean;
   onClose: () => void;
   onClaim: () => void;
@@ -204,100 +195,127 @@ function Row({
   onSetTriggers: (tpUsd: number, slUsd: number) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const { publicKey } = useFlickWallet();
+  const toast = useToast();
   const isPerp = p.kind === "perp";
   const pnl = isPerp ? livePnlUsd(p, price) : null;
   const size =
     isPerp && p.leverage ? `$${(p.sizeUsd / p.leverage).toFixed(2)} · ${p.leverage}x` : `${p.sizeUsd.toFixed(2)} shares`;
-  const sideColor = p.side === "long" || p.side === "yes" ? "text-long border-long" : "text-short border-short";
-  const btn = "h-5 shrink-0 rounded-full border border-border px-2 text-body font-medium disabled:text-muted";
+  const isUp = p.side === "long" || p.side === "yes";
+  const sideBadge = isUp ? "bg-long/16 text-long" : "bg-short/16 text-short";
+  const btn = "h-[34px] shrink-0 rounded-full bg-fill px-1.75 text-[13px] font-semibold text-text disabled:text-muted";
+
+  const shareReceipt = async () => {
+    const prob = !isPerp ? (card?.kind === "prediction" ? card.probYes : p.market?.probYes ?? undefined) : undefined;
+    const url = buildShareUrl(window.location.origin, {
+      cardId: card?.id ?? (isPerp ? `perp:${p.title}` : p.pmAmmMarketPda ?? p.id),
+      title: isPerp ? `${p.title} perp` : p.title,
+      kind: isPerp ? "perp" : "prediction",
+      side: p.side,
+      price: isPerp && price ? usd(price.priceUsd) : undefined,
+      prob,
+      lev: isPerp ? p.leverage : undefined,
+      entry: isPerp && p.entryPriceUsd ? usd(p.entryPriceUsd) : undefined,
+      pnl: pnl !== null ? signedUsd(pnl) : undefined,
+      ref: publicKey?.toBase58(),
+    });
+    const text = isPerp
+      ? `${p.leverage ?? 1}x ${p.side} ${p.title}${p.entryPriceUsd ? ` at ${usd(p.entryPriceUsd)}` : ""}${pnl !== null ? ` (${signedUsd(pnl)})` : ""} on flick`
+      : `${p.side.toUpperCase()} on "${p.title}" on flick`;
+    try {
+      if (navigator.share) await navigator.share({ title: "flick call receipt", text, url });
+      else {
+        await navigator.clipboard.writeText(`${text} ${url}`);
+        toast.show({ tone: "neutral", text: "call receipt link copied", autoDismissMs: 2000 });
+      }
+    } catch {
+      // Dismissed.
+    }
+  };
 
   const triggers = [
-    order?.takeProfitUsd ? `tp ${usd(order.takeProfitUsd)}` : null,
-    order?.stopLossUsd ? `sl ${usd(order.stopLossUsd)}` : null,
+    order?.takeProfitUsd ? `TP ${usd(order.takeProfitUsd)}` : null,
+    order?.stopLossUsd ? `SL ${usd(order.stopLossUsd)}` : null,
   ].filter(Boolean);
+
   return (
     <li>
-    <div className="flex items-center gap-2 py-1.5">
-      <span
-        aria-hidden
-        className="flex size-5 shrink-0 items-center justify-center rounded-full text-label font-bold text-white uppercase"
-        style={{ background: (p.kind === "perp" && ASSET_COLORS[p.title]) || addressGradient(p.title), textShadow: "0 1px 2px rgb(0 0 0 / 0.35)" }}
-      >
-        {p.title.replace(/^will /i, "").slice(0, 1)}
-      </span>
-      <button
-        type="button"
-        className="min-w-0 flex-1 text-left"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <p className="truncate text-body font-semibold">{p.title}</p>
-        <div className="mt-0.5 flex items-center gap-1 text-body text-muted">
-          <span className={`inline-flex h-2.5 items-center rounded-full border px-1 text-label font-medium uppercase ${sideColor}`}>
-            {p.side}
-          </span>
-          <span>{size}</span>
-        </div>
-        {triggers.length > 0 && <p className="mt-0.5 text-body text-muted">{triggers.join(" · ")}</p>}
-      </button>
-      {isPerp && (
-        <span className={`text-body font-semibold ${pnl === null ? "text-muted" : pnl >= 0 ? "text-long" : "text-short"}`}>
-          {pnl === null ? "—" : <NumberFlow value={pnl} format={PNL_FORMAT} locales="en-US" />}
+      <div className="flex items-center gap-1.5 py-1.5">
+        <span
+          aria-hidden
+          className="flex size-[38px] shrink-0 items-center justify-center rounded-full text-[13px] font-bold text-white uppercase"
+          style={{
+            background: (p.kind === "perp" && ASSET_COLORS[p.title]) || addressGradient(p.title),
+            textShadow: "0 1px 2px rgb(0 0 0 / 0.3)",
+          }}
+        >
+          {p.title.replace(/^will /i, "").slice(0, 1)}
         </span>
-      )}
-      {isPerp ? (
-        <Pressable className={btn} disabled={!price || price.isPaused} onClick={onClose}>
-          close
-        </Pressable>
-      ) : p.canClaim ? (
-        <Pressable className={btn} onClick={onClaim}>
-          claim
-        </Pressable>
-      ) : (
-        <span className="shrink-0 px-2 text-body text-muted">
-          {p.resolved ? "lost" : p.market && p.market.endTs * 1000 <= Date.now() ? "resolving" : "open"}
-        </span>
-      )}
-    </div>
-    {open && (
-      <div className="pb-2">
-        <Details
-          rows={
-            isPerp ? perpRows(p, price, card) : predictionRows(p, card?.kind === "prediction" ? card : undefined)
-          }
-        />
-        {isPerp && upgraded && (
-          <div className="mt-2">
-            <PerpControls p={p} order={order} onDecrease={onDecrease} onSetTriggers={onSetTriggers} />
+        <button
+          type="button"
+          className="min-w-0 flex-1 text-left"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+        >
+          <p className="truncate text-[15px] font-semibold text-text">{p.title}</p>
+          <div className="mt-0.25 flex items-center gap-1 text-[12px] font-medium text-muted">
+            <span className={`inline-flex items-center rounded-full px-1 py-[1px] text-[11px] font-semibold uppercase ${sideBadge}`}>
+              {p.side}
+            </span>
+            <span className="tabular-nums">{size}</span>
+            <ChevronDown
+              size={13}
+              strokeWidth={2}
+              className={`text-muted transition-transform ${open ? "rotate-180" : ""}`}
+              aria-hidden
+            />
           </div>
+          {triggers.length > 0 && <p className="mt-0.25 text-[12px] text-muted tabular-nums">{triggers.join(" · ")}</p>}
+        </button>
+        {isPerp && (
+          <span className={`text-[14px] font-semibold tabular-nums ${pnl === null ? "text-muted" : pnl >= 0 ? "text-long" : "text-short"}`}>
+            {pnl === null ? "—" : <NumberFlow value={pnl} format={PNL_FORMAT} locales="en-US" />}
+          </span>
+        )}
+        {isPerp ? (
+          <Pressable className={btn} disabled={!price || price.isPaused} onClick={onClose}>
+            Close
+          </Pressable>
+        ) : p.canClaim ? (
+          <Pressable className="h-[34px] shrink-0 rounded-full bg-long px-1.75 text-[13px] font-semibold text-white" onClick={onClaim}>
+            Claim
+          </Pressable>
+        ) : (
+          <span className="shrink-0 rounded-full bg-fill px-1.25 py-0.5 text-[12px] font-medium text-muted">
+            {p.resolved ? "Lost" : p.market && p.market.endTs * 1000 <= Date.now() ? "Resolving" : "Open"}
+          </span>
         )}
       </div>
-    )}
+
+      {open && (
+        <div className="flex flex-col gap-1.5 pb-2">
+          <Details rows={isPerp ? perpRows(p, price, card) : predictionRows(p, card?.kind === "prediction" ? card : undefined)} />
+          {isPerp && upgraded && <PerpControls p={p} order={order} onDecrease={onDecrease} onSetTriggers={onSetTriggers} />}
+          <Pressable
+            className="flex h-[38px] w-full items-center justify-center gap-1 rounded-full bg-fill text-[13px] font-semibold text-text"
+            onClick={() => void shareReceipt()}
+          >
+            <Share size={14} strokeWidth={2} />
+            Share Call Receipt
+          </Pressable>
+        </div>
+      )}
     </li>
   );
 }
 
-function SubHeader({ title, onBack, backLabel = "back to positions" }: { title: string; onBack: () => void; backLabel?: string }) {
-  return (
-    <div className="flex h-5 shrink-0 items-center gap-1 px-1">
-      <Pressable aria-label={backLabel} className="flex size-5 items-center justify-center" onClick={onBack}>
-        <ChevronLeft {...ICON} />
-      </Pressable>
-      <p className="text-body font-semibold">{title}</p>
-    </div>
-  );
-}
-
 /**
- * Positions sheet (docs/ui.md d): one list of on-chain positions. Tapping a row opens its
- * numbers (entry, live price, liquidation, collateral, PnL, funding; or shares, value, the
- * resolution rule) and, for perps on the upgraded program, partial close and TP/SL. Perp PnL
- * recomputes from the live price every tick; close is disabled while that market's price is
- * paused because the program would reject it. A bar fixed at the bottom shows the USDC balance
- * (tap for the wallet) on the left and settings on the right; both open inside the sheet.
+ * Apple Portfolio / Wallet / Settings hub sheet with standardized SheetHeader, live Portfolio
+ * Summary card, iOS inset grouped rows, and clean bottom utility bar.
  */
 export function PositionsSheet({
   open,
+  initialView = "positions",
   onClose,
   progress,
   positions,
@@ -313,18 +331,18 @@ export function PositionsSheet({
   prefs,
   onPrefs,
   onReplayTutorial,
+  onOpenLeaderboard,
 }: {
   open: boolean;
+  initialView?: View;
   onClose: () => void;
   progress: MotionValue<number>;
   positions: readonly PositionItem[];
   loaded: boolean;
   prices: Partial<Record<MarketSymbol, PythPriceSnapshot>>;
-  /** Feed cards, for market terms behind each row. */
   cards: readonly FeedCard[];
   onClosePosition: (p: OpenPositionItem) => void;
   onClaim: (p: OpenPositionItem) => void;
-  /** TP/SL orders by perp market id. */
   orders: Partial<Record<number, TriggerOrder>>;
   upgraded: boolean;
   onDecrease: (p: OpenPositionItem, pct: number) => void;
@@ -332,37 +350,47 @@ export function PositionsSheet({
   prefs: TradePrefs;
   onPrefs: (next: TradePrefs) => void;
   onReplayTutorial: () => void;
+  onOpenLeaderboard: () => void;
 }) {
   const balances = useBalances();
-  const [view, setView] = useState<View>("positions");
-  // Every open of settings starts at its grouped list.
+  const [view, setView] = useState<View>(initialView);
   const [settingsPage, setSettingsPage] = useState<SettingsPage>("root");
+
   useEffect(() => {
     if (view !== "settings") setSettingsPage("root");
   }, [view]);
-  // Every open starts on the list.
+
   useEffect(() => {
-    if (open) setView("positions");
-  }, [open]);
+    if (open) setView(initialView);
+  }, [open, initialView]);
 
   const cardFor = (p: OpenPositionItem) =>
     cards.find((c) => (p.kind === "perp" ? c.kind === "perp" && c.marketId === p.marketId : c.kind === "prediction" && c.marketPda === p.pmAmmMarketPda));
+
+  const inPositions = positionsValueUsd(positions, prices, cards);
+  const perpPnlTotal = positions.reduce((sum, p) => {
+    if (p.kind !== "perp") return sum;
+    const pnl = livePnlUsd(p, isMarketSymbol(p.title) ? prices[p.title] : undefined);
+    return sum + (pnl ?? 0);
+  }, 0);
+  const hasPerps = positions.some((p) => p.kind === "perp");
 
   return (
     <Sheet open={open} onClose={onClose} heightFraction={HEIGHT_FRACTION} progress={progress} label={view}>
       {view === "wallet" ? (
         <>
-          <SubHeader title="wallet" onBack={() => setView("positions")} />
+          <SheetHeader title="Wallet" onBack={() => setView("positions")} backLabel="back to positions" onClose={onClose} />
           <ScrollArea className="flex-1 px-2">
             <WalletView positions={positions} prices={prices} cards={cards} active={open && view === "wallet"} />
           </ScrollArea>
         </>
       ) : view === "settings" ? (
         <>
-          <SubHeader
+          <SheetHeader
             title={settingsTitle(settingsPage)}
             backLabel={settingsPage === "root" ? "back to positions" : "back to settings"}
             onBack={() => (settingsPage === "root" ? setView("positions") : setSettingsPage("root"))}
+            onClose={onClose}
           />
           <ScrollArea className="flex-1 px-2">
             <SettingsView
@@ -379,53 +407,111 @@ export function PositionsSheet({
             />
           </ScrollArea>
         </>
-      ) : loaded && positions.length === 0 ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 px-2 pb-6">
-          <p className="text-body text-muted">no positions. go flick something.</p>
-          <Pressable className="h-6 rounded-full bg-accent px-4 text-body font-semibold text-on-accent" onClick={onClose}>
-            back to feed
-          </Pressable>
-        </div>
       ) : (
-        <ScrollArea className="flex-1 px-2 pb-2">
-          <ul>
-            {positions.map((p) => (
-              <Row
-                key={p.id}
-                p={p}
-                price={isMarketSymbol(p.title) ? prices[p.title] : undefined}
-                card={cardFor(p)}
-                order={p.marketId === undefined ? undefined : orders[p.marketId]}
-                upgraded={upgraded}
-                onClose={() => onClosePosition(p)}
-                onClaim={() => onClaim(p)}
-                onDecrease={(pct) => onDecrease(p, pct)}
-                onSetTriggers={(tp, sl) => onSetTriggers(p, tp, sl)}
-              />
-            ))}
-          </ul>
-        </ScrollArea>
+        <>
+          <SheetHeader
+            title="Positions"
+            subtitle={loaded ? `${positions.length} active on Solana devnet` : undefined}
+            onClose={onClose}
+          />
+          {loaded && positions.length === 0 ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-2 px-3 pb-4 text-center">
+              <div className="inset-group flex w-full flex-col items-center gap-1.5 px-3 py-4">
+                <p className="text-[16px] font-semibold text-text">No open positions yet</p>
+                <p className="text-[14px] text-muted">Swipe right for Long / Yes, left for Short / No, or tap the dock buttons below any card.</p>
+                <Pressable
+                  className="mt-1 h-[44px] rounded-full bg-accent px-3 text-[14px] font-semibold text-on-accent"
+                  onClick={onClose}
+                >
+                  Back to Feed
+                </Pressable>
+              </div>
+            </div>
+          ) : (
+            <ScrollArea className="flex-1 px-2 pb-2">
+              <div className="flex flex-col gap-2">
+                {/* Apple Stocks Portfolio Summary Card */}
+                <div className="inset-group flex items-center justify-between gap-2 px-2 py-1.75">
+                  <div>
+                    <p className="text-[11px] font-semibold tracking-[0.04em] text-muted uppercase">Portfolio Value</p>
+                    <p className="mt-0.25 text-[24px] leading-[28px] font-bold tracking-[-0.025em] text-text tabular-nums">
+                      {balances.loaded ? usd(balances.usdc + inPositions) : "—"}
+                    </p>
+                  </div>
+                  <div className="text-right tabular-nums">
+                    {hasPerps ? (
+                      <>
+                        <p className="text-[11px] font-semibold tracking-[0.04em] text-muted uppercase">Open PnL</p>
+                        <p className={`mt-0.25 text-[15px] font-bold ${perpPnlTotal >= 0 ? "text-long" : "text-short"}`}>
+                          {signedUsd(perpPnlTotal)}
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <p className="text-[11px] font-semibold tracking-[0.04em] text-muted uppercase">In Positions</p>
+                        <p className="mt-0.25 text-[15px] font-bold text-text">{usd(inPositions)}</p>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {/* Inset Grouped Position Rows */}
+                <ul className="inset-group divide-y divide-border px-2">
+                  {positions.map((p) => (
+                    <Row
+                      key={p.id}
+                      p={p}
+                      price={isMarketSymbol(p.title) ? prices[p.title] : undefined}
+                      card={cardFor(p)}
+                      order={p.marketId === undefined ? undefined : orders[p.marketId]}
+                      upgraded={upgraded}
+                      onClose={() => onClosePosition(p)}
+                      onClaim={() => onClaim(p)}
+                      onDecrease={(pct) => onDecrease(p, pct)}
+                      onSetTriggers={(tp, sl) => onSetTriggers(p, tp, sl)}
+                    />
+                  ))}
+                </ul>
+              </div>
+            </ScrollArea>
+          )}
+        </>
       )}
-      <div className="pb-safe flex h-7 shrink-0 items-center justify-between border-t border-border px-2">
+
+      {/* Clean Bottom Utility Bar */}
+      <div className="pb-safe flex min-h-[60px] shrink-0 items-center justify-between border-t border-border px-2 py-1">
         <Pressable
           aria-label="wallet"
           aria-pressed={view === "wallet"}
-          className="-ml-1 flex h-5 items-center gap-1 rounded-full px-1 text-body font-semibold tabular-nums"
+          className={`flex h-[38px] items-center gap-1 rounded-full px-1.5 text-[14px] font-semibold tabular-nums ${
+            view === "wallet" ? "bg-text text-bg" : "bg-fill text-text"
+          }`}
           onClick={() => setView(view === "wallet" ? "positions" : "wallet")}
         >
           <Wallet {...ICON} />
-          {balances.loaded
-            ? balances.usdc.toLocaleString("en-US", { style: "currency", currency: "USD" })
-            : "—"}
+          {balances.loaded ? balances.usdc.toLocaleString("en-US", { style: "currency", currency: "USD" }) : "—"}
         </Pressable>
-        <Pressable
-          aria-label="settings"
-          aria-pressed={view === "settings"}
-          className="-mr-1 flex size-5 items-center justify-center"
-          onClick={() => setView(view === "settings" ? "positions" : "settings")}
-        >
-          <SettingsIcon {...ICON} />
-        </Pressable>
+
+        <div className="flex items-center gap-1">
+          <Pressable
+            aria-label="settings"
+            aria-pressed={view === "settings"}
+            className={`flex size-[38px] items-center justify-center rounded-full ${
+              view === "settings" ? "bg-text text-bg" : "bg-fill text-text"
+            }`}
+            onClick={() => setView(view === "settings" ? "positions" : "settings")}
+          >
+            <SettingsIcon {...ICON} />
+          </Pressable>
+          <Pressable
+            aria-label="leaderboard"
+            className="flex h-[38px] items-center gap-0.75 rounded-full bg-fill px-1.5 text-[13px] font-semibold text-text"
+            onClick={onOpenLeaderboard}
+          >
+            <Trophy {...ICON} />
+            <span>Leaders</span>
+          </Pressable>
+        </div>
       </div>
     </Sheet>
   );

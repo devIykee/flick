@@ -28,6 +28,7 @@ import {
 } from "@/lib/flick";
 import { quoteMinOutputMicro } from "@/lib/prediction-quote";
 import { sendAndConfirm } from "@/lib/send-tx";
+import { crowdContrastLabel } from "@/lib/social";
 import { tradeCopy } from "@/lib/trade-copy";
 
 const CONFIRMED_MS = 3000;
@@ -168,6 +169,8 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
   const trade = useCallback(
     (card: FeedCard, direction: Exclude<SwipeDirection, "up">, sizeUsd: number, leverage: number) => {
       const copy = tradeCopy(card, direction, sizeUsd, leverage);
+      const contrast = crowdContrastLabel(direction, card.kind, card.sentimentPct);
+      const done = contrast ? `${copy.done} · ${contrast}` : copy.done;
       const exec =
         card.kind === "perp"
           ? async () => {
@@ -194,7 +197,7 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
                 minOutputMicro,
               });
             };
-      void run({ ...copy, failed: "trade failed. tap to retry.", exec });
+      void run({ ...copy, done, failed: "trade failed. tap to retry.", exec });
     },
     [run, wallet, slippageBps]
   );

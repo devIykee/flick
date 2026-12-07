@@ -3,11 +3,11 @@
  * list the settings view shows, with the colours for each swatch and the browser chrome.
  */
 export const THEMES = {
-  night: { label: "night", bg: "#0a0a0b", surface: "#141416", accent: "#a2bffe", text: "#f5f5f5" },
-  sky: { label: "sky", bg: "#a8d4f8", surface: "#ffffff", accent: "#ff6fae", text: "#1b2a4a" },
-  butter: { label: "butter", bg: "#ffefb0", surface: "#fffaea", accent: "#ff8a3d", text: "#2b2210" },
-  paper: { label: "paper", bg: "#f2f2ef", surface: "#ffffff", accent: "#1f5eff", text: "#111113" },
-  matcha: { label: "matcha", bg: "#0e1712", surface: "#16231b", accent: "#f6e27f", text: "#eef5ef" },
+  night: { label: "night", bg: "#000000", surface: "#141416", accent: "#8fb5ff", text: "#f5f5f7" },
+  sky: { label: "sky", bg: "#dbeeff", surface: "#ffffff", accent: "#007aff", text: "#15223b" },
+  butter: { label: "butter", bg: "#fff3c4", surface: "#fffdf5", accent: "#e56a1c", text: "#241c0d" },
+  paper: { label: "paper", bg: "#f2f2f7", surface: "#ffffff", accent: "#007aff", text: "#111113" },
+  matcha: { label: "matcha", bg: "#08110c", surface: "#121f17", accent: "#f6e27f", text: "#eef5ef" },
 } as const;
 
 export type ThemeName = keyof typeof THEMES;

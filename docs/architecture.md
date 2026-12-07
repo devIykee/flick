@@ -21,17 +21,18 @@ flowchart TB
   subgraph API["apps/web/src/app/api (force-dynamic, no-store)"]
     FAUCET["/api/faucet\n(0.05 SOL + $500 mock USDC, rate-limited)"]
     FEED["/api/feed\n(inventory, on-chain stats, 24h history, fixtures)"]
+    SOCIAL["/api/market, /api/trader,\n/api/leaderboard, /api/og"]
     PUSH["/api/push-prices\n(keeps on-chain Pyth fresh)"]
     KEEPER["/api/keeper (every 5 min)\n(TP/SL, resolutions, new markets)"]
     ADMIN["/admin + /api/admin/*"]
-    SPOT["/api/spot, /api/phoenix"]
+    SPOT["/api/spot, /api/phoenix,\n/api/candles, /api/history"]
   end
 
   subgraph External["Off-chain data"]
     HERMES["Pyth Hermes"]
     SPORTS["TheSportsDB"]
-    WORLD["World API (key)"]
-    PHX["Phoenix API"]
+    WORLD["World / Polymarket / Panta"]
+    PHX["Phoenix / Coinbase"]
   end
 
   subgraph RPC["Helius Devnet RPC"]
@@ -42,6 +43,7 @@ flowchart TB
     PERP["flick_perps (Dx3TxS...He4Rn)\n(Shared Pool, Conf-Band, OI Cap, Ackerer Funding)"]
     PMAMM["$PREDICT pm-AMM\nGV1FMG...N16y"]
     RESOLVER["flick_resolver (8Vy8Rb...9UzDj)\n(Trustless 0-byte PDA Pyth CPI Resolver)"]
+    MEMO["SPL Memo v2 (MemoSq...fcHr)\n(100% On-Chain Skin-in-the-Game Takes)"]
     PYTH_OC["Pyth Push Oracle Canonical PDAs\nrec5EK...5LtFJ / pythWS...iRsT"]
   end
 
@@ -49,11 +51,13 @@ flowchart TB
   UI --> EW
   UI --> FAUCET
   UI --> FEED
+  UI --> SOCIAL
   UI --> PUSH
   UI --> SPOT
   FEED --> HERMES
   FEED --> SPORTS
   FEED --> WORLD
+  SOCIAL --> SOL
   SPOT --> HERMES
   SPOT --> PHX
   PUSH --> HERMES
@@ -69,6 +73,7 @@ flowchart TB
   SOL --> PERP
   SOL --> PMAMM
   SOL --> RESOLVER
+  SOL --> MEMO
   PERP -.canonical shard-0 PDA.-> PYTH_OC
   RESOLVER -.canonical shard-0 PDA.-> PYTH_OC
   RESOLVER -.CPI init & resolve_market.-> PMAMM
@@ -102,12 +107,17 @@ flowchart TB
 - **Creator fee accounts** (`ensureCreatorFeeAccounts` in `lib/keeper-jobs.ts`): pm-AMM's `swap` pays half its fee to `creator_usdc`, the USDC token account of the market's authority. For `flick_resolver` markets that authority is a keyless PDA whose token account nobody had created, so every buy failed with `AccountNotInitialized` (3012). The keeper now creates the missing accounts (idempotent, permissionless, about 0.002 SOL each, at most 15 per round). The 4 live markets were fixed on 2026-12-07 and a $5 YES buy then confirmed on devnet.
 - **Transactions and balances** (`lib/send-tx.ts`, `components/balance-provider.tsx`): `sendAndConfirm` retries the blockhash read and the send on 429, then polls signature status with backoff (0.5 → 2 s) for 45 s, ignoring failed reads; it never treats an RPC error as a failed trade. `BalanceProvider` reads SOL and USDC in one `getMultipleAccountsInfo` every 15 s and after each trade, and keeps the last good values on an RPC error. Before this, one rate-limited read set the balance to $0 and a slow confirmation was reported as a failed close.
 - **Fresh price before a perp transaction** (`ensureFreshPrice` in `hooks/use-trader.ts`): open, close, partial close and TP/SL first check the on-chain Pyth age; above 20 s they call `/api/push-prices` and wait up to 8 s, so the program does not reject the trade as stale. Program errors map to plain toasts (`failureReason`: stale price, confidence, OI cap, paused, pool liquidity, unhealthy remainder, stale trigger).
-- **Market view** (`components/market-sheet.tsx`, `components/candle-chart.tsx`, `app/api/candles/route.ts`, `app/api/market/route.ts`, `lib/market-activity.ts`): tapping a perp card's chart (a tap under 8 px and 350 ms; anything longer stays a swipe) opens a 92% sheet laid out like a trading app. At the top are the ticker, max leverage, live Pyth price with the 24h change, total open interest and share. The chart shows the last 80 candles (5m / 15m / 1h / 6h / 1d) or a close line, with a price axis and gridlines, UTC time labels, a live-price tag and a touch readout of OHLC. Below that are three tabs:
-  - **holders:** every open `Position` on the market, from `getProgramAccounts` filtered by the account discriminator and market, with live PnL and a "you" marker.
+- **Market view** (`components/market-sheet.tsx`, `components/candle-chart.tsx`, `app/api/candles/route.ts`, `app/api/market/route.ts`, `lib/market-activity.ts`): tapping a perp card's chart (a tap under 8 px and 350 ms; anything longer stays a swipe) opens a 92% sheet laid out like a trading app. At the top are the ticker, max leverage, live Pyth price with the 24h change, total open interest and share. The chart shows the last 80 candles (5m / 15m / 1h / 6h / 1d) or a close line, with a price axis and gridlines, UTC time labels, a live-price tag and a touch readout of OHLC.  Below that are four tabs:
+  - **holders:** every open `Position` on the market, from `getProgramAccounts` filtered by the account discriminator and market, with live PnL, a "you" marker, and a private `following` pill; tapping any wallet opens `TraderSheet`.
   - **feed:** the market's last 20 transactions, named from the program's `Instruction:` logs, with side, leverage and size decoded from `open_position` data.
+  - **takes:** 100% on-chain skin-in-the-game takes written via Solana SPL Memo v2 (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`) referencing the market key, decoded alongside trades in `lib/market-activity.ts` (zero external DB), gated to active holders, and stamped with live verified position status plus one-tap **Mirror / Fade**.
   - **about:** Pyth price and age, funding, OI, cap, fees, leverage, how it settles, and Phoenix's mark price with a link.
 
-  Short and long at the default size stay pinned at the bottom. `GET /api/market?id=0|1|2` serves holders and trades with a shared 10 s cache. Each transaction is decoded once and cached by signature, and at most 8 new ones are read per call, one at a time, because the public RPC rate-limits batch reads. `/api/candles` serves Coinbase public candles for SOL / BTC / ETH (15 s cache); trades still execute at the Pyth price, and the sheet says so. When Hermes history is unavailable, `/api/feed` uses Coinbase hourly candles for the card sparklines and 24h change.
+  Short and long at the default size stay pinned at the bottom. `GET /api/market?id=0|1|2` and `GET /api/market?pm=<pda>` serve holders, trades, and takes with a shared 10 s cache. Each transaction is decoded once and cached by signature, and at most 8 new ones are read per call, one at a time, because the public RPC rate-limits batch reads. `/api/candles` serves Coinbase public candles for SOL / BTC / ETH (15 s cache); trades still execute at the Pyth price, and the sheet says so. When Hermes history is unavailable, `/api/feed` uses Coinbase hourly candles for the card sparklines and 24h change.
+- **Social APIs & Call Receipts** (`lib/social.ts`, `app/api/trader/route.ts`, `app/api/leaderboard/route.ts`, `app/api/og/route.tsx`, `components/trader-sheet.tsx`, `components/leaderboard-sheet.tsx`):
+  - **`GET /api/trader?wallet=<pubkey>`** (20 s cache + inflight dedup): aggregates a wallet's open perps (winners & losers, average leverage, open ROI) and live/settled predictions with Bayesian-shrunk Brier score (`m = 3`) for `TraderSheet`.
+  - **`GET /api/leaderboard`** (45 s cache + inflight dedup): ranks Forecasters by Bayesian-shrunk Brier score and Perp Traders by leverage-adjusted open ROI (`LeaderboardSheet`, opened from the Trophy button in `PositionsSheet`).
+  - **`GET /api/og`** (Edge `ImageResponse`, `1200×630` PNG): renders dynamic Call Receipt social cards for deep links (`/?card=<id>&title=...&side=...&ref=...`) wired via `generateMetadata` in `app/page.tsx`; `CardStack` pins `?card=` to slot 0 on initial load.
 - **Phoenix** (`app/api/phoenix/route.ts`, `hooks/use-phoenix.ts`): mainnet mark price for SOL / BTC / ETH from `perp-api.phoenix.trade`, 3 s server cache, polled every 5 s.
 - **Themes** (`lib/themes.ts`, `app/globals.css`): `data-theme` on `<html>` overrides the colour variables; `THEME_BOOT_SCRIPT` in `<head>` applies the saved theme (`flick_settings_v1.theme`) before paint.
 - **Passkey wallet** (`lib/passkey.ts`, `hooks/use-passkey.ts`, `lib/wallet-sweep.ts`): WebAuthn PRF output → HKDF-SHA-256 → Ed25519 seed. Adopting a wallet writes it where `WalletProvider` reads (`flick_devnet_wallet_v1`) plus `flick_passkey_v1`, then reloads. Securing sweeps USDC and SOL from the old wallet first.

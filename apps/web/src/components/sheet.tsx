@@ -1,6 +1,7 @@
 "use client";
 
 import { animate, motion, useMotionValue, useMotionValueEvent, useTransform, type MotionValue } from "framer-motion";
+import { ChevronLeft, X } from "lucide-react";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
 import {
@@ -13,13 +14,61 @@ import {
 } from "@/lib/physics";
 import { VelocityTracker } from "@/lib/velocity-tracker";
 
+import { Pressable } from "./pressable";
+
 /**
- * iOS-style bottom sheet. Drag down to dismiss (decided by projected resting offset, so a quick
- * flick closes it), rubberband when dragged up past fully open, tap the dim to dismiss. Opens and
- * closes on a bounce-free spring that starts from the release velocity.
- *
- * `progress` (0 closed .. 1 open) is written every frame so the feed behind can scale and dim
- * without re-rendering.
+ * Standard iOS sheet header bar: optional back chevron, crisp title/subtitle, optional trailing
+ * action, and a circular frosted close (`×`) button so dismissal is always unmistakable.
+ */
+export function SheetHeader({
+  title,
+  subtitle,
+  onBack,
+  backLabel = "back",
+  onClose,
+  trailing,
+}: {
+  title: string;
+  subtitle?: string;
+  onBack?: () => void;
+  backLabel?: string;
+  onClose: () => void;
+  trailing?: ReactNode;
+}) {
+  return (
+    <div className="flex shrink-0 items-center justify-between gap-1 px-2 pt-0.5 pb-1.5">
+      <div className="flex min-w-0 items-center gap-1">
+        {onBack && (
+          <Pressable
+            aria-label={backLabel}
+            className="flex size-[32px] shrink-0 items-center justify-center rounded-full bg-fill text-text"
+            onClick={onBack}
+          >
+            <ChevronLeft size={18} strokeWidth={2} />
+          </Pressable>
+        )}
+        <div className="min-w-0">
+          <h2 className="truncate text-[18px] leading-[22px] font-semibold tracking-[-0.02em] text-text">{title}</h2>
+          {subtitle && <p className="truncate text-label text-muted">{subtitle}</p>}
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-1">
+        {trailing}
+        <Pressable
+          aria-label="close"
+          className="flex size-[32px] items-center justify-center rounded-full bg-fill text-muted"
+          onClick={onClose}
+        >
+          <X size={16} strokeWidth={2.2} />
+        </Pressable>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Apple iOS bottom sheet with 34px concentric top radius, specular top highlight, velocity-projected
+ * swipe-down dismiss, rubberband overdrag, and live `progress` feed-scaling.
  */
 export function Sheet({
   open,
@@ -31,7 +80,7 @@ export function Sheet({
 }: {
   open: boolean;
   onClose: () => void;
-  /** Share of the screen height, e.g. 0.4. */
+  /** Share of the screen height, e.g. 0.72. */
   heightFraction: number;
   progress: MotionValue<number>;
   /** Accessible name. */
@@ -41,12 +90,10 @@ export function Sheet({
   const [mounted, setMounted] = useState(open);
   const panel = useRef<HTMLDivElement>(null);
   const y = useMotionValue(typeof window === "undefined" ? 1000 : window.innerHeight);
-  const scrim = useTransform(progress, (p) => p * SHEET_SCRIM_OPACITY);
+  const scrim = useTransform(progress, (p) => p * Math.min(0.55, SHEET_SCRIM_OPACITY + 0.12));
   const releaseVelocity = useRef(0);
   const press = useRef<{ id: number; startY: number; originY: number; dragging: boolean } | null>(null);
   const tracker = useRef(new VelocityTracker());
-  // A long press opens the sheet under a finger that is still down; its release lands on the
-  // scrim as a click. Only a press that also started on the scrim dismisses.
   const pressOnScrim = useRef(false);
 
   const height = () => panel.current?.offsetHeight ?? window.innerHeight * heightFraction;
@@ -68,7 +115,6 @@ export function Sheet({
     const controls = animate(y, height(), { ...SPRING.sheet, velocity });
     void controls.then(() => setMounted(false));
     return () => controls.stop();
-    // `height()` reads the DOM when the animation starts, so it is not a dependency.
   }, [open, mounted, y]);
 
   useEffect(() => {
@@ -108,7 +154,6 @@ export function Sheet({
     if (!p || p.id !== e.pointerId) return;
     press.current = null;
     if (!p.dragging) {
-      // A press that never moved: if it stopped a running spring, let it finish.
       if (y.get() !== 0) void animate(y, 0, SPRING.sheet);
       return;
     }
@@ -125,7 +170,6 @@ export function Sheet({
     <>
       <motion.div
         className="fixed inset-0 z-30 bg-scrim"
-        // While closing, the sheet must not block the feed: input is never locked by an animation.
         style={{ opacity: scrim, pointerEvents: open ? "auto" : "none" }}
         onPointerDown={() => {
           pressOnScrim.current = true;
@@ -141,7 +185,7 @@ export function Sheet({
         role="dialog"
         aria-modal
         aria-label={label}
-        className="material no-callout pb-safe px-safe fixed inset-x-0 bottom-0 z-40 mx-auto flex max-w-feed touch-none flex-col rounded-t-sheet"
+        className="material no-callout pb-safe px-safe fixed inset-x-0 bottom-0 z-40 mx-auto flex max-w-feed touch-none flex-col rounded-t-sheet border-t border-border"
         style={{
           y,
           height: `calc(${heightFraction * 100}dvh + env(safe-area-inset-bottom))`,
@@ -152,10 +196,9 @@ export function Sheet({
         onPointerUp={onPointerEnd}
         onPointerCancel={onPointerEnd}
       >
-        {/* Material below the panel so rubberbanding upward never reveals a gap at the bottom. */}
         <div className="material pointer-events-none absolute inset-x-0 top-full h-[50dvh]" aria-hidden />
-        <div className="flex h-3 shrink-0 items-center justify-center">
-          <div className="h-[5px] w-[36px] rounded-grabber bg-grabber" />
+        <div className="flex h-[22px] shrink-0 items-center justify-center">
+          <div className="h-[5px] w-[38px] rounded-grabber bg-grabber" />
         </div>
         {children}
       </motion.div>

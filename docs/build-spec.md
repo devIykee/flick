@@ -30,14 +30,19 @@ For pixel/motion/iOS rules, follow [`docs/ui.md`](ui.md) verbatim.
 
 ### Routes
 
-- `/` — the app: onboarding (first visit), feed, size sheet, positions sheet (with the wallet and settings views inside it). See `docs/ui.md`, including its Additions section.
+- `/` — the app: Apple Welcome onboarding (first visit), feed with Liquid Glass top bar (Balance → Wallet, Trophy → Leaderboard, Positions count) and unified thumb-zone Action Dock (`Short · Skip · Long` / `No · Skip · Yes`), plus sheets (`SizeSheet`, `PositionsSheet`, `MarketSheet`, `PredictionSheet`, `TraderSheet`, `LeaderboardSheet`). Supports deep-linked Call Receipts (`/?card=<id>&title=...&side=...&ref=...`) with dynamic OpenGraph metadata. See `docs/ui.md`.
 - `/admin` — operator panel (not linked from the app, `noindex`), locked by `ADMIN_SECRET`.
-- `/api/feed` (`GET`) — `{ cards: FeedCard[], predictionMarkets: string[], updatedAt }` (`apps/web/src/lib/feed-types.ts`). Perp cards carry 24h history and on-chain `stats` (fees, OI, cap, funding, pool); prediction cards carry `probYes`, strike, liquidity and holders, and sports cards an `event` (fixture, badges, highlights, TV, World odds). Live perp prices are not in the feed: the client reads Pyth on-chain every second. `predictionMarkets` lists every Flick pm-AMM market so the client reads holdings without scanning the shared program. The client refreshes it every minute.
+- `/api/feed` (`GET`) — `{ cards: FeedCard[], predictionMarkets: string[], updatedAt }` (`apps/web/src/lib/feed-types.ts`). Perp cards carry 24h history and on-chain `stats` (fees, OI, cap, funding, pool); prediction cards carry `probYes`, strike, liquidity and holders, sports cards an `event`, and mirrored cards `external` + cross-venue `venues`/`gap`. Live perp prices are read on-chain by the client every second.
+- `/api/market` (`GET`, `?id=0|1|2` or `?pm=<pda>`) — live on-chain holders with PnL, decoded recent trades, and 100% on-chain SPL Memo takes (`MarketTake[]`) with 10 s cache + in-flight deduplication.
+- `/api/trader` (`GET`, `?wallet=<pubkey>`) — in-app trader open book (all open perps & predictions, winners and losers), open ROI, average leverage, and Bayesian-shrunk Brier score (`m = 3`), 20 s bounded cache + in-flight dedup.
+- `/api/leaderboard` (`GET`) — skill-first Forecasters (Bayesian-shrunk Brier) and Perp Traders (leverage-adjusted open ROI), 45 s cache + in-flight dedup.
+- `/api/og` (`GET`) — Edge `ImageResponse` rendering dynamic `1200×630` Call Receipt PNG cards for shared deep links.
+- `/api/candles` (`GET`), `/api/history` (`GET`) — Coinbase spot candles (7 assets, 5m–1d) and Polymarket CLOB YES-price history.
 - `/api/spot` (`GET`) — latest Hermes price for the seven listed assets (2 s cache).
 - `/api/phoenix` (`GET`) — Phoenix mainnet mark price for SOL / BTC / ETH (3 s cache).
 - `/api/push-prices` (`POST`, no auth) — refreshes the on-chain Pyth accounts when stale; no-op when fresh, rate-limited otherwise.
 - `/api/faucet` (`POST`, body `{ wallet }`) — 0.05 devnet SOL + $500 mock USDC for a new wallet.
-- `/api/keeper` (`GET`, `Authorization: Bearer $CRON_SECRET`) — executes crossed TP/SL orders (refreshing stale Pyth first), resolves expired Pyth markets (max 5 per run) and finished sports markets, then creates at most one rolling or sports market. Called every 5 minutes by `.github/workflows/keeper.yml`.
+- `/api/keeper` (`GET`, `Authorization: Bearer $CRON_SECRET`) — executes crossed TP/SL orders (refreshing stale Pyth first), resolves expired Pyth markets (max 5 per run), finished sports markets, and mirrored markets, then creates new markets and ensures creator fee accounts. Called every 5 minutes by `.github/workflows/keeper.yml`.
 - `/api/admin/status` (`GET`), `/api/admin/action` (`POST`) — `Authorization: Bearer $ADMIN_SECRET`; see `docs/architecture.md`.
 
 ### Trade Execution Helpers (`apps/web/src/lib/flick.ts` + `useFlickWallet()`)
@@ -54,7 +59,7 @@ For pixel/motion/iOS rules, follow [`docs/ui.md`](ui.md) verbatim.
 
 ### Trading Hook (`apps/web/src/hooks/use-trader.ts`)
 
-Every action shows pending / confirmed (explorer link, 3s) / failed (tap to retry) toasts; a funds error shows the out-of-funds toast instead.
+Every action shows floating Dynamic Island-style glass pill toasts: pending (spinner) / confirmed (green check, post-swipe crowd contrast label, `view tx` pill, 3s) / failed (red alert, tap to retry); a funds error shows the out-of-funds toast instead.
 
 - `trade(card, "left" | "right", sizeUsd, leverage)` — perp via `executePerpSwipe`; prediction via `quoteMinOutputMicro` (accrued-curve quote less the user's slippage setting, default 1%) then `executePredictionSwipe`. Every transaction gets the user's priority fee (settings → transaction speed).
 - `close(position)` / `claim(position)` — via `closePerpPosition` / `claimPredictionWinnings`.
@@ -62,10 +67,11 @@ Every action shows pending / confirmed (explorer link, 3s) / failed (tap to retr
 - `setTriggers(position, takeProfitUsd, stopLossUsd)` — `buildSetTriggersIx`, or `buildCancelTriggersIx` when both are 0 (upgraded program).
 - `executeTrigger(marketId, symbol, kind)` — `buildExecuteTriggerIx` with the wallet as keeper; the feed calls it when the live index crosses the wallet's own order.
 
-### Math Helpers (`@flick/sdk`)
+### Math & Social Helpers (`@flick/sdk` + `apps/web/src/lib/social.ts`)
 - `computeLiquidationPriceUsd(entryPriceUsd, leverage, isLong, maintenanceMarginBps)` — liquidation prices in the size sheet and positions rows.
-- `estimatePredictionMaxPayoutUsd(stakeUsd, side, probYes)` — payout estimate net of the 2% pm-AMM fee (the size sheet now computes shares directly in `lib/trade-details.ts`).
+- `estimatePredictionMaxPayoutUsd(stakeUsd, side, probYes)` — payout estimate net of the 2% pm-AMM fee (the size sheet computes shares directly in `lib/trade-details.ts`).
 - `computeUnrealizedPnl1e6(sizeNotional1e6, entryPrice1e6, currentPrice1e6, isLong)` — Positions Sheet live PnL.
+- `buildTakeIx` / `parseTakeMemo` / `shrunkBrierScore` / `buildShareUrl` / `crowdContrastLabel` (`apps/web/src/lib/social.ts`) — on-chain SPL Memo takes, Bayesian Brier calibration, Call Receipt deep links, and post-swipe crowd contrast.
 - `SIZE_CHIPS_USD = [5, 10, 25, 50]`, `LEVERAGE_CHIPS = [2, 5, 10]`.
 
 ---
@@ -74,18 +80,19 @@ Every action shows pending / confirmed (explorer link, 3s) / failed (tap to retr
 
 1. **Onboarding (first visit only):**
    - Wallet is auto-generated silently on mount (`useFlickWallet()`).
-   - If `usdcBalance <= 0` → show single `"get devnet funds"` button calling `fundWallet()`, then enter feed.
-   - First card shows 3-step gesture overlay (right = long/yes, left = short/no, up = skip); dismiss permanently on first real swipe.
-2. **Swipe commit (non-blocking, zero popups):**
-   - On projected commit (`projectedX > 35%` screen width):
-     - If `card.isPaused === true` → block swipe (price paused).
-     - If `usdcBalance < selectedSize` → show toast `"not enough devnet funds"` with `"get funds"` button calling `fundWallet()`.
-     - Otherwise advance feed immediately, show pending toast (`"longing SOL · $10 · 5x"` or `"betting yes · $10"`), fire `executePerpSwipe` or `executePredictionSwipe` silently.
-     - On confirm → green toast + `"view tx"` link (`devnetExplorerTxUrl(sig)`), auto-dismiss after 3s, increment positions badge.
-     - On error → red toast `"trade failed. tap to retry."`.
-3. **Swipe up:** Skip card, no tx, advance to next preloaded card.
-4. **Long press (400ms) or tap `$10 · 5x` pill:** Open Size Sheet (72% height with the trade's full details; feed scales to `0.94` + `24px` top radius + 40% dim).
-5. **Top bar positions icon:** Open Positions Sheet (70% height) listing open `flick_perps` positions (`"close"`) and `$PREDICT` pm-AMM outcome holdings (`"pending"` / `"claim"`).
+   - If `usdcBalance <= 0` → Apple Welcome screen offers `"Continue with Passkey"` (creates passkey wallet + auto-funds `$500` devnet USDC), `"Sign In with Existing Passkey"`, or `"Continue without passkey"` (instant `$500` devnet USDC).
+   - First card shows 3-step gesture overlay (right = long/yes, left = short/no, up = skip); dismiss permanently on first real swipe or Action Dock tap.
+2. **Swipe or Action Dock commit (non-blocking, zero popups):**
+   - Commit via projected swipe (`projectedX > 35%` screen width), tapping the thumb-zone Action Dock (`Short · Skip · Long` / `No · Skip · Yes`), or keyboard arrows:
+     - If `card.isPaused === true` → block horizontal trade (price paused).
+     - If `usdcBalance < selectedSize` → show toast `"not enough devnet funds"` with `"get funds"` pill calling `fundWallet()`.
+     - Otherwise advance feed immediately, show pending glass pill toast (`"longing SOL · $10 · 5x"` or `"betting yes · $10"`), fire `executePerpSwipe` or `executePredictionSwipe` silently.
+     - On confirm → green check pill toast + crowd contrast (`"· faded 68% short"` / `"· with 72% crowd"`) + `"view tx"` pill (`devnetExplorerTxUrl(sig)`), auto-dismiss after 3s, increment positions count.
+     - On error → red alert pill toast `"trade failed. tap to retry."`.
+3. **Skip:** Swipe up, tap `Skip` in the Action Dock, press ↑/↓, or trackpad scroll up — no tx, advance to next preloaded card.
+4. **Size & Leverage (`SizeSheet`, 78% height):** Tap the `$10 · 5x ⌄` glass pill on the card (or long-press 400ms) for Apple sliding segmented pickers, 2-up Key Impact cards, and inset grouped details (also accepts Mirror / Fade context from `TraderSheet` and `TakesTab`).
+5. **Chart, Holders & On-Chain Takes (`MarketSheet` / `PredictionSheet`, 92% height):** Tap the `Chart ›` glass pill (or center of card) for candles/history, Holders, Feed, 100% on-chain SPL Memo Takes, and About. Tapping any wallet opens `TraderSheet`.
+6. **Top Bar Liquid Glass Pills:** Live `$USDC` pill opens **Wallet** directly (Apple Titanium balance card, QR, passkey, Solflare export, activity); **Positions** pill opens **Positions** (Portfolio Summary, inset rows with partial close, TP/SL, and Share Call Receipt), with **Settings** and **Leaders** (Leaderboard: Forecasters by Bayesian Brier, Perp Traders by leverage-adjusted ROI) in its bottom-right bar.
 
 ---
 

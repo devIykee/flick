@@ -6,18 +6,17 @@ import { Copy, Droplet, ExternalLink, Fingerprint, KeyRound, RefreshCw } from "l
 import { useState } from "react";
 
 import { useActivity } from "@/hooks/use-activity";
-import { useBalances } from "./balance-provider";
 import { usePasskey } from "@/hooks/use-passkey";
+import { TILE } from "@/lib/colors";
 import type { FeedCard, MarketSymbol } from "@/lib/feed-types";
 import { devnetExplorerTxUrl } from "@/lib/flick";
 import type { PositionItem } from "@/lib/prediction-positions";
 import { ago, usd } from "@/lib/trade-details";
-import { TILE } from "@/lib/colors";
 
-import { Details } from "./details";
+import { useBalances } from "./balance-provider";
 import { Pressable } from "./pressable";
-import { useToast } from "./toast";
 import { QrCode } from "./qr-code";
+import { useToast } from "./toast";
 import { useFlickWallet } from "./WalletProvider";
 
 const to1e6 = (v: number) => BigInt(Math.round(v * USDC_PRECISION));
@@ -52,10 +51,10 @@ export function positionsValueUsd(
 }
 
 /**
- * The embedded wallet on one screen: a QR code and the address (copy, explorer) to receive funds,
- * the USDC balance with what positions are worth and SOL for fees on one line, one row of actions
- * (devnet funds, passkey, key export for Solflare, refresh) and the last three transactions with
- * "see all". Laid out to avoid scrolling on a phone.
+ * Apple Wallet-inspired account screen:
+ * - Matte Titanium dark balance card (replacing clashing web3 purple)
+ * - Concentric 14px rounded-square action tiles & framed QR receive card
+ * - iOS inset grouped recent activity feed
  */
 export function WalletView({
   positions,
@@ -66,7 +65,6 @@ export function WalletView({
   positions: readonly PositionItem[];
   prices: Partial<Record<MarketSymbol, PythPriceSnapshot>>;
   cards: readonly FeedCard[];
-  /** Load activity only while the view is on screen. */
   active: boolean;
 }) {
   const wallet = useFlickWallet();
@@ -75,6 +73,7 @@ export function WalletView({
   const activity = useActivity(active);
   const passkey = usePasskey(positions.length);
   const [revealKey, setRevealKey] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   const address = wallet.publicKey?.toBase58() ?? "";
   const inPositions = positionsValueUsd(positions, prices, cards);
 
@@ -100,67 +99,61 @@ export function WalletView({
     }
   };
 
-  const [showAll, setShowAll] = useState(false);
-  const action = "flex h-8 flex-1 flex-col items-center justify-center gap-0.5 rounded-card border border-border text-label font-medium disabled:text-muted";
+  const action =
+    "inset-group flex h-[68px] flex-1 flex-col items-center justify-center gap-0.75 rounded-tile text-[12px] font-semibold text-text disabled:text-muted";
 
   return (
     <div className="flex flex-col gap-2 pb-2">
-      {/* Receive: what someone needs to send funds here. */}
-      <div className="flex items-center gap-1.5">
-        <QrCode value={address} />
-        <div className="min-w-0 flex-1">
-          <p className="text-label font-medium text-muted uppercase">your address · devnet</p>
-          <p className="truncate text-body tabular-nums">{address ? `${address.slice(0, 6)}…${address.slice(-6)}` : "—"}</p>
-          <div className="mt-0.5 flex gap-1">
-            <Pressable aria-label="copy address" className="flex h-4 items-center gap-0.5 rounded-full border border-border px-1 text-label font-medium" onClick={() => void copy(address, "address")}>
-              <Copy size={14} strokeWidth={1.5} />
-              copy
-            </Pressable>
-            <a aria-label="view on explorer" className="flex h-4 items-center gap-0.5 rounded-full border border-border px-1 text-label font-medium" href={explorerAddress(address)} target="_blank" rel="noreferrer">
-              <ExternalLink size={14} strokeWidth={1.5} />
-              explorer
-            </a>
-          </div>
+      {/* Apple Titanium Matte Balance Card */}
+      <div
+        className="relative overflow-hidden rounded-group px-2.5 py-2 text-white"
+        style={{
+          background:
+            "radial-gradient(110% 90% at 95% 0%, rgb(143 181 255 / 0.22) 0%, transparent 55%), linear-gradient(145deg, #27272d 0%, #17171b 55%, #111114 100%)",
+          boxShadow: "inset 0 1px 0 rgb(255 255 255 / 0.18), 0 8px 24px rgb(0 0 0 / 0.35)",
+          border: "1px solid rgb(255 255 255 / 0.08)",
+        }}
+      >
+        <div className="flex items-center justify-between">
+          <p className="text-[11px] font-semibold tracking-[0.06em] text-white/65 uppercase">USDC Balance · Devnet</p>
+          <span className="rounded-full bg-white/10 px-1 py-[2px] text-[11px] font-semibold text-white/80 tabular-nums">
+            {balances.loaded ? `${balances.sol.toFixed(3)} SOL` : "—"}
+          </span>
+        </div>
+        <p className="mt-1 text-[34px] leading-[38px] font-bold tracking-[-0.03em] tabular-nums">
+          {balances.loaded ? usd(balances.usdc) : "—"}
+        </p>
+        <div className="mt-1.5 flex items-center gap-2 border-t border-white/10 pt-1.25 text-[12px] font-medium text-white/75 tabular-nums">
+          <span>{`In positions ${balances.loaded ? usd(inPositions) : "—"}`}</span>
+          <span className="text-white/30">·</span>
+          <span>{`Total ${balances.loaded ? usd(balances.usdc + inPositions) : "—"}`}</span>
         </div>
       </div>
 
-      <div
-        className="rounded-card px-2 py-1.5 text-white"
-        // A fixed indigo-to-violet card: white text stays above 4.5:1 on every theme.
-        style={{ background: "linear-gradient(135deg, #3B5BDB 0%, #7048E8 100%)" }}
-      >
-        <p className="text-label font-medium uppercase opacity-80">usdc balance</p>
-        <p className="text-title font-bold tabular-nums">{balances.loaded ? usd(balances.usdc) : "—"}</p>
-        <p className="text-body tabular-nums opacity-90">
-          {balances.loaded
-            ? `in positions ${usd(inPositions)} · total ${usd(balances.usdc + inPositions)} · ${balances.sol.toFixed(4)} SOL for fees`
-            : "reading balances…"}
-        </p>
-      </div>
-
+      {/* Concentric 4-action row */}
       {revealKey && wallet.keypair ? (
-        <div className="rounded-card border border-short p-1.5">
-          <p className="text-body text-short">anyone with this key controls the wallet. never share it.</p>
-          <p className="mt-0.5 text-body text-muted">for solflare: copy it, then add wallet → import private key, network devnet.</p>
-          <div className="mt-1 flex gap-1">
+        <div className="inset-group border border-short/35 p-2">
+          <p className="text-[14px] font-semibold text-short">Anyone with this key controls the wallet.</p>
+          <p className="mt-0.5 text-[13px] text-muted">For Solflare: copy it, then Add Wallet → Import Private Key (Devnet).</p>
+          <div className="mt-1.5 flex gap-1">
             <Pressable
-              className="h-5 flex-1 rounded-full border border-border text-body font-medium"
+              className="h-[40px] flex-1 rounded-full bg-fill text-[14px] font-semibold text-text"
               onClick={() => wallet.keypair && void copy(bs58.encode(wallet.keypair.secretKey), "private key")}
             >
-              copy private key
+              Copy Private Key
             </Pressable>
-            <Pressable className="h-5 flex-1 rounded-full border border-border text-body font-medium" onClick={() => setRevealKey(false)}>
-              done
+            <Pressable className="h-[40px] flex-1 rounded-full bg-surface text-[14px] font-semibold text-muted" onClick={() => setRevealKey(false)}>
+              Done
             </Pressable>
           </div>
         </div>
       ) : (
         <div className="flex gap-1">
           <Pressable className={action} disabled={wallet.isFunding} onClick={() => void getFunds()}>
-            <span className="flex size-4 items-center justify-center rounded-full text-white" style={{ background: TILE.blue }}>
-              <Droplet size={18} strokeWidth={2} />
+            <span className="flex size-[30px] items-center justify-center rounded-full text-white" style={{ background: TILE.blue }}>
+              <Droplet size={15} strokeWidth={2.2} />
             </span>
-            {wallet.isFunding ? "funding…" : "get funds"}
+            {wallet.isFunding ? "Funding…" : "Get Funds"}
           </Pressable>
           <Pressable
             className={action}
@@ -168,64 +161,99 @@ export function WalletView({
             disabled={!passkey.supported || passkey.busy}
             onClick={() => (passkey.linked ? passkey.signOut() : void passkey.create())}
           >
-            <span className="flex size-4 items-center justify-center rounded-full text-white" style={{ background: passkey.linked ? TILE.green : TILE.purple }}>
-              <Fingerprint size={18} strokeWidth={2} />
+            <span className="flex size-[30px] items-center justify-center rounded-full text-white" style={{ background: passkey.linked ? TILE.green : "#0A84FF" }}>
+              <Fingerprint size={16} strokeWidth={2.1} />
             </span>
-            {passkey.linked ? "sign out" : "passkey"}
+            {passkey.linked ? "Sign Out" : "Passkey"}
           </Pressable>
           <Pressable className={action} aria-label="export private key" onClick={() => setRevealKey(true)}>
-            <span className="flex size-4 items-center justify-center rounded-full text-white" style={{ background: TILE.orange }}>
-              <KeyRound size={18} strokeWidth={2} />
+            <span className="flex size-[30px] items-center justify-center rounded-full text-white" style={{ background: TILE.orange }}>
+              <KeyRound size={15} strokeWidth={2.2} />
             </span>
-            export
+            Export
           </Pressable>
           <Pressable className={action} onClick={() => void activity.reload()}>
-            <span className="flex size-4 items-center justify-center rounded-full text-white" style={{ background: TILE.gray }}>
-              <RefreshCw size={18} strokeWidth={2} />
+            <span className="flex size-[30px] items-center justify-center rounded-full text-white" style={{ background: TILE.gray }}>
+              <RefreshCw size={15} strokeWidth={2.2} />
             </span>
-            refresh
+            Refresh
           </Pressable>
         </div>
       )}
-      <p className="text-body text-muted">
+
+      {/* Receive Address & Framed QR */}
+      <div className="inset-group flex items-center gap-2 p-1.5">
+        <div className="shrink-0 overflow-hidden rounded-[12px] bg-white p-[4px]">
+          <QrCode value={address} />
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="text-[11px] font-semibold tracking-[0.04em] text-muted uppercase">Your Solana Address</p>
+          <p className="mt-0.25 truncate text-[14px] font-semibold text-text tabular-nums">
+            {address ? `${address.slice(0, 8)}…${address.slice(-8)}` : "—"}
+          </p>
+          <div className="mt-1 flex gap-1">
+            <Pressable
+              aria-label="copy address"
+              className="flex h-[32px] items-center gap-0.75 rounded-full bg-fill px-1.5 text-[12px] font-semibold text-text"
+              onClick={() => void copy(address, "address")}
+            >
+              <Copy size={13} strokeWidth={2} />
+              Copy
+            </Pressable>
+            <a
+              aria-label="view on explorer"
+              className="flex h-[32px] items-center gap-0.75 rounded-full bg-fill px-1.5 text-[12px] font-semibold text-text"
+              href={explorerAddress(address)}
+              target="_blank"
+              rel="noreferrer"
+            >
+              <ExternalLink size={13} strokeWidth={2} />
+              Explorer
+            </a>
+          </div>
+        </div>
+      </div>
+
+      <p className="px-0.5 text-[13px] leading-[18px] text-muted">
         {passkey.linked
-          ? "secured with your passkey: sign in on any device to get this wallet back."
+          ? "Secured with your passkey — sign in on any device to restore this wallet."
           : passkey.supported
-            ? "this wallet lives only in this browser. a passkey keeps it across devices. "
-            : "this wallet lives only in this browser."}
+            ? "Stored on this browser. Add a passkey to sync across devices. "
+            : "Stored locally on this browser."}
         {!passkey.linked && passkey.supported && (
-          <button type="button" className="underline disabled:opacity-60" disabled={passkey.busy} onClick={() => void passkey.signIn()}>
-            have one? sign in
+          <button type="button" className="font-semibold text-accent disabled:opacity-60" disabled={passkey.busy} onClick={() => void passkey.signIn()}>
+            Sign in
           </button>
         )}
       </p>
 
+      {/* Recent Activity — iOS Inset Grouped List */}
       <div>
-        <p className="text-label font-medium text-muted uppercase">recent activity</p>
+        <p className="mb-1 px-0.5 text-[12px] font-semibold tracking-[0.03em] text-muted uppercase">Recent Activity</p>
         {activity.error ? (
-          <p className="py-1 text-body text-muted">couldn&apos;t load activity. tap refresh.</p>
+          <div className="inset-group px-2 py-1.5 text-[14px] text-muted">Couldn&apos;t load activity. Tap Refresh.</div>
         ) : activity.items === null ? (
-          <p className="py-1 text-body text-muted">loading…</p>
+          <div className="inset-group px-2 py-1.5 text-[14px] text-muted">Loading…</div>
         ) : activity.items.length === 0 ? (
-          <p className="py-1 text-body text-muted">no transactions yet.</p>
+          <div className="inset-group px-2 py-1.5 text-[14px] text-muted">No transactions yet.</div>
         ) : (
-          <>
+          <div className="inset-group overflow-hidden px-2">
             <ul className="divide-y divide-border">
               {(showAll ? activity.items : activity.items.slice(0, 3)).map((a) => (
                 <li key={a.signature}>
-                  <a href={devnetExplorerTxUrl(a.signature)} target="_blank" rel="noreferrer" className="flex items-center justify-between gap-2 py-1 text-body">
-                    <span className={a.failed ? "text-short" : ""}>{a.label}</span>
-                    <span className="text-muted">{a.time ? ago(a.time) : "pending"}</span>
+                  <a href={devnetExplorerTxUrl(a.signature)} target="_blank" rel="noreferrer" className="flex items-center justify-between gap-2 py-1.25 text-[14px]">
+                    <span className={a.failed ? "font-medium text-short" : "font-medium text-text"}>{a.label}</span>
+                    <span className="text-[13px] text-muted tabular-nums">{a.time ? ago(a.time) : "Pending"}</span>
                   </a>
                 </li>
               ))}
             </ul>
             {activity.items.length > 3 && (
-              <Pressable className="mt-0.5 text-body text-muted underline" onClick={() => setShowAll((v) => !v)}>
-                {showAll ? "show less" : `see all ${activity.items.length}`}
+              <Pressable className="w-full border-t border-border py-1.25 text-[13px] font-semibold text-accent" onClick={() => setShowAll((v) => !v)}>
+                {showAll ? "Show Less" : `See All ${activity.items.length}`}
               </Pressable>
             )}
-          </>
+          </div>
         )}
       </div>
     </div>

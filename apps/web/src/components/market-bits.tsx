@@ -1,6 +1,8 @@
 "use client";
 
+import { motion } from "framer-motion";
 import Image from "next/image";
+import { useId } from "react";
 
 import { usd } from "@/lib/trade-details";
 
@@ -12,8 +14,7 @@ export const explorer = (kind: "tx" | "address", id: string) => `https://explore
 export const signedUsd = (v: number) => `${v >= 0 ? "+" : "−"}${usd(Math.abs(v))}`;
 
 /**
- * A round avatar: a real logo when there is one (assets, venues, team badges, source images),
- * otherwise initials on a background (an asset's brand colour or a wallet's own gradient).
+ * Round avatar: real logo with subtle glass ring when available, else initials on a clean tint.
  */
 export function Avatar({
   logo,
@@ -29,29 +30,37 @@ export function Avatar({
   const box = { width: size, height: size };
   if (logo) {
     return (
-      <span className="relative shrink-0 overflow-hidden rounded-full bg-white/10" style={box}>
+      <span className="relative shrink-0 overflow-hidden rounded-full bg-fill ring-1 ring-border" style={box}>
         <Image src={logo} alt="" fill sizes={`${size}px`} className="object-cover" unoptimized={logo.startsWith("http")} />
       </span>
     );
   }
   return (
     <span
-      className="flex shrink-0 items-center justify-center rounded-full text-label font-bold text-white uppercase"
-      style={{ ...box, background, textShadow: "0 1px 2px rgb(0 0 0 / 0.35)" }}
+      className="flex shrink-0 items-center justify-center rounded-full text-[12px] font-bold text-white uppercase"
+      style={{ ...box, background, textShadow: "0 1px 2px rgb(0 0 0 / 0.3)" }}
     >
       {text}
     </span>
   );
 }
 
-/** A tinted pill for a side: "5x long", "yes". Colour plus the word, so it reads without colour. */
+/** Tinted semantic pill badge (`5x long`, `yes`, `short`, `no`). */
 export function SideBadge({ up, children }: { up: boolean; children: string }) {
   return (
-    <span className={`rounded-full px-0.5 text-label font-semibold ${up ? "bg-long/15 text-long" : "bg-short/15 text-short"}`}>{children}</span>
+    <span
+      className={`inline-flex items-center rounded-full px-1 py-[2px] text-[11px] leading-none font-semibold ${
+        up ? "bg-long/16 text-long" : "bg-short/16 text-short"
+      }`}
+    >
+      {children}
+    </span>
   );
 }
 
-/** Underlined tabs, as in trading apps: the selected one in text colour over an accent bar. */
+/**
+ * Apple iOS Segmented Control with spring-animated sliding active thumb (`layoutId`).
+ */
 export function Tabs<T extends string>({
   tabs,
   value,
@@ -63,20 +72,36 @@ export function Tabs<T extends string>({
   onChange: (t: T) => void;
   label: (t: T) => string;
 }) {
+  const groupId = useId();
   return (
-    <div role="tablist" className="flex border-b border-border px-2">
-      {tabs.map((k) => (
-        <button
-          key={k}
-          role="tab"
-          type="button"
-          aria-selected={value === k}
-          onClick={() => onChange(k)}
-          className={`-mb-px h-5 flex-1 border-b-2 text-body font-medium ${value === k ? "border-accent text-text" : "border-transparent text-muted"}`}
-        >
-          {label(k)}
-        </button>
-      ))}
+    <div className="px-2">
+      <div role="tablist" className="relative flex rounded-full bg-fill p-[3px]">
+        {tabs.map((k) => {
+          const active = value === k;
+          return (
+            <button
+              key={k}
+              role="tab"
+              type="button"
+              aria-selected={active}
+              onClick={() => onChange(k)}
+              className={`relative z-10 flex h-[32px] flex-1 items-center justify-center rounded-full px-1 text-[13px] font-semibold transition-colors ${
+                active ? "text-text" : "text-muted"
+              }`}
+            >
+              {active && (
+                <motion.span
+                  layoutId={`seg-${groupId}`}
+                  transition={{ type: "spring", visualDuration: 0.24, bounce: 0.08 }}
+                  className="absolute inset-0 -z-10 rounded-full bg-surface-2"
+                  style={{ boxShadow: "inset 0 1px 0 var(--specular), 0 1px 4px rgb(0 0 0 / 0.25)" }}
+                />
+              )}
+              <span className="truncate">{label(k)}</span>
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

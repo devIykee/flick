@@ -22,10 +22,11 @@ export interface Settings {
   speed: Speed;
   slippageBps: SlippageBps;
   haptics: boolean;
+  blindMode: boolean;
   theme: ThemeName;
 }
 
-const DEFAULTS: Settings = { speed: "normal", slippageBps: 100, haptics: true, theme: "night" };
+const DEFAULTS: Settings = { speed: "normal", slippageBps: 100, haptics: true, blindMode: false, theme: "night" };
 const STORAGE_KEY = "flick_settings_v1";
 
 function parse(raw: string | null): Settings {
@@ -38,6 +39,7 @@ function parse(raw: string | null): Settings {
         ? (v.slippageBps as SlippageBps)
         : DEFAULTS.slippageBps,
       haptics: typeof v.haptics === "boolean" ? v.haptics : DEFAULTS.haptics,
+      blindMode: typeof v.blindMode === "boolean" ? v.blindMode : DEFAULTS.blindMode,
       theme: isThemeName(v.theme) ? v.theme : DEFAULTS.theme,
     };
   } catch {

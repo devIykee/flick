@@ -1,90 +1,210 @@
 "use client";
 
+import { ExternalLink } from "lucide-react";
 import Image from "next/image";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { ASSET_SOLID } from "@/lib/colors";
-import type { FeedCard } from "@/lib/feed-types";
-import { assetLogo } from "@/lib/logos";
+import { ASSET_SOLID, addressGradient } from "@/lib/colors";
+import type { EventInfo, ExternalInfo } from "@/lib/feed-types";
+import { VENUE_LOGOS } from "@/lib/logos";
 
-/** Time after the embed loads before it fades in over the thumbnail (autoplay start-up). */
-const VIDEO_FADE_DELAY_MS = 1200;
+/** Delay after iframe load before revealing muted video (long enough for YouTube fade-in to clear). */
+const FALLBACK_REVEAL_MS = 1100;
+const PLAYING_REVEAL_MS = 450;
 
 /**
- * The full-bleed picture behind a feed card, under a scrim that keeps its text legible:
- * - sports: the latest official highlights (muted YouTube loop on the top card) over its
- *   thumbnail;
- * - mirrored questions: the source market's own image;
- * - perps and price predictions: the asset's real logo, large and off-centre, on a wash of its
- *   brand colour.
- * The scrim never drops below 65% black, the level the `.media-card` palette is checked against
- * (globals.css, design-notes §3.10); it deepens toward the top and bottom, where the text sits.
+ * Framed 16:9 media window inside a sports prediction card:
+ * - Plays muted YouTube highlights cleanly with 1.58× overscan crop so top title bar & bottom
+ *   controls are clipped outside the frame.
+ * - Uses YouTube JS API when available to hide immediately on error/pause/end, with a smart
+ *   load fallback so mobile Safari never gets stuck hidden on `youtube-nocookie` handshake quirks.
+ * - Falls back to a refined Apple Sports ambient stadium wash if no highlight clip exists.
  */
-export function CardBackdrop({ card, active }: { card: FeedCard; active: boolean }) {
-  const event = card.kind === "prediction" ? card.event : null;
-  const external = card.kind === "prediction" ? card.external : null;
-  const vid = event?.highlightsVideoId ?? null;
-  // The player is black until autoplay starts; keep the thumbnail showing until then.
+export function SportsMediaBox({ event, active }: { event: EventInfo; active: boolean }) {
+  const vid = event.highlightsVideoId;
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const blockedRef = useRef(false);
   const [playing, setPlaying] = useState(false);
 
+  useEffect(() => {
+    blockedRef.current = false;
+    setPlaying(false);
+    if (!vid || !active) return;
+
+    const onMessage = (e: MessageEvent) => {
+      if (e.origin !== "https://www.youtube.com" && e.origin !== "https://www.youtube-nocookie.com") return;
+      if (iframeRef.current && e.source !== iframeRef.current.contentWindow) return;
+      if (typeof e.data !== "string") return;
+      try {
+        const msg = JSON.parse(e.data) as { event?: string; info?: number | { playerState?: number } };
+        if (msg.event === "onError") {
+          blockedRef.current = true;
+          if (timerRef.current) clearTimeout(timerRef.current);
+          setPlaying(false);
+          return;
+        }
+        const state =
+          msg.event === "onStateChange" && typeof msg.info === "number"
+            ? msg.info
+            : msg.event === "infoDelivery" && typeof msg.info === "object" && msg.info !== null
+              ? msg.info.playerState
+              : undefined;
+        if (state === undefined) return;
+        if (timerRef.current) clearTimeout(timerRef.current);
+        if (state === 1) {
+          timerRef.current = setTimeout(() => setPlaying(true), PLAYING_REVEAL_MS);
+        } else if (state === 2 || state === 0) {
+          blockedRef.current = true;
+          setPlaying(false);
+        }
+      } catch {
+        // Ignore non-JSON postMessage payloads.
+      }
+    };
+
+    window.addEventListener("message", onMessage);
+    return () => {
+      window.removeEventListener("message", onMessage);
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, [vid, active]);
+
+  const originParam = typeof window !== "undefined" ? `&origin=${encodeURIComponent(window.location.origin)}` : "";
+
+  const handleLoad = () => {
+    const win = iframeRef.current?.contentWindow;
+    if (win) {
+      win.postMessage(JSON.stringify({ event: "listening", id: 1, channel: "widget" }), "https://www.youtube.com");
+      win.postMessage(
+        JSON.stringify({ event: "command", func: "addEventListener", args: ["onStateChange"] }),
+        "https://www.youtube.com"
+      );
+      win.postMessage(
+        JSON.stringify({ event: "command", func: "addEventListener", args: ["onError"] }),
+        "https://www.youtube.com"
+      );
+    }
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      if (!blockedRef.current) setPlaying(true);
+    }, FALLBACK_REVEAL_MS);
+  };
+
   return (
-    <div className="pointer-events-none absolute inset-0 overflow-hidden bg-[#0a0a0b]" aria-hidden>
-      {event ? (
-        <>
-          {vid && (
-            // hqdefault is 4:3 with the 16:9 frame letterboxed inside; 4/3 ÷ 16/9 = 0.75, so 1.34× crops the bars.
-            <Image src={`https://i.ytimg.com/vi/${vid}/hqdefault.jpg`} alt="" fill sizes="440px" className="scale-[1.34] object-cover" />
-          )}
-          {vid && active && (
-            <iframe
-              src={`https://www.youtube-nocookie.com/embed/${vid}?autoplay=1&mute=1&loop=1&playlist=${vid}&controls=0&playsinline=1&modestbranding=1&rel=0&disablekb=1`}
-              title={event.highlightsTitle ? `${event.highlightsTitle} highlights` : "match highlights"}
-              allow="autoplay; encrypted-media; picture-in-picture"
-              tabIndex={-1}
-              onLoad={() => setTimeout(() => setPlaying(true), VIDEO_FADE_DELAY_MS)}
-              // Covers the card: a 16:9 video scaled to the card's height, centred.
-              className={`absolute top-1/2 left-1/2 aspect-video h-full min-w-full -translate-x-1/2 -translate-y-1/2 scale-[1.35] transition-opacity duration-700 ${
-                playing ? "opacity-100" : "opacity-0"
-              }`}
-            />
-          )}
-        </>
-      ) : external?.image ? (
-        <Image src={external.image} alt="" fill sizes="440px" className="object-cover" unoptimized />
-      ) : (
-        <AssetArt symbol={card.symbol} />
+    <div
+      className="relative aspect-[16/9] w-full shrink overflow-hidden rounded-[18px] bg-[#101116]"
+      style={{
+        background: vid ? "#101116" : addressGradient(`${event.home}-${event.away}`),
+        boxShadow: "inset 0 0 0 1px var(--color-border)",
+      }}
+    >
+      {vid && (
+        <Image
+          src={`https://i.ytimg.com/vi/${vid}/hqdefault.jpg`}
+          alt=""
+          fill
+          sizes="400px"
+          className="pointer-events-none scale-[1.34] object-cover"
+        />
+      )}
+      {vid && active && (
+        <iframe
+          ref={iframeRef}
+          src={`https://www.youtube.com/embed/${vid}?autoplay=1&mute=1&loop=1&playlist=${vid}&controls=0&fs=0&iv_load_policy=3&playsinline=1&modestbranding=1&rel=0&disablekb=1&enablejsapi=1${originParam}`}
+          title={event.highlightsTitle ? `${event.highlightsTitle} highlights` : "match highlights"}
+          allow="autoplay; encrypted-media; picture-in-picture"
+          tabIndex={-1}
+          onLoad={handleLoad}
+          className={`pointer-events-none absolute top-1/2 left-1/2 aspect-video h-full min-w-full -translate-x-1/2 -translate-y-1/2 scale-[1.58] transition-opacity duration-700 ${
+            playing ? "opacity-100" : "opacity-0"
+          }`}
+        />
       )}
       <div
-        className="absolute inset-0"
+        className="pointer-events-none absolute inset-0"
         style={{
-          background:
-            "linear-gradient(180deg, rgb(0 0 0 / 0.78) 0%, rgb(0 0 0 / 0.65) 30%, rgb(0 0 0 / 0.65) 55%, rgb(0 0 0 / 0.9) 100%)",
+          background: "linear-gradient(180deg, rgb(0 0 0 / 0.34) 0%, rgb(0 0 0 / 0.48) 55%, rgb(0 0 0 / 0.72) 100%)",
         }}
       />
+      <div className="pointer-events-none relative flex h-full items-center justify-around px-2">
+        <TeamBadge name={event.home} badge={event.homeBadge} />
+        <span className="flex size-[28px] items-center justify-center rounded-full bg-black/45 text-[11px] font-bold tracking-wider text-white/90 uppercase ring-1 ring-white/20 backdrop-blur-md">
+          vs
+        </span>
+        <TeamBadge name={event.away} badge={event.awayBadge} />
+      </div>
+      {vid && (
+        <a
+          href={`https://www.youtube.com/watch?v=${vid}`}
+          target="_blank"
+          rel="noreferrer"
+          onPointerDown={(e) => e.stopPropagation()}
+          className="absolute right-1.25 bottom-1.25 inline-flex items-center gap-0.5 rounded-full bg-black/55 px-1.25 py-[3px] text-[11px] font-semibold text-white backdrop-blur-md"
+        >
+          <span>Highlights</span>
+          <ExternalLink size={10} strokeWidth={2.2} aria-hidden />
+        </a>
+      )}
     </div>
   );
 }
 
-/** The asset's logo, oversized and off the card's right edge, on a glow of its brand colour. */
-function AssetArt({ symbol }: { symbol: string | null }) {
-  const logo = assetLogo(symbol);
-  const tint = (symbol && ASSET_SOLID[symbol]) || "#3b5bdb";
+function TeamBadge({ name, badge }: { name: string; badge: string | null }) {
   return (
-    <>
-      <div
-        className="absolute inset-0"
-        style={{ background: `radial-gradient(110% 80% at 85% 20%, ${tint} 0%, ${tint}55 40%, #0a0a0b 85%)` }}
-      />
-      {logo && (
-        <Image
-          src={logo}
-          alt=""
-          width={256}
-          height={256}
-          className="absolute top-[6%] -right-[22%] w-[85%] max-w-none rotate-[-12deg] rounded-full opacity-90"
-          priority={false}
-        />
+    <div className="flex w-[40%] flex-col items-center gap-0.75">
+      {badge ? (
+        <Image src={badge} alt="" width={46} height={46} className="size-[44px] object-contain drop-shadow" unoptimized />
+      ) : (
+        <span className="flex size-[44px] items-center justify-center rounded-full bg-white/15 text-[14px] font-bold text-white uppercase">
+          {name.slice(0, 3)}
+        </span>
       )}
-    </>
+      <span
+        className="w-full truncate text-center text-[13px] font-semibold text-white"
+        style={{ textShadow: "0 1px 3px rgb(0 0 0 / 0.65)" }}
+      >
+        {name}
+      </span>
+    </div>
+  );
+}
+
+/** Framed 16:9 photo window for mirrored Polymarket / Panta cards with bottom-left credit pill. */
+export function ExternalMediaBox({ external }: { external: ExternalInfo }) {
+  const logo = VENUE_LOGOS[external.source];
+  const label = external.source === "panta" ? "Powered by Panta" : "via polymarket";
+
+  return (
+    <div
+      className="relative aspect-[16/9] w-full shrink overflow-hidden rounded-[18px] bg-surface-2"
+      style={{ boxShadow: "inset 0 0 0 1px var(--color-border)" }}
+    >
+      {external.image && <Image src={external.image} alt="" fill sizes="400px" className="object-cover" unoptimized />}
+      <a
+        href={external.url}
+        target="_blank"
+        rel="noreferrer"
+        onPointerDown={(e) => e.stopPropagation()}
+        className="absolute bottom-1.25 left-1.25 inline-flex items-center gap-0.75 rounded-full bg-black/65 px-1.25 py-[3px] text-[11px] font-semibold text-white backdrop-blur-md"
+      >
+        {logo && <Image src={logo} alt="" width={13} height={13} className="size-[13px] rounded-full" />}
+        <span>{label}</span>
+      </a>
+    </div>
+  );
+}
+
+/** Subtle theme-safe corner tint for perp and price-prediction cards. */
+export function CardAmbient({ symbol }: { symbol: string | null }) {
+  const tint = (symbol && ASSET_SOLID[symbol]) || "#4c6ef5";
+  return (
+    <div
+      aria-hidden
+      className="pointer-events-none absolute inset-0"
+      style={{
+        background: `radial-gradient(90% 50% at 92% 0%, ${tint}18 0%, transparent 62%)`,
+      }}
+    />
   );
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { animate, motion, useMotionValue } from "framer-motion";
-import { LoaderCircle } from "lucide-react";
+import { AlertCircle, Check, LoaderCircle } from "lucide-react";
 import {
   createContext,
   useCallback,
@@ -17,41 +17,32 @@ import {
 import { project, SPRING } from "@/lib/physics";
 import { VelocityTracker } from "@/lib/velocity-tracker";
 
-/** One toast. Copy follows docs/ui.md: lowercase, short, no exclamation marks. */
+/** One toast notification. */
 export interface ToastSpec {
-  /** neutral = material; long = green (confirmed); short = red (failed). */
+  /** neutral = glass pill; long = confirmed green badge; short = error red badge. */
   tone: "neutral" | "long" | "short";
   text: string;
   spinner?: boolean;
-  /** Trailing button, e.g. "get funds". */
   action?: { label: string; onPress: () => void };
-  /** Trailing link, e.g. "view tx". */
   link?: { label: string; href: string };
-  /** Tapping the toast body, e.g. retry. */
   onPress?: () => void;
-  /** Omit to stay until dismissed. */
   autoDismissMs?: number;
 }
 
 interface ToastApi {
-  /** Shows `spec`, replacing any toast on screen. Returns its id. */
   show: (spec: ToastSpec) => number;
-  /** Hides the toast if it is still `id`; a newer toast is left alone. */
   hide: (id: number) => void;
 }
 
 const ToastContext = createContext<ToastApi | null>(null);
-
-/** Hides above the screen edge, below the status bar's notch on any phone. */
 const HIDDEN_Y = -160;
 
 /**
- * One toast at a time, sliding down from the top. New toasts replace old ones in place. Swipe up
- * to dismiss (projected, like the sheets); auto-dismiss pauses while a finger is on it.
+ * Apple Dynamic Island-inspired floating pill banner: frosted glass surface with a crisp semantic
+ * status emblem, medium-weight copy, and compact capsule actions. Swipe up to dismiss.
  */
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [current, setCurrent] = useState<{ id: number; spec: ToastSpec } | null>(null);
-  // Mirrors `current.id` so callbacks can check it without side effects inside state updaters.
   const currentId = useRef<number | null>(null);
   const nextId = useRef(1);
   const y = useMotionValue(HIDDEN_Y);
@@ -113,7 +104,6 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     }
     tracker.current.add(e.timeStamp, 0, e.clientY);
     const dy = e.clientY - p.originY;
-    // Down is resisted: the toast already sits where it belongs.
     y.set(dy < 0 ? dy : dy * 0.2);
   };
   const onPointerEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -134,8 +124,6 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   };
 
   const spec = current?.spec;
-  const tone =
-    spec?.tone === "long" ? "bg-long text-bg" : spec?.tone === "short" ? "bg-short text-text" : "material text-text";
 
   return (
     <ToastContext.Provider value={api}>
@@ -148,33 +136,52 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           style={{ y }}
         >
           <div className="px-2">
-          <div
-            className={`no-callout pointer-events-auto mx-auto mt-1 flex min-h-6 max-w-feed touch-none items-center gap-1 rounded-card px-2 text-body ${tone}`}
-            onPointerDown={onPointerDown}
-            onPointerMove={onPointerMove}
-            onPointerUp={onPointerEnd}
-            onPointerCancel={onPointerEnd}
-            onClick={(e) => {
-              if (e.target === e.currentTarget || !(e.target as HTMLElement).closest("a,button")) spec.onPress?.();
-            }}
-          >
-            {spec.spinner && <LoaderCircle size={20} strokeWidth={1.5} className="shrink-0 animate-spin" aria-hidden />}
-            <span className="flex-1 py-1.5">{spec.text}</span>
-            {spec.action && (
-              <button
-                type="button"
-                className="shrink-0 py-1.5 font-semibold text-accent"
-                onClick={spec.action.onPress}
-              >
-                {spec.action.label}
-              </button>
-            )}
-            {spec.link && (
-              <a href={spec.link.href} target="_blank" rel="noreferrer" className="shrink-0 py-1.5 font-semibold underline">
-                {spec.link.label}
-              </a>
-            )}
-          </div>
+            <div
+              className="glass-pill no-callout pointer-events-auto mx-auto mt-1 flex min-h-[46px] max-w-[396px] touch-none items-center gap-1.5 rounded-full px-1.5 py-1 text-[14px] font-medium text-text"
+              onPointerDown={onPointerDown}
+              onPointerMove={onPointerMove}
+              onPointerUp={onPointerEnd}
+              onPointerCancel={onPointerEnd}
+              onClick={(e) => {
+                if (e.target === e.currentTarget || !(e.target as HTMLElement).closest("a,button")) spec.onPress?.();
+              }}
+            >
+              {spec.spinner ? (
+                <span className="flex size-[26px] shrink-0 items-center justify-center rounded-full bg-fill text-accent">
+                  <LoaderCircle size={15} strokeWidth={2.2} className="animate-spin" aria-hidden />
+                </span>
+              ) : spec.tone === "long" ? (
+                <span className="flex size-[26px] shrink-0 items-center justify-center rounded-full bg-long/20 text-long">
+                  <Check size={15} strokeWidth={2.5} aria-hidden />
+                </span>
+              ) : spec.tone === "short" ? (
+                <span className="flex size-[26px] shrink-0 items-center justify-center rounded-full bg-short/20 text-short">
+                  <AlertCircle size={15} strokeWidth={2.2} aria-hidden />
+                </span>
+              ) : null}
+
+              <span className="min-w-0 flex-1 truncate px-0.5">{spec.text}</span>
+
+              {spec.action && (
+                <button
+                  type="button"
+                  className="shrink-0 rounded-full bg-accent px-1.5 py-0.5 text-[12px] font-semibold text-on-accent"
+                  onClick={spec.action.onPress}
+                >
+                  {spec.action.label}
+                </button>
+              )}
+              {spec.link && (
+                <a
+                  href={spec.link.href}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="shrink-0 rounded-full bg-fill px-1.5 py-0.5 text-[12px] font-semibold text-text"
+                >
+                  {spec.link.label}
+                </a>
+              )}
+            </div>
           </div>
         </motion.div>
       )}
@@ -182,7 +189,6 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   );
 }
 
-/** The toast API. Must be inside `ToastProvider`. */
 export function useToast(): ToastApi {
   const ctx = useContext(ToastContext);
   if (!ctx) throw new Error("useToast must be used inside ToastProvider");

@@ -1,18 +1,20 @@
 "use client";
 
 import type { MotionValue } from "framer-motion";
-import { ExternalLink, Share } from "lucide-react";
+import { Check, ExternalLink, Share, X } from "lucide-react";
 import Image from "next/image";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { TIMEFRAMES, type Candle, type Timeframe } from "@/app/api/candles/route";
 import type { HistoryPoint } from "@/app/api/history/route";
 import type { PredictionActivity } from "@/app/api/market/route";
+import { useFollowing } from "@/hooks/use-following";
 import type { TradePrefs } from "@/hooks/use-trade-prefs";
 import { formatUsd } from "@/lib/assets";
 import { addressGradient } from "@/lib/colors";
 import type { PredictionCard } from "@/lib/feed-types";
 import { assetLogo, VENUE_LOGOS } from "@/lib/logos";
+import { buildShareUrl } from "@/lib/social";
 import { ago, predictionOrderDetails, usd, utcDateTime } from "@/lib/trade-details";
 
 import { CandleChart } from "./candle-chart";
@@ -20,59 +22,63 @@ import { Details } from "./details";
 import { Avatar, explorer, shortAddress, SideBadge, Tabs } from "./market-bits";
 import { Pressable } from "./pressable";
 import { ScrollArea } from "./scroll-area";
-import { Sheet } from "./sheet";
 import { useSettings } from "./settings-provider";
+import { Sheet } from "./sheet";
+import { TakesTab, type MirrorAction } from "./takes-tab";
 import { useToast } from "./toast";
 import { useFlickWallet } from "./WalletProvider";
 
-const HEIGHT_FRACTION = 0.92;
-const ACTIVITY_POLL_MS = 10_000;
-type Tab = "holders" | "feed" | "about";
-const pct = (v: number) => `${Math.round(v * 100)}%`;
+const HEIGHT_FRACTION = 0.9;
+const ACTIVITY_POLL_MS = 12_000;
+type Tab = "overview" | "takes" | "holders";
 
-/** The picture that names the market: team badge, the source's image, or the asset's logo. */
-function marketLogo(card: PredictionCard): string | null {
-  return card.event?.homeBadge ? `${card.event.homeBadge}/small` : (card.external?.image ?? assetLogo(card.symbol));
-}
+const pct = (v: number) => (v > 0 && v < 0.005 ? "<1%" : `${Math.round(v * 100)}%`);
 
-/** flick's price next to every other venue's for the same question, as bars on one 0–100% scale. */
 function VenueBars({ card }: { card: PredictionCard }) {
-  const rows = [{ venue: "flick", yes: card.probYes, url: "" }, ...card.venues];
+  const rows = [
+    { name: "flick", yes: card.probYes, logo: null as string | null, url: null as string | null },
+    ...card.venues.map((v) => ({ name: v.venue, yes: v.yes, logo: VENUE_LOGOS[v.venue], url: v.url })),
+  ];
   return (
-    <div className="flex flex-col gap-1 px-2">
-      {rows.map((v) => (
-        <div key={v.venue} className="flex items-center gap-1 text-body">
-          <span className="flex w-12 items-center gap-0.5 font-medium">
-            {VENUE_LOGOS[v.venue] && (
-              <Image src={VENUE_LOGOS[v.venue]!} alt="" width={16} height={16} className="size-2 rounded-[4px] bg-white/90 object-contain" />
-            )}
-            {v.venue}
-          </span>
-          <div className="h-1 flex-1 overflow-hidden rounded-full bg-border">
-            <div className={`h-full rounded-full ${v.venue === "flick" ? "bg-accent" : "bg-text"}`} style={{ width: `${v.yes * 100}%` }} />
+    <div className="px-2">
+      <div className="inset-group flex flex-col gap-1.5 p-2">
+        <p className="text-[11px] font-semibold tracking-[0.04em] text-muted uppercase">Market Comparison (Yes)</p>
+        {rows.map((r) => (
+          <div key={r.name} className="flex items-center gap-1.25">
+            <span className="flex w-[86px] shrink-0 items-center gap-0.75 text-[13px] font-semibold text-text">
+              {r.logo && <Image src={r.logo} alt="" width={16} height={16} className="size-[16px] rounded-full" />}
+              {r.url ? (
+                <a href={r.url} target="_blank" rel="noreferrer" className="truncate underline">
+                  {r.name}
+                </a>
+              ) : (
+                <span className="truncate">{r.name}</span>
+              )}
+            </span>
+            <div className="h-[6px] flex-1 overflow-hidden rounded-full bg-fill">
+              <div
+                className={`h-full rounded-full ${r.name === "flick" ? "bg-accent" : "bg-muted/60"}`}
+                style={{ width: `${Math.max(2, Math.round(r.yes * 100))}%` }}
+              />
+            </div>
+            <span className="w-[38px] shrink-0 text-right text-[13px] font-semibold text-text tabular-nums">{pct(r.yes)}</span>
           </div>
-          <span className="w-5 text-right tabular-nums">{pct(v.yes)}</span>
-        </div>
-      ))}
-      <p className="text-label text-muted">
-        {card.venues.length > 0 ? "chance of yes on each venue now" : "no other venue lists this question yet"}
-      </p>
+        ))}
+      </div>
     </div>
   );
 }
 
+function marketLogo(card: PredictionCard): string | null {
+  return card.event?.homeBadge ?? card.external?.image ?? assetLogo(card.symbol);
+}
+
 /**
- * The trading view behind a prediction card (tap the middle of the card), built like the perp
- * view. At the top: the market's logo, question and share, then the YES chance, the yes / no
- * prices and liquidity. The chart depends on the question:
- * - price questions show the asset's candles with the strike as a line;
- * - questions mirrored from Polymarket show Polymarket's YES price over the last week;
- * - everything else compares flick's price with every venue that lists the same question.
- * Tabs:
- * - holders: every wallet holding YES or NO, read from the token accounts;
- * - feed: recent buys and sells, decoded from the market's transactions;
- * - about: the rule, who settles it, fees, liquidity and the other venues.
- * "no" and "yes" at the default size stay at the bottom.
+ * Apple Stocks / Apple News-inspired Prediction Detail sheet:
+ * - Clean header with Share & Close circular buttons
+ * - Smooth area line chart (never cluttered default candlesticks) or clean Venue Comparison card
+ * - 3 calm sections: Overview (2x2 key metrics + resolution terms), Takes (SPL Memo), Holders (+ recent swaps)
+ * - Cohesive tinted Apple Yes / No execution bar
  */
 export function PredictionSheet({
   open,
@@ -82,6 +88,8 @@ export function PredictionSheet({
   spotUsd,
   prefs,
   onTrade,
+  onSelectTrader,
+  onMirrorFade,
 }: {
   open: boolean;
   onClose: () => void;
@@ -90,14 +98,17 @@ export function PredictionSheet({
   spotUsd: number | undefined;
   prefs: TradePrefs;
   onTrade: (card: PredictionCard, direction: "left" | "right") => void;
+  onSelectTrader: (wallet: string) => void;
+  onMirrorFade: (card: PredictionCard, action: MirrorAction) => void;
 }) {
-  const [tab, setTab] = useState<Tab>("holders");
+  const [tab, setTab] = useState<Tab>("overview");
   const [tf, setTf] = useState<Timeframe>("1h");
   const [candles, setCandles] = useState<Candle[]>([]);
   const [history, setHistory] = useState<HistoryPoint[]>([]);
   const [activity, setActivity] = useState<PredictionActivity | null>(null);
   const [activityError, setActivityError] = useState(false);
   const { publicKey } = useFlickWallet();
+  const { isFollowing } = useFollowing();
   const { slippageBps } = useSettings().settings;
   const toast = useToast();
   const me = publicKey?.toBase58();
@@ -135,225 +146,309 @@ export function PredictionSheet({
     };
   }, [open, token]);
 
+  const loadActivity = useCallback(async () => {
+    if (!pda) return;
+    try {
+      const res = await fetch(`/api/market?pm=${pda}`, { cache: "no-store" });
+      if (!res.ok) throw new Error(String(res.status));
+      const body = (await res.json()) as PredictionActivity;
+      setActivity(body);
+      setActivityError(false);
+    } catch {
+      setActivityError(true);
+    }
+  }, [pda]);
+
   useEffect(() => {
     if (!open || !pda) return;
-    let stopped = false;
-    const load = async () => {
-      try {
-        const res = await fetch(`/api/market?pm=${pda}`, { cache: "no-store" });
-        if (!res.ok) throw new Error(String(res.status));
-        const body = (await res.json()) as PredictionActivity;
-        if (!stopped) {
-          setActivity(body);
-          setActivityError(false);
-        }
-      } catch {
-        if (!stopped) setActivityError(true);
-      }
-    };
     setActivity(null);
-    setTab("holders");
-    void load();
-    const t = setInterval(() => void load(), ACTIVITY_POLL_MS);
-    return () => {
-      stopped = true;
-      clearInterval(t);
-    };
-  }, [open, pda]);
+    setTab("overview");
+    void loadActivity();
+    const t = setInterval(() => void loadActivity(), ACTIVITY_POLL_MS);
+    return () => clearInterval(t);
+  }, [open, pda, loadActivity]);
 
-  // Polymarket's history as one-point "candles" so the shared chart draws it as a line.
   const historyCandles = useMemo<Candle[]>(() => history.map(([t, p]) => [t, p, p, p, p, 0]), [history]);
 
   if (!card) {
-    return (
-      <Sheet open={open} onClose={onClose} heightFraction={HEIGHT_FRACTION} progress={progress} label="market">
-        {null}
-      </Sheet>
-    );
+    return <Sheet open={open} onClose={onClose} heightFraction={HEIGHT_FRACTION} progress={progress} label="market">{null}</Sheet>;
   }
+
   const yes = card.probYes;
   const holders = activity?.holders ?? [];
+  const takes = activity?.takes ?? [];
+  const myHolder = me ? holders.find((h) => h.owner === me) : undefined;
+
   const share = async () => {
-    const text = `${card.question} · yes ${pct(yes)} on flick`;
+    const url = buildShareUrl(window.location.origin, {
+      cardId: card.id,
+      title: card.question,
+      kind: "prediction",
+      side: myHolder?.side,
+      prob: yes,
+      ref: me,
+    });
+    const text = myHolder
+      ? `${myHolder.side.toUpperCase()} on "${card.question}" (${pct(yes)} yes) on flick`
+      : `${card.question} (${pct(yes)} yes) on flick`;
     try {
-      if (navigator.share) await navigator.share({ title: "flick", text, url: window.location.origin });
+      if (navigator.share) await navigator.share({ title: "flick", text, url });
       else {
-        await navigator.clipboard.writeText(`${text} ${window.location.origin}`);
-        toast.show({ tone: "neutral", text: "link copied", autoDismissMs: 2000 });
+        await navigator.clipboard.writeText(`${text} ${url}`);
+        toast.show({ tone: "neutral", text: "receipt link copied", autoDismissMs: 2000 });
       }
     } catch {
-      // The share sheet was dismissed.
+      // Dismissed.
     }
   };
-  const category = card.event ? card.event.sport : card.external ? card.external.category : card.symbol ? `${card.symbol} price` : "prediction";
+
+  const category = card.event ? card.event.sport : card.external ? card.external.category : card.symbol ? `${card.symbol} Price` : "Prediction";
 
   return (
     <Sheet open={open} onClose={onClose} heightFraction={HEIGHT_FRACTION} progress={progress} label="market">
-      <div className="relative flex shrink-0 items-start gap-1 px-2 pb-1">
-        <Avatar logo={marketLogo(card)} text={(card.symbol ?? card.question).slice(0, 1)} size={48} />
+      {/* Clean Apple Header */}
+      <div className="flex shrink-0 items-start gap-1.5 px-2 pt-0.5 pb-1.5">
+        <Avatar logo={marketLogo(card)} text={(card.symbol ?? card.question).slice(0, 1)} size={40} />
         <div className="min-w-0 flex-1">
-          <p className="text-body font-semibold text-balance">{card.question}</p>
-          <p className="mt-0.5 flex items-center gap-0.5 text-label whitespace-nowrap text-muted">
-            <span className="rounded-full bg-accent/20 px-0.5 font-semibold text-accent">{category}</span>
-            <span className="truncate">{card.expiryTs * 1000 > Date.now() ? `ends ${utcDateTime(card.expiryTs)}` : "resolving"}</span>
+          <h2 className="text-[16px] leading-[21px] font-bold tracking-[-0.02em] text-balance text-text">{card.question}</h2>
+          <p className="mt-0.25 truncate text-[12px] font-medium text-muted">
+            {`${category} · ${card.expiryTs * 1000 > Date.now() ? `Ends ${utcDateTime(card.expiryTs)}` : "Resolving"}`}
           </p>
         </div>
-        <Pressable aria-label="share" className="flex size-5 items-center justify-center" onClick={() => void share()}>
-          <Share size={20} strokeWidth={1.5} />
-        </Pressable>
+        <div className="flex shrink-0 items-center gap-1">
+          <Pressable aria-label="share" className="flex size-[32px] items-center justify-center rounded-full bg-fill text-text" onClick={() => void share()}>
+            <Share size={15} strokeWidth={2} />
+          </Pressable>
+          <Pressable aria-label="close" className="flex size-[32px] items-center justify-center rounded-full bg-fill text-muted" onClick={onClose}>
+            <X size={16} strokeWidth={2.2} />
+          </Pressable>
+        </div>
       </div>
 
-      <ScrollArea className="relative flex-1">
-        <div className="flex flex-col gap-2 pb-2">
-          <div className="flex items-start justify-between gap-2 px-2">
-            <div>
-              <p className="text-price font-bold tracking-tight tabular-nums">{pct(yes)}</p>
-              <p className="text-body text-muted">
-                <span className="text-long">{`yes ${Math.round(yes * 100)}¢`}</span>
-                {" · "}
-                <span className="text-short">{`no ${Math.round((1 - yes) * 100)}¢`}</span>
-                {" · pays $1"}
-              </p>
+      <ScrollArea className="flex-1">
+        <div className="flex flex-col gap-2 pb-4">
+          {/* Hero Probability */}
+          <div className="px-2">
+            <div className="flex items-baseline gap-1.5">
+              <p className="text-[40px] leading-[44px] font-bold tracking-[-0.035em] text-text tabular-nums">{pct(yes)}</p>
+              <span className="text-[15px] font-medium text-muted">chance of Yes</span>
             </div>
-            <div className="pt-1 text-right">
-              <p className="text-title font-bold tabular-nums">{card.liquidityUsd !== null ? usd(card.liquidityUsd) : "—"}</p>
-              <p className="text-body text-muted">liquidity</p>
-            </div>
+            <p className="mt-0.5 text-[14px] font-medium text-muted tabular-nums">
+              <span className="text-long">{`Yes ${Math.round(yes * 100)}¢`}</span>
+              {" · "}
+              <span className="text-short">{`No ${Math.round((1 - yes) * 100)}¢`}</span>
+              {" · Pays $1 if right"}
+            </p>
           </div>
 
+          {/* Smooth Line Chart or Venue Comparison */}
           {symbol && card.strikeUsd !== null ? (
-            <>
-              <CandleChart
-                candles={candles}
-                live={spotUsd ?? null}
-                tf={tf}
-                mode="candles"
-                reference={{ value: card.strikeUsd, label: `strike ${formatUsd(card.strikeUsd)}` }}
-              />
-              <div className="flex items-center gap-0.5 px-2">
-                {(Object.keys(TIMEFRAMES) as Timeframe[]).map((k) => (
-                  <Pressable
-                    key={k}
-                    aria-pressed={tf === k}
-                    onClick={() => setTf(k)}
-                    className={`h-4 flex-1 rounded-full text-label font-semibold uppercase ${tf === k ? "bg-surface text-text" : "text-muted"}`}
-                  >
-                    {k}
-                  </Pressable>
-                ))}
+            <div className="px-2">
+              <div className="inset-group py-1.5">
+                <CandleChart
+                  candles={candles}
+                  live={spotUsd ?? null}
+                  tf={tf}
+                  mode="line"
+                  reference={{ value: card.strikeUsd, label: `Strike ${formatUsd(card.strikeUsd)}` }}
+                />
+                <div className="mt-1.5 flex items-center gap-0.5 px-1.5">
+                  {(Object.keys(TIMEFRAMES) as Timeframe[]).map((k) => (
+                    <Pressable
+                      key={k}
+                      aria-pressed={tf === k}
+                      onClick={() => setTf(k)}
+                      className={`h-[30px] flex-1 rounded-full text-[12px] font-semibold uppercase ${
+                        tf === k ? "bg-surface text-text" : "text-muted"
+                      }`}
+                    >
+                      {k}
+                    </Pressable>
+                  ))}
+                </div>
               </div>
-            </>
+            </div>
           ) : token && historyCandles.length > 1 ? (
-            <>
-              <CandleChart candles={historyCandles} live={yes} tf="6h" mode="line" format={pct} />
-              <p className="px-2 text-label text-muted">{`line: polymarket's yes price, last week · tag: flick now`}</p>
-            </>
+            <div className="px-2">
+              <div className="inset-group py-1.5">
+                <CandleChart candles={historyCandles} live={yes} tf="6h" mode="line" format={pct} />
+                <p className="mt-1 px-2 text-[11px] font-medium text-muted">Polymarket 7-day Yes probability</p>
+              </div>
+            </div>
           ) : (
             <VenueBars card={card} />
           )}
 
+          {/* 3 Clean Apple Sections */}
           <Tabs
-            tabs={["holders", "feed", "about"] as const}
+            tabs={["overview", "takes", "holders"] as const}
             value={tab}
             onChange={setTab}
-            label={(k) => (k === "holders" && activity ? `holders (${holders.length})` : k)}
+            label={(k) =>
+              k === "overview"
+                ? "Overview"
+                : k === "takes"
+                  ? takes.length > 0
+                    ? `Takes (${takes.length})`
+                    : "Takes"
+                  : activity
+                    ? `Holders (${holders.length})`
+                    : "Holders"
+            }
           />
 
           <div role="tabpanel" className="px-2">
-            {tab !== "about" && !activity && (
-              <p className="py-2 text-body text-muted">{activityError ? "couldn't read the market right now." : "loading…"}</p>
-            )}
-
-            {tab === "holders" && activity && (
-              <>
-                <div className="flex items-center justify-between pb-1 text-body text-muted">
-                  <span>{`${holders.filter((h) => h.side === "yes").length} yes · ${holders.filter((h) => h.side === "no").length} no`}</span>
-                  <span>shares · worth now</span>
-                </div>
-                {holders.length === 0 && <p className="py-2 text-body text-muted">no one holds this yet. be the first.</p>}
-                <ul className="flex flex-col">
-                  {holders.map((h) => (
-                    <li key={`${h.owner}-${h.side}`}>
-                      <a href={explorer("address", h.owner)} target="_blank" rel="noreferrer" className="flex items-center gap-1 py-1">
-                        <Avatar text={h.owner.slice(0, 2)} background={addressGradient(h.owner)} />
-                        <span className="flex min-w-0 flex-1 items-center gap-0.5 text-body font-medium">
-                          {h.owner === me ? "you" : shortAddress(h.owner)}
-                          <SideBadge up={h.side === "yes"}>{h.side}</SideBadge>
-                        </span>
-                        <span className="text-right tabular-nums">
-                          <span className="block text-body font-semibold">{h.shares.toFixed(2)}</span>
-                          <span className="block text-label text-muted">{usd(h.shares * (h.side === "yes" ? yes : 1 - yes))}</span>
-                        </span>
-                      </a>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-
-            {tab === "feed" && activity && (
-              <>
-                {activity.trades.length === 0 && <p className="py-2 text-body text-muted">no trades yet.</p>}
-                <ul className="flex flex-col">
-                  {activity.trades.map((t) => (
-                    <li key={t.signature}>
-                      <a href={explorer("tx", t.signature)} target="_blank" rel="noreferrer" className="flex items-center gap-1 py-1">
-                        <Avatar text={t.trader.slice(0, 2)} background={addressGradient(t.trader)} />
-                        <span className="min-w-0 flex-1">
-                          <span className="flex flex-wrap items-center gap-0.5 text-body">
-                            <span className="font-medium">{t.trader === me ? "you" : shortAddress(t.trader)}</span>
-                            <span className="text-muted">{t.action}</span>
-                            <SideBadge up={t.side === "yes"}>{`${t.shares.toFixed(2)} ${t.side}`}</SideBadge>
-                          </span>
-                          <span className="block text-label text-muted">{t.time ? ago(t.time) : "just now"}</span>
-                        </span>
-                        {t.usd !== null && <span className="text-body font-semibold tabular-nums">{usd(t.usd)}</span>}
-                      </a>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-
-            {tab === "about" && (
+            {tab === "overview" && (
               <div className="flex flex-col gap-2">
+                <div className="grid grid-cols-2 gap-1">
+                  <div className="inset-group rounded-tile p-1.5">
+                    <p className="text-[11px] font-semibold tracking-[0.03em] text-muted uppercase">Pool Liquidity</p>
+                    <p className="mt-0.5 text-[16px] font-bold text-text tabular-nums">
+                      {card.liquidityUsd !== null ? usd(card.liquidityUsd) : "—"}
+                    </p>
+                    <p className="text-[11px] text-muted">$PREDICT pm-AMM</p>
+                  </div>
+                  <div className="inset-group rounded-tile p-1.5">
+                    <p className="text-[11px] font-semibold tracking-[0.03em] text-muted uppercase">Settlement</p>
+                    <p className="mt-0.5 text-[15px] font-bold text-text">
+                      {card.resolverBacked ? "Trustless Pyth" : "Flick Keeper"}
+                    </p>
+                    <p className="text-[11px] text-muted">{card.resolverBacked ? "Zero admin key" : "Official result"}</p>
+                  </div>
+                </div>
+
                 <Details rows={predictionOrderDetails(card, prefs.sizeUsd, slippageBps)} />
+
                 {card.external && (
                   <a
                     href={card.external.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="flex items-center justify-between rounded-card border border-border px-2 py-1.5 text-body"
+                    className="inset-group flex items-center justify-between px-2 py-1.5 text-[14px]"
                   >
                     <span className="flex items-center gap-1">
-                      <Avatar logo={VENUE_LOGOS[card.external.source]} text={card.external.source.slice(0, 1)} size={32} />
-                      {card.external.source === "panta" ? "Powered by Panta" : `on ${card.external.source}`}
+                      <Avatar logo={VENUE_LOGOS[card.external.source]} text={card.external.source.slice(0, 1)} size={28} />
+                      <span className="font-semibold text-text">
+                        {card.external.source === "panta" ? "Powered by Panta" : `View on ${card.external.source}`}
+                      </span>
                     </span>
-                    <span className="flex items-center gap-0.5 font-medium">
-                      open
-                      <ExternalLink size={16} strokeWidth={1.5} />
-                    </span>
+                    <ExternalLink size={15} strokeWidth={2} className="text-accent" />
                   </a>
                 )}
-                {card.symbol && card.strikeUsd !== null && (
-                  <p className="text-label text-muted">{`chart: coinbase spot candles for ${card.symbol}; the market settles on pyth's price.`}</p>
-                )}
-                {activity && <p className="text-label text-muted">{`updated ${ago(activity.updatedAt / 1000)}`}</p>}
               </div>
+            )}
+
+            {tab === "takes" && (
+              !activity ? (
+                <div className="inset-group px-2 py-2 text-[14px] text-muted">
+                  {activityError ? "Couldn't load takes right now." : "Loading on-chain takes…"}
+                </div>
+              ) : (
+                <TakesTab
+                  marketKey={card.marketPda}
+                  takes={takes}
+                  myPositionLabel={myHolder ? `${myHolder.shares.toFixed(1)} ${myHolder.side}` : null}
+                  onPosted={() => void loadActivity()}
+                  onSelectTrader={onSelectTrader}
+                  onMirrorFade={(action) => onMirrorFade(card, action)}
+                />
+              )
+            )}
+
+            {tab === "holders" && (
+              !activity ? (
+                <div className="inset-group px-2 py-2 text-[14px] text-muted">
+                  {activityError ? "Couldn't load holders right now." : "Loading on-chain holders…"}
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  <div>
+                    <p className="mb-1 px-0.5 text-[12px] font-semibold tracking-[0.03em] text-muted uppercase">
+                      {`Holders · ${holders.filter((h) => h.side === "yes").length} Yes · ${holders.filter((h) => h.side === "no").length} No`}
+                    </p>
+                    {holders.length === 0 ? (
+                      <div className="inset-group px-2 py-2 text-[14px] text-muted">No holders yet.</div>
+                    ) : (
+                      <ul className="inset-group divide-y divide-border px-2">
+                        {holders.map((h) => (
+                          <li key={`${h.owner}-${h.side}`}>
+                            <button
+                              type="button"
+                              onClick={() => onSelectTrader(h.owner)}
+                              className="flex w-full items-center gap-1.25 py-1.25 text-left"
+                            >
+                              <Avatar text={h.owner.slice(0, 2)} background={addressGradient(h.owner)} size={34} />
+                              <span className="flex min-w-0 flex-1 flex-wrap items-center gap-0.75 text-[14px] font-semibold text-text">
+                                {h.owner === me ? "You" : shortAddress(h.owner)}
+                                <SideBadge up={h.side === "yes"}>{h.side}</SideBadge>
+                                {isFollowing(h.owner) && (
+                                  <span className="rounded-full bg-accent/18 px-1 py-[1px] text-[11px] font-semibold text-accent">Following</span>
+                                )}
+                              </span>
+                              <span className="text-right tabular-nums">
+                                <span className="block text-[14px] font-semibold text-text">{h.shares.toFixed(1)}</span>
+                                <span className="block text-[12px] text-muted">{usd(h.shares * (h.side === "yes" ? yes : 1 - yes))}</span>
+                              </span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+
+                  {activity.trades.length > 0 && (
+                    <div>
+                      <p className="mb-1 px-0.5 text-[12px] font-semibold tracking-[0.03em] text-muted uppercase">Recent Activity</p>
+                      <ul className="inset-group divide-y divide-border px-2">
+                        {activity.trades.slice(0, 6).map((t) => (
+                          <li key={t.signature} className="flex items-center justify-between gap-1.5 py-1.25">
+                            <button
+                              type="button"
+                              onClick={() => onSelectTrader(t.trader)}
+                              className="min-w-0 flex-1 text-left"
+                            >
+                              <span className="flex flex-wrap items-center gap-0.75 text-[13px]">
+                                <span className="font-semibold text-text">{t.trader === me ? "You" : shortAddress(t.trader)}</span>
+                                <span className="text-muted">{t.action}</span>
+                                <SideBadge up={t.side === "yes"}>{`${t.shares.toFixed(1)} ${t.side}`}</SideBadge>
+                              </span>
+                              <span className="block text-[11px] text-muted">{t.time ? ago(t.time) : "Just now"}</span>
+                            </button>
+                            <a
+                              href={explorer("tx", t.signature)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="shrink-0 text-[13px] font-semibold text-text tabular-nums"
+                            >
+                              {t.usd !== null ? usd(t.usd) : "Tx ↗"}
+                            </a>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )
             )}
           </div>
         </div>
       </ScrollArea>
 
-      <div className="pb-safe relative flex shrink-0 gap-1 border-t border-border px-2 pt-1.5 pb-1.5">
+      {/* Calm Tinted Apple Execution Bar */}
+      <div className="pb-safe flex shrink-0 gap-1.25 border-t border-border px-2 py-1.5">
         <Pressable
-          className="h-6 flex-1 rounded-full bg-short text-body font-semibold text-on-media"
+          className="flex h-[50px] flex-1 items-center justify-center gap-0.75 rounded-full border border-short/30 bg-short/16 text-[15px] font-semibold text-short"
           onClick={() => onTrade(card, "left")}
         >
-          {`no ${Math.round((1 - yes) * 100)}¢ · $${prefs.sizeUsd}`}
+          <X size={16} strokeWidth={2.4} aria-hidden />
+          <span>{`No ${Math.round((1 - yes) * 100)}¢ · $${prefs.sizeUsd}`}</span>
         </Pressable>
-        <Pressable className="h-6 flex-1 rounded-full bg-long text-body font-semibold text-on-media" onClick={() => onTrade(card, "right")}>
-          {`yes ${Math.round(yes * 100)}¢ · $${prefs.sizeUsd}`}
+        <Pressable
+          className="flex h-[50px] flex-1 items-center justify-center gap-0.75 rounded-full border border-long/30 bg-long/16 text-[15px] font-semibold text-long"
+          onClick={() => onTrade(card, "right")}
+        >
+          <Check size={16} strokeWidth={2.5} aria-hidden />
+          <span>{`Yes ${Math.round(yes * 100)}¢ · $${prefs.sizeUsd}`}</span>
         </Pressable>
       </div>
     </Sheet>
