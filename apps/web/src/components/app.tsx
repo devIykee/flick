@@ -7,6 +7,7 @@ import { useBalances } from "@/components/balance-provider";
 import { usePersistentFlag } from "@/hooks/use-persistent-flag";
 
 import { Feed } from "./feed";
+import { LandscapeGuard } from "./landscape-guard";
 import { FUND_AFTER_PASSKEY, Onboarding } from "./onboarding";
 
 /**
@@ -59,6 +60,7 @@ export function App() {
           />
         )}
       </AnimatePresence>
+      <LandscapeGuard />
     </>
   );
 }

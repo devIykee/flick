@@ -104,6 +104,26 @@
   bottom: calc(env(safe-area-inset-bottom) + 14px);
 }
 
+.landscape-guard {
+  display: none;
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .landscape-guard {
+    display: flex;
+  }
+}
+
+@media (max-height: 640px) {
+  .feed-card-body {
+    padding: 12px 14px;
+  }
+  .feed-card-price {
+    font-size: 36px;
+    line-height: 40px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-skeleton {
     animation: none;

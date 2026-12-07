@@ -83,7 +83,7 @@ function BigNumber({
   const tone = paused ? "text-muted" : flash === "long" ? "text-long" : flash === "short" ? "text-short" : "text-text";
   return (
     <div className="flex items-baseline gap-1.5">
-      <div className={`text-price font-bold tabular-nums transition-colors duration-200 ${tone}`}>
+      <div className={`feed-card-price text-price font-bold tabular-nums transition-colors duration-200 ${tone}`}>
         <NumberFlow value={value} format={format} locales="en-US" />
       </div>
       {suffix && <span className="text-[15px] font-medium text-muted">{suffix}</span>}
@@ -213,9 +213,9 @@ export function FeedCard({
     <article className="card-rim relative isolate h-full overflow-hidden rounded-card bg-surface text-text">
       {!event && !external && !isMedium && <CardAmbient symbol={card.symbol} />}
 
-      <div className="relative flex h-full flex-col justify-between p-2.5">
+      <div className="feed-card-body relative flex h-full flex-col justify-between p-2.5">
         {/* 1 & 2. Quiet Top Row + Clean Header */}
-        <div onPointerDown={tapHandler(onOpen)}>
+        <div className="shrink-0" onPointerDown={tapHandler(onOpen)}>
           <div
             className={`flex items-center justify-between gap-1 ${
               isMedium ? "border-b border-border pb-1.25" : ""
@@ -266,7 +266,7 @@ export function FeedCard({
           ) : (
             <div className="mt-1.75 flex items-start justify-between gap-1">
               <h2
-                className={`font-bold text-balance text-text ${
+                className={`line-clamp-3 font-bold text-balance text-text ${
                   isMedium
                     ? "text-[23px] leading-[29px] tracking-[-0.03em]"
                     : "text-[21px] leading-[26px] tracking-[-0.025em]"
@@ -281,9 +281,9 @@ export function FeedCard({
 
         {/* 3 & 4. Focal Visual + Hero Number (1 clean subtitle only) */}
         {event ? (
-          <div className="flex min-h-0 flex-1 flex-col justify-center gap-2 py-1.5" onPointerDown={tapHandler(onOpen)}>
+          <div className="flex min-h-0 flex-1 flex-col justify-center gap-2 overflow-hidden py-1.5" onPointerDown={tapHandler(onOpen)}>
             <SportsMediaBox event={event} active={active} />
-            <div>
+            <div className="shrink-0">
               <BigNumber value={yes} format={PERCENT_0} paused={false} suffix={`${event.home} to win`} />
               <p className="mt-0.5 truncate text-[13px] font-medium text-muted tabular-nums">
                 {event.league}
@@ -292,9 +292,9 @@ export function FeedCard({
             </div>
           </div>
         ) : external ? (
-          <div className="flex min-h-0 flex-1 flex-col justify-center gap-2 py-1.5" onPointerDown={tapHandler(onOpen)}>
+          <div className="flex min-h-0 flex-1 flex-col justify-center gap-2 overflow-hidden py-1.5" onPointerDown={tapHandler(onOpen)}>
             <ExternalMediaBox external={external} />
-            <div>
+            <div className="shrink-0">
               <BigNumber value={yes} format={PERCENT_0} paused={false} suffix="chance of Yes" />
               <p className="mt-0.5 truncate text-[13px] font-medium text-muted tabular-nums">
                 {firstVenue ? `${firstVenue.venue} ${Math.round(firstVenue.yes * 100)}% · ` : ""}
@@ -303,7 +303,7 @@ export function FeedCard({
             </div>
           </div>
         ) : (
-          <div className="flex min-h-0 flex-1 flex-col justify-center gap-2 py-2" onPointerDown={tapHandler(onOpen)}>
+          <div className="flex min-h-0 flex-1 flex-col justify-center gap-2 overflow-hidden py-2" onPointerDown={tapHandler(onOpen)}>
             <div>
               {isPerp ? (
                 <BigNumber value={live} format={priceFormat(card.open24hUsd ?? live)} paused={paused} />

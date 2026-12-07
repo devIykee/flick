@@ -392,7 +392,7 @@ const CAPTIONS = {
 function TutorialCaption({ direction, kind }: { direction: SwipeDirection; kind: FeedCardData["kind"] }) {
   const Icon = HINT_ICONS[direction];
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-20 z-20 flex justify-center" aria-live="polite">
+    <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center" aria-live="polite">
       <div className="material flex h-5 items-center gap-1 rounded-full px-2 text-body">
         <Icon size={20} strokeWidth={1.5} aria-hidden />
         {CAPTIONS[kind][direction]}
