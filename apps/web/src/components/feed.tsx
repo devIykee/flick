@@ -22,6 +22,7 @@ import { PERP_MARKETS } from "@/lib/markets";
 import { FEED_SCALE_UNDER_SHEET } from "@/lib/physics";
 
 import { CardStack } from "./card-stack";
+import { useHandles } from "./handles-provider";
 import { useSettings } from "./settings-provider";
 import { ConfirmSheet, type PendingTrade } from "./confirm-sheet";
 import { CreateMarketSheet } from "./create-market-sheet";
@@ -65,7 +66,7 @@ export function Feed({
 }) {
   const [pinnedCardId, setPinnedCardId] = useState<string | null>(null);
   const [includePda, setIncludePda] = useState<string | null>(null);
-  const [sharedByLabel, setSharedByLabel] = useState<string | null>(null);
+  const [sharedRef, setSharedRef] = useState<{ ref: string; side: string | null } | null>(null);
   const { feed, refresh: refreshFeed } = useFeed(includePda);
   const cards = feed?.cards ?? null;
   const prices = useLivePrices();
@@ -82,6 +83,7 @@ export function Feed({
   const ready = cards !== null && Object.keys(prices).length > 0;
   const wallet = useFlickWallet();
   const balances = useBalances();
+  const handles = useHandles();
   const toast = useToast();
 
   // Parse deep-linked call receipt params (`?card=<id>&ref=<wallet>&side=<side>`).
@@ -89,7 +91,7 @@ export function Feed({
     const params = new URLSearchParams(window.location.search);
     const cardParam = params.get("card")?.trim();
     const refParam = params.get("ref")?.trim();
-    const sideParam = params.get("side")?.trim();
+    const sideParam = params.get("side")?.trim() ?? null;
     if (cardParam) {
       setPinnedCardId(cardParam);
       if (cardParam.startsWith("prediction-")) {
@@ -97,10 +99,18 @@ export function Feed({
       }
     }
     if (refParam) {
-      const shortRef = refParam.length > 10 ? `${refParam.slice(0, 4)}…${refParam.slice(-4)}` : refParam;
-      setSharedByLabel(sideParam ? `${shortRef} · ${sideParam}` : shortRef);
+      setSharedRef({ ref: refParam, side: sideParam });
     }
   }, []);
+
+  const sharedByLabel = sharedRef
+    ? (() => {
+        const display =
+          handles.handleOf(sharedRef.ref) ??
+          (sharedRef.ref.length > 10 ? `${sharedRef.ref.slice(0, 4)}…${sharedRef.ref.slice(-4)}` : sharedRef.ref);
+        return sharedRef.side ? `${display} · ${sharedRef.side}` : display;
+      })()
+    : null;
 
   const needFunds = useCallback(() => {
     const getFunds = async () => {

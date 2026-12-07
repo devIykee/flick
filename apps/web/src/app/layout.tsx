@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { ToastProvider } from "@/components/toast";
 import { WalletProvider } from "@/components/WalletProvider";
 import { BalanceProvider } from "@/components/balance-provider";
+import { HandlesProvider } from "@/components/handles-provider";
 import { SettingsProvider } from "@/components/settings-provider";
 
 import { THEME_BOOT_SCRIPT } from "@/lib/themes";
@@ -55,7 +56,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <WalletProvider>
           <BalanceProvider>
             <SettingsProvider>
-              <ToastProvider>{children}</ToastProvider>
+              <HandlesProvider>
+                <ToastProvider>{children}</ToastProvider>
+              </HandlesProvider>
             </SettingsProvider>
           </BalanceProvider>
         </WalletProvider>

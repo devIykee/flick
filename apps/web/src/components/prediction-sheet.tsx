@@ -21,7 +21,8 @@ import { ago, predictionOrderDetails, usd, utcDateTime } from "@/lib/trade-detai
 
 import { CandleChart } from "./candle-chart";
 import { Details } from "./details";
-import { Avatar, explorer, shortAddress, SideBadge, Tabs } from "./market-bits";
+import { useHandles } from "./handles-provider";
+import { Avatar, explorer, SideBadge, Tabs } from "./market-bits";
 import { Pressable } from "./pressable";
 import { ScrollArea } from "./scroll-area";
 import { useSettings } from "./settings-provider";
@@ -115,6 +116,7 @@ export function PredictionSheet({
   const wallet = useFlickWallet();
   const { publicKey } = wallet;
   const { isFollowing } = useFollowing();
+  const { labelOf, avatarText } = useHandles();
   const { slippageBps } = useSettings().settings;
   const toast = useToast();
   const me = publicKey?.toBase58();
@@ -393,9 +395,9 @@ export function PredictionSheet({
                         <button
                           type="button"
                           onClick={() => onSelectTrader(card.creator!)}
-                          className="mt-0.5 block text-left text-[15px] font-bold text-text underline decoration-border"
+                          className="mt-0.5 block truncate text-left text-[15px] font-bold text-text underline decoration-border"
                         >
-                          {isCreator ? "You (Creator)" : shortAddress(card.creator)}
+                          {isCreator ? `${labelOf(card.creator, me)} (Creator)` : labelOf(card.creator, me)}
                         </button>
                         <p className="text-[11px] text-muted">1% creator fee</p>
                       </>
@@ -470,9 +472,9 @@ export function PredictionSheet({
                               onClick={() => onSelectTrader(h.owner)}
                               className="flex w-full items-center gap-1.25 py-1.25 text-left"
                             >
-                              <Avatar text={h.owner.slice(0, 2)} background={addressGradient(h.owner)} size={34} />
+                              <Avatar text={avatarText(h.owner)} background={addressGradient(h.owner)} size={34} />
                               <span className="flex min-w-0 flex-1 flex-wrap items-center gap-0.75 text-[14px] font-semibold text-text">
-                                {h.owner === me ? "You" : shortAddress(h.owner)}
+                                {labelOf(h.owner, me)}
                                 <SideBadge up={h.side === "yes"}>{h.side}</SideBadge>
                                 {isFollowing(h.owner) && (
                                   <span className="rounded-full bg-accent/18 px-1 py-[1px] text-[11px] font-semibold text-accent">Following</span>
@@ -501,7 +503,7 @@ export function PredictionSheet({
                               className="min-w-0 flex-1 text-left"
                             >
                               <span className="flex flex-wrap items-center gap-0.75 text-[13px]">
-                                <span className="font-semibold text-text">{t.trader === me ? "You" : shortAddress(t.trader)}</span>
+                                <span className="font-semibold text-text">{labelOf(t.trader, me)}</span>
                                 <span className="text-muted">{t.action}</span>
                                 <SideBadge up={t.side === "yes"}>{`${t.shares.toFixed(1)} ${t.side}`}</SideBadge>
                               </span>

@@ -19,6 +19,8 @@ import type { AdminAction, AdminMarketKind, AdminStatus } from "@/lib/admin-type
 import { ASSET_SYMBOLS, type AssetSymbol } from "@/lib/assets";
 import { fundingLabel, usd, usdCompact, utcDateTime } from "@/lib/trade-details";
 
+import { useHandles } from "./handles-provider";
+
 const SECRET_KEY = "flick_admin_secret";
 const MODE_KEY = "flick_admin_theme";
 const REFRESH_MS = 15_000;
@@ -65,6 +67,7 @@ const KIND_LABELS: Record<AdminMarketKind, string> = {
  * - Operator Pyth market composer and chronological on-chain activity log.
  */
 export function AdminPanel() {
+  const { handleOf } = useHandles();
   const [secret, setSecret] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [status, setStatus] = useState<AdminStatus | null>(null);
@@ -797,7 +800,10 @@ export function AdminPanel() {
                             rel="noreferrer"
                             className={`inline-flex items-center gap-[3px] hover:underline ${c.muted}`}
                           >
-                            {`Creator ${shortAddr(m.creator)}`} <ExternalLink size={11} />
+                            {handleOf(m.creator)
+                              ? `Creator ${handleOf(m.creator)} (${shortAddr(m.creator)})`
+                              : `Creator ${shortAddr(m.creator)}`}{" "}
+                            <ExternalLink size={11} />
                           </a>
                           <span className={c.muted}>·</span>
                           <span className={`tabular-nums ${c.muted}`}>{`Ends ${utcDateTime(m.expiryTs)}`}</span>

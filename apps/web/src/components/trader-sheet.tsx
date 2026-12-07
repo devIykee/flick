@@ -10,6 +10,7 @@ import { formatUsd } from "@/lib/assets";
 import { addressGradient } from "@/lib/colors";
 import { usd } from "@/lib/trade-details";
 
+import { useHandles } from "./handles-provider";
 import { Avatar, explorer, shortAddress, SideBadge, signedUsd } from "./market-bits";
 import { Pressable } from "./pressable";
 import { ScrollArea } from "./scroll-area";
@@ -54,6 +55,7 @@ export function TraderSheet({
   const [error, setError] = useState(false);
   const { publicKey } = useFlickWallet();
   const { isFollowing, toggleFollow } = useFollowing();
+  const { handleOf, labelOf, avatarText } = useHandles();
   const toast = useToast();
   const me = publicKey?.toBase58();
 
@@ -80,13 +82,16 @@ export function TraderSheet({
 
   const following = wallet ? isFollowing(wallet) : false;
   const isMe = wallet !== null && wallet === me;
+  const traderHandle = handleOf(wallet);
+  const traderName = wallet ? labelOf(wallet, me) : "";
 
   const handleFollow = () => {
     if (!wallet) return;
     const nowFollowing = toggleFollow(wallet);
+    const display = handleOf(wallet) ?? shortAddress(wallet);
     toast.show({
       tone: "neutral",
-      text: nowFollowing ? `privately following ${shortAddress(wallet)}` : `unfollowed ${shortAddress(wallet)}`,
+      text: nowFollowing ? `privately following ${display}` : `unfollowed ${display}`,
       autoDismissMs: 2000,
     });
   };
@@ -94,7 +99,8 @@ export function TraderSheet({
   const renderPerp = (p: TraderPerpPosition) => {
     const entryDelta =
       p.liveUsd !== null && p.entryUsd > 0 ? ((p.liveUsd - p.entryUsd) / p.entryUsd) * 100 : null;
-    const entryNote = `${shortAddress(profile!.wallet)} entered ${p.isLong ? "long" : "short"} at ${formatUsd(p.entryUsd)}${
+    const actor = handleOf(profile!.wallet) ?? shortAddress(profile!.wallet);
+    const entryNote = `${actor} entered ${p.isLong ? "long" : "short"} at ${formatUsd(p.entryUsd)}${
       p.liveUsd !== null && entryDelta !== null
         ? ` · now ${formatUsd(p.liveUsd)} (${entryDelta >= 0 ? "+" : ""}${entryDelta.toFixed(1)}%)`
         : ""
@@ -153,7 +159,8 @@ export function TraderSheet({
 
   const renderPred = (p: TraderPredictionPosition) => {
     const isYes = p.side === "yes";
-    const entryNote = `${shortAddress(profile!.wallet)} holds ${p.shares.toFixed(1)} ${p.side.toUpperCase()}${
+    const actor = handleOf(profile!.wallet) ?? shortAddress(profile!.wallet);
+    const entryNote = `${actor} holds ${p.shares.toFixed(1)} ${p.side.toUpperCase()}${
       p.probYes !== null ? ` · yes now ${Math.round(p.probYes * 100)}¢` : ""
     }`;
     return (
@@ -214,10 +221,10 @@ export function TraderSheet({
       {wallet && (
         <>
           <div className="flex shrink-0 items-center gap-1.5 px-2 pb-1.5">
-            <Avatar text={wallet.slice(0, 2)} background={addressGradient(wallet)} size={42} />
+            <Avatar text={avatarText(wallet)} background={addressGradient(wallet)} size={42} />
             <div className="min-w-0 flex-1">
               <p className="truncate text-[18px] leading-[22px] font-bold tracking-[-0.02em] text-text">
-                {isMe ? "You" : shortAddress(wallet)}
+                {traderName}
               </p>
               <a
                 href={explorer("address", wallet)}
@@ -225,7 +232,7 @@ export function TraderSheet({
                 rel="noreferrer"
                 className="inline-flex items-center gap-0.5 text-[12px] font-medium text-muted"
               >
-                <span>Solana Explorer</span>
+                <span>{traderHandle ? `${shortAddress(wallet)} · Explorer` : "Solana Explorer"}</span>
                 <ExternalLink size={11} strokeWidth={2} />
               </a>
             </div>

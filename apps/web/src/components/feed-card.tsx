@@ -14,6 +14,7 @@ import { assetLogo } from "@/lib/logos";
 import type { PositionItem } from "@/lib/prediction-positions";
 
 import { CardAmbient, ExternalMediaBox, SportsMediaBox } from "./card-backdrop";
+import { useHandles } from "./handles-provider";
 import { Pressable } from "./pressable";
 import { SentimentBar } from "./sentiment-bar";
 import { useSettings } from "./settings-provider";
@@ -165,6 +166,7 @@ export function FeedCard({
   sharedBy?: string | null;
 }) {
   const { settings } = useSettings();
+  const { handleOf } = useHandles();
   const now = useNow();
   const isPerp = card.kind === "perp";
   const paused = isPerp && (price?.isPaused ?? true);
@@ -181,7 +183,7 @@ export function FeedCard({
   const community = card.kind === "prediction" && Boolean(card.community);
   const creatorShort =
     card.kind === "prediction" && card.creator
-      ? `${card.creator.slice(0, 4)}…${card.creator.slice(-4)}`
+      ? (handleOf(card.creator) ?? `${card.creator.slice(0, 4)}…${card.creator.slice(-4)}`)
       : null;
 
   const category = isPerp

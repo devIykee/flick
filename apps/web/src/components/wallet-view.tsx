@@ -1,8 +1,9 @@
 "use client";
 
 import { computeUnrealizedPnl1e6, USDC_PRECISION, type PythPriceSnapshot } from "@flick/sdk";
+import { Transaction } from "@solana/web3.js";
 import bs58 from "bs58";
-import { Copy, Droplet, ExternalLink, Fingerprint, KeyRound, RefreshCw } from "lucide-react";
+import { AtSign, Copy, Droplet, ExternalLink, Fingerprint, KeyRound, RefreshCw } from "lucide-react";
 import { useState } from "react";
 
 import { useActivity } from "@/hooks/use-activity";
@@ -10,10 +11,12 @@ import { usePasskey } from "@/hooks/use-passkey";
 import { TILE } from "@/lib/colors";
 import type { FeedCard, MarketSymbol } from "@/lib/feed-types";
 import { devnetExplorerTxUrl } from "@/lib/flick";
+import { buildSetHandleIx, HANDLE_MAX_LEN, normalizeHandle } from "@/lib/handles";
 import type { PositionItem } from "@/lib/prediction-positions";
 import { ago, usd } from "@/lib/trade-details";
 
 import { useBalances } from "./balance-provider";
+import { useHandles } from "./handles-provider";
 import { Pressable } from "./pressable";
 import { QrCode } from "./qr-code";
 import { useToast } from "./toast";
@@ -21,6 +24,7 @@ import { useFlickWallet } from "./WalletProvider";
 
 const to1e6 = (v: number) => BigInt(Math.round(v * USDC_PRECISION));
 const explorerAddress = (a: string) => `https://explorer.solana.com/address/${a}?cluster=devnet`;
+const MIN_SOL_FOR_HANDLE = 0.001;
 
 /** What open positions are worth now: perp collateral plus live PnL, predictions at their side's price. */
 export function positionsValueUsd(
@@ -53,6 +57,7 @@ export function positionsValueUsd(
 /**
  * Apple Wallet-inspired account screen:
  * - Matte Titanium dark balance card (replacing clashing web3 purple)
+ * - On-chain `@username` claim & edit card (SPL Memo v1)
  * - Concentric 14px rounded-square action tiles & framed QR receive card
  * - iOS inset grouped recent activity feed
  */
@@ -69,13 +74,23 @@ export function WalletView({
 }) {
   const wallet = useFlickWallet();
   const balances = useBalances();
+  const handles = useHandles();
   const toast = useToast();
   const activity = useActivity(active);
   const passkey = usePasskey(positions.length);
   const [revealKey, setRevealKey] = useState(false);
   const [showAll, setShowAll] = useState(false);
+  const [editingHandle, setEditingHandle] = useState(false);
+  const [handleDraft, setHandleDraft] = useState("");
+  const [savingHandle, setSavingHandle] = useState(false);
   const address = wallet.publicKey?.toBase58() ?? "";
+  const currentHandle = handles.handleOf(address);
+  const currentBare = currentHandle ? currentHandle.slice(1) : "";
   const inPositions = positionsValueUsd(positions, prices, cards);
+
+  const avail = handleDraft ? handles.checkAvailability(handleDraft, address) : null;
+  const unchanged = Boolean(avail?.ok && avail.handle && avail.handle === currentBare);
+  const canSaveHandle = Boolean(wallet.publicKey && avail?.ok && !unchanged && !savingHandle);
 
   const copy = async (text: string, what: string) => {
     try {
@@ -99,6 +114,46 @@ export function WalletView({
     }
   };
 
+  const startEditHandle = () => {
+    setHandleDraft(currentBare);
+    setEditingHandle(true);
+  };
+
+  const saveHandle = async () => {
+    if (!wallet.publicKey || !avail?.ok || !avail.handle || unchanged || savingHandle) return;
+    if (balances.loaded && balances.sol < MIN_SOL_FOR_HANDLE) {
+      toast.show({
+        tone: "neutral",
+        text: "need devnet SOL to save username",
+        action: { label: "get funds", onPress: () => void getFunds() },
+      });
+      return;
+    }
+    setSavingHandle(true);
+    const nextHandle = avail.handle;
+    const pending = toast.show({ tone: "neutral", text: `claiming @${nextHandle} on-chain`, spinner: true });
+    try {
+      const ix = buildSetHandleIx(wallet.publicKey, nextHandle);
+      const sig = await wallet.signAndSend(new Transaction().add(ix));
+      handles.setOptimistic(address, nextHandle);
+      void handles.refresh(true);
+      void activity.reload();
+      setEditingHandle(false);
+      toast.hide(pending);
+      toast.show({
+        tone: "long",
+        text: `claimed @${nextHandle}`,
+        link: { label: "view tx", href: devnetExplorerTxUrl(sig) },
+        autoDismissMs: 3500,
+      });
+    } catch {
+      toast.hide(pending);
+      toast.show({ tone: "short", text: "username failed · need devnet SOL", autoDismissMs: 3000 });
+    } finally {
+      setSavingHandle(false);
+    }
+  };
+
   const action =
     "inset-group flex h-[68px] flex-1 flex-col items-center justify-center gap-0.75 rounded-tile text-[12px] font-semibold text-text disabled:text-muted";
 
@@ -115,7 +170,9 @@ export function WalletView({
         }}
       >
         <div className="flex items-center justify-between">
-          <p className="text-[11px] font-semibold tracking-[0.06em] text-white/65 uppercase">USDC Balance · Devnet</p>
+          <p className="text-[11px] font-semibold tracking-[0.06em] text-white/65 uppercase">
+            {currentHandle ? `${currentHandle} · Devnet` : "USDC Balance · Devnet"}
+          </p>
           <span className="rounded-full bg-white/10 px-1 py-[2px] text-[11px] font-semibold text-white/80 tabular-nums">
             {balances.loaded ? `${balances.sol.toFixed(3)} SOL` : "—"}
           </span>
@@ -128,6 +185,97 @@ export function WalletView({
           <span className="text-white/30">·</span>
           <span>{`Total ${balances.loaded ? usd(balances.usdc + inPositions) : "—"}`}</span>
         </div>
+      </div>
+
+      {/* On-chain @username Profile Row */}
+      <div className="inset-group px-2 py-1.5">
+        {editingHandle ? (
+          <div className="flex flex-col gap-1.25">
+            <div className="flex items-center justify-between">
+              <p className="text-[12px] font-semibold tracking-[0.03em] text-muted uppercase">On-Chain Username</p>
+              <span className="text-[11px] text-muted tabular-nums">{`${normalizeHandle(handleDraft).length}/${HANDLE_MAX_LEN}`}</span>
+            </div>
+            <div className="flex items-center gap-0.75 rounded-full bg-fill px-1.5 py-[2px] focus-within:ring-1 focus-within:ring-accent">
+              <span className="text-[15px] font-semibold text-muted">@</span>
+              <input
+                type="text"
+                autoFocus
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                maxLength={HANDLE_MAX_LEN}
+                value={handleDraft}
+                onChange={(e) => setHandleDraft(e.target.value.replace(/[^a-zA-Z0-9_]/g, "").toLowerCase())}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && canSaveHandle) void saveHandle();
+                  if (e.key === "Escape") setEditingHandle(false);
+                }}
+                placeholder="satoshi"
+                className="h-[36px] min-w-0 flex-1 bg-transparent text-[15px] font-semibold text-text placeholder:font-normal placeholder:text-muted focus:outline-none"
+              />
+            </div>
+            <p
+              className={`px-0.5 text-[12px] font-medium ${
+                !avail
+                  ? "text-muted"
+                  : unchanged
+                    ? "text-muted"
+                    : avail.ok
+                      ? "text-long"
+                      : "text-short"
+              }`}
+            >
+              {!avail
+                ? "3–16 chars · letters, numbers & _ · signed on Solana"
+                : unchanged
+                  ? `@${avail.handle} is your current username`
+                  : avail.ok
+                    ? `@${avail.handle} is available`
+                    : avail.reason}
+            </p>
+            <div className="flex gap-1">
+              <Pressable
+                className="h-[36px] flex-1 rounded-full bg-fill text-[13px] font-semibold text-muted"
+                onClick={() => setEditingHandle(false)}
+                disabled={savingHandle}
+              >
+                Cancel
+              </Pressable>
+              <Pressable
+                className="h-[36px] flex-1 rounded-full bg-accent text-[13px] font-semibold text-on-accent disabled:opacity-40"
+                disabled={!canSaveHandle}
+                onClick={() => void saveHandle()}
+              >
+                {savingHandle ? "Saving…" : currentHandle ? "Update" : "Claim"}
+              </Pressable>
+            </div>
+          </div>
+        ) : (
+          <div className="flex items-center justify-between gap-1.5">
+            <div className="flex min-w-0 items-center gap-1.25">
+              <span
+                className="flex size-[32px] shrink-0 items-center justify-center rounded-full text-white"
+                style={{ background: TILE.blue }}
+              >
+                <AtSign size={15} strokeWidth={2.2} />
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-[14px] font-semibold text-text">
+                  {currentHandle ?? "Claim @username"}
+                </p>
+                <p className="truncate text-[12px] text-muted">
+                  {currentHandle ? "On-chain username · shown everywhere" : "Shown on leaderboard, takes & calls"}
+                </p>
+              </div>
+            </div>
+            <Pressable
+              className="h-[32px] shrink-0 rounded-full bg-fill px-1.5 text-[12px] font-semibold text-text"
+              onClick={startEditHandle}
+            >
+              {currentHandle ? "Edit" : "Set"}
+            </Pressable>
+          </div>
+        )}
       </div>
 
       {/* Concentric 4-action row */}

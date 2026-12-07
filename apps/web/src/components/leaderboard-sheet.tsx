@@ -7,7 +7,8 @@ import type { LeaderboardResponse } from "@/app/api/leaderboard/route";
 import { useFollowing } from "@/hooks/use-following";
 import { addressGradient } from "@/lib/colors";
 
-import { Avatar, shortAddress, signedUsd, Tabs } from "./market-bits";
+import { useHandles } from "./handles-provider";
+import { Avatar, signedUsd, Tabs } from "./market-bits";
 import { ScrollArea } from "./scroll-area";
 import { Sheet, SheetHeader } from "./sheet";
 import { useFlickWallet } from "./WalletProvider";
@@ -35,6 +36,7 @@ export function LeaderboardSheet({
   const [error, setError] = useState(false);
   const { publicKey } = useFlickWallet();
   const { isFollowing } = useFollowing();
+  const { labelOf, avatarText } = useHandles();
   const me = publicKey?.toBase58();
 
   useEffect(() => {
@@ -98,12 +100,12 @@ export function LeaderboardSheet({
                       className="flex w-full items-center gap-1.25 py-1.25 text-left"
                     >
                       <span className="w-[22px] text-[13px] font-bold text-muted tabular-nums">{`${i + 1}`}</span>
-                      <Avatar text={row.wallet.slice(0, 2)} background={addressGradient(row.wallet)} size={36} />
+                      <Avatar text={avatarText(row.wallet)} background={addressGradient(row.wallet)} size={36} />
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-1 text-[14px] font-semibold text-text">
-                          {row.wallet === me ? "You" : shortAddress(row.wallet)}
+                          <span className="truncate">{labelOf(row.wallet, me)}</span>
                           {isFollowing(row.wallet) && (
-                            <span className="rounded-full bg-accent/18 px-1 py-[1px] text-[11px] font-semibold text-accent">Following</span>
+                            <span className="shrink-0 rounded-full bg-accent/18 px-1 py-[1px] text-[11px] font-semibold text-accent">Following</span>
                           )}
                         </span>
                         <span className="block text-[12px] text-muted tabular-nums">
@@ -141,12 +143,12 @@ export function LeaderboardSheet({
                       className="flex w-full items-center gap-1.25 py-1.25 text-left"
                     >
                       <span className="w-[22px] text-[13px] font-bold text-muted tabular-nums">{`${i + 1}`}</span>
-                      <Avatar text={row.wallet.slice(0, 2)} background={addressGradient(row.wallet)} size={36} />
+                      <Avatar text={avatarText(row.wallet)} background={addressGradient(row.wallet)} size={36} />
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-1 text-[14px] font-semibold text-text">
-                          {row.wallet === me ? "You" : shortAddress(row.wallet)}
+                          <span className="truncate">{labelOf(row.wallet, me)}</span>
                           {isFollowing(row.wallet) && (
-                            <span className="rounded-full bg-accent/18 px-1 py-[1px] text-[11px] font-semibold text-accent">Following</span>
+                            <span className="shrink-0 rounded-full bg-accent/18 px-1 py-[1px] text-[11px] font-semibold text-accent">Following</span>
                           )}
                         </span>
                         <span className="block text-[12px] text-muted tabular-nums">

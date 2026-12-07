@@ -9,7 +9,8 @@ import { addressGradient } from "@/lib/colors";
 import { buildTakeIx, MAX_TAKE_LEN, sanitizeTakeText } from "@/lib/social";
 import { ago } from "@/lib/trade-details";
 
-import { Avatar, shortAddress, SideBadge } from "./market-bits";
+import { useHandles } from "./handles-provider";
+import { Avatar, SideBadge } from "./market-bits";
 import { Pressable } from "./pressable";
 import { useToast } from "./toast";
 import { useFlickWallet } from "./WalletProvider";
@@ -22,7 +23,7 @@ export interface MirrorAction {
 }
 
 /**
- * 100% on-chain skin-in-the-game Takes tab (Solana SPL Memo v2).
+ * 100% on-chain skin-in-the-game Takes tab (Solana SPL Memo v1/v2).
  * Only wallets currently holding an open position on this market can post a take, and every take
  * carries the author's live verified position status (or "closed" if they exited), eliminating
  * unverified shills and stealth-flipped calls.
@@ -44,6 +45,7 @@ export function TakesTab({
   onMirrorFade: (action: MirrorAction) => void;
 }) {
   const wallet = useFlickWallet();
+  const { labelOf, avatarText } = useHandles();
   const toast = useToast();
   const [draft, setDraft] = useState("");
   const [posting, setPosting] = useState(false);
@@ -119,10 +121,10 @@ export function TakesTab({
                     onClick={() => onSelectTrader(t.author)}
                     className="flex min-w-0 flex-1 items-center gap-1 text-left"
                   >
-                    <Avatar text={t.author.slice(0, 2)} background={addressGradient(t.author)} size={32} />
+                    <Avatar text={avatarText(t.author)} background={addressGradient(t.author)} size={32} />
                     <span className="min-w-0 flex-1">
                       <span className="flex flex-wrap items-center gap-0.75 text-[14px] font-semibold text-text">
-                        {t.author === me ? "You" : shortAddress(t.author)}
+                        {labelOf(t.author, me)}
                         {pos && isUp !== null ? (
                           <SideBadge up={isUp}>{pos.label}</SideBadge>
                         ) : (

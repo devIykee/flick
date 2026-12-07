@@ -20,7 +20,8 @@ import { ago, fundingLabel, usd, usdCompact } from "@/lib/trade-details";
 
 import { CandleChart } from "./candle-chart";
 import { Details } from "./details";
-import { Avatar, explorer, shortAddress as short, SideBadge, signedUsd as signed, Tabs } from "./market-bits";
+import { useHandles } from "./handles-provider";
+import { Avatar, explorer, SideBadge, signedUsd as signed, Tabs } from "./market-bits";
 import { Pressable } from "./pressable";
 import { ScrollArea } from "./scroll-area";
 import { Sheet } from "./sheet";
@@ -71,6 +72,7 @@ export function MarketSheet({
   const [activityError, setActivityError] = useState(false);
   const { publicKey } = useFlickWallet();
   const { isFollowing } = useFollowing();
+  const { labelOf, avatarText } = useHandles();
   const toast = useToast();
   const me = publicKey?.toBase58();
 
@@ -336,10 +338,10 @@ export function MarketSheet({
                                     onClick={() => onSelectTrader(h.owner)}
                                     className="flex w-full items-center gap-1.25 py-1.25 text-left"
                                   >
-                                    <Avatar text={h.owner.slice(0, 2)} background={addressGradient(h.owner)} size={34} />
+                                    <Avatar text={avatarText(h.owner)} background={addressGradient(h.owner)} size={34} />
                                     <span className="min-w-0 flex-1">
                                       <span className="flex flex-wrap items-center gap-0.75 text-[14px] font-semibold text-text">
-                                        {h.owner === me ? "You" : short(h.owner)}
+                                        {labelOf(h.owner, me)}
                                         <SideBadge up={h.isLong}>{`${h.leverage}x ${h.isLong ? "long" : "short"}`}</SideBadge>
                                         {isFollowing(h.owner) && (
                                           <span className="rounded-full bg-accent/18 px-1 py-[1px] text-[11px] font-semibold text-accent">Following</span>
@@ -373,7 +375,7 @@ export function MarketSheet({
                                   className="min-w-0 flex-1 text-left"
                                 >
                                   <span className="flex flex-wrap items-center gap-0.75 text-[13px]">
-                                    <span className="font-semibold text-text">{t.trader === me ? "You" : short(t.trader)}</span>
+                                    <span className="font-semibold text-text">{labelOf(t.trader, me)}</span>
                                     <span className="text-muted">{t.action}</span>
                                     {t.isLong !== null && t.leverage !== null && (
                                       <SideBadge up={t.isLong}>{`${t.leverage}x ${t.isLong ? "long" : "short"}`}</SideBadge>

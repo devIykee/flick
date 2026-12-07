@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { useFlickWallet } from "@/components/WalletProvider";
+import { parseHandleMemo } from "@/lib/handles";
+import { TAKE_MEMO_PREFIX } from "@/lib/social";
 
 /** One recent transaction of the embedded wallet. */
 export interface ActivityItem {
@@ -26,10 +28,18 @@ const LABELS: Record<string, string> = {
   Liquidate: "liquidated",
   Swap: "bought prediction",
   ClaimWinnings: "claimed winnings",
+  CreatePythMarket: "created price market",
+  CreateMarket: "created market",
+  ResolveMarket: "resolved market",
   MintTo: "received devnet usdc",
 };
 
-function labelFromLogs(logs: readonly string[] | null | undefined): string {
+function labelFromTx(memo: string | null | undefined, logs: readonly string[] | null | undefined): string {
+  if (memo) {
+    const handle = parseHandleMemo(memo);
+    if (handle) return `claimed @${handle}`;
+    if (memo.includes(TAKE_MEMO_PREFIX)) return "posted take";
+  }
   for (const line of logs ?? []) {
     const name = /Instruction: (\w+)/.exec(line)?.[1];
     if (name && LABELS[name]) return LABELS[name];
@@ -75,7 +85,7 @@ export function useActivity(active: boolean) {
         sigs.map((s, i) => ({
           signature: s.signature,
           time: s.blockTime ?? null,
-          label: s.err ? "failed transaction" : labelFromLogs(txs[i]?.meta?.logMessages),
+          label: s.err ? "failed transaction" : labelFromTx(s.memo, txs[i]?.meta?.logMessages),
           failed: s.err !== null,
         }))
       );

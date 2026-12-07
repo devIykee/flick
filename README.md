@@ -37,15 +37,16 @@ flick's swipe-to-predict loop and user-created binary markets depend directly on
   - **Confirmation gate + Instant mode:** by default every swipe, tap, or key raises a compact confirmation sheet showing side, size, payout/liquidation, and an optional on-chain take (submitted in the same Solana tx). Power users can switch `Settings → Trading → trade confirmation` to **instant** for one-flick execution.
 - **Apple-grade visual craft & intuitive UX:** native SF Pro optical typography, 4-tier luminance elevation, concentric radii, theme-native 5-layer cards with framed 16:9 media windows and smooth Bezier Apple Stocks sparklines, Liquid Glass top bar (`+` Create Market, live USDC balance → Wallet, Positions count — with Leaderboard & Settings in Positions' bottom-right bar), unified thumb-zone Action Dock (`Short · Skip · Long` / `No · Skip · Yes` with live cents) alongside 120fps swipe physics, sliding `layoutId` segmented controls, Apple Titanium matte wallet card, and floating Dynamic Island-style glass pill toasts.
 - **Research-grounded social trading (zero external DB):**
+  - **100% On-Chain Usernames (`@handle`, `/api/handles`):** claim or edit a globally unique `@username` directly from Wallet via a wallet-signed SPL Memo v1 transaction (`flick:handle:v1:<handle>`) indexed under a deterministic read-only PDA (`HANDLES_INDEX_KEY`). First-come-first-served, cryptographically signer-verified, and shown across Leaderboard, TraderSheet, Takes, Holders, Community Cards, Call Receipts, and `/admin`.
   - **Deep-linked Call Receipts (`/api/og`):** share any market or open position as a dynamic `1200×630` OpenGraph PNG card (`/?card=<id>&side=...&ref=...`) that opens directly on the shared card.
   - **In-app Trader Sheet (`/api/trader`):** tap any wallet in Holders, Feed, Takes, or Leaderboard to view their full open book (winners & losers), average leverage, open ROI, and Bayesian-shrunk Brier score; **private Follow** (zero public follower counts) and anti-herd **Mirror / Fade** opening `SizeSheet` at your own size & leverage.
   - **100% On-Chain Skin-in-the-Game Takes:** trade-attached takes ride as signer-only SPL Memo v2 instructions in the trade tx; standalone holder takes use SPL Memo v1 (`Memo1Uhk...MNo`) carrying the market key read-only — zero external DB, stamped with live verified position status.
   - **Skill-first Leaderboard (`/api/leaderboard`):** Forecasters ranked by Bayesian-shrunk Brier Score (`m = 3`) and Perp Traders by leverage-adjusted open ROI — never follower count or raw `$` PnL.
   - **Blind Mode + Crowd Contrast:** hide crowd sentiment before swiping (`Settings → Trading → Blind Mode`), then see post-swipe crowd contrast (`"faded 68% short"` / `"with 72% crowd"`) on confirmed toasts.
 - **A feed that does not loop:** cards are ranked each round by what you have not seen, what moved since you looked, what closes soon and what you hold, with variety between assets. Refreshes arrive every 30 s and slot new cards smoothly a few cards ahead.
-- **Wallet without a wallet app:** an embedded devnet wallet with a framed QR code to receive, passkey creation (WebAuthn PRF) that restores the same wallet on any device, one-tap faucet (`0.10 SOL` + `$500` mock USDC), key export to Solflare, and recent activity with explorer links.
+- **Wallet without a wallet app:** an embedded devnet wallet with on-chain `@username` claiming, framed QR code to receive, passkey creation (WebAuthn PRF) that restores the same wallet on any device, one-tap faucet (`0.10 SOL` + `$500` mock USDC), key export to Solflare, and recent activity with explorer links.
 - **Settings:** five grouped pages (appearance, trading, network & status, learn, about & data): default size and leverage, trade confirmation (confirm / instant), transaction speed (priority fee), prediction slippage, blind mode, haptics, five themes, tutorial replay, and network / oracle status.
-- **Operators:** `/admin` shows keeper, oracle, pool, insurance, every resolver market, and the **Community Markets Eligibility Review Queue** (on-chain SPL Memo **Approve / Hide**), plus creates, funds, and resolves markets.
+- **Operators:** `/admin` is a Medium-inspired editorial studio (`Overview`, `Review Queue`, `All Markets`, `Create Market`, `Activity`) with live trading-fee & revenue telemetry (keeper 1% pm-AMM creator fees, resolver PDA accrual, perps pool fees), unified searchable control over every market (manual `Settle YES / NO` override for expired keeper markets, `+$100` liquidity, `Preview Card ↗`), and the **Community Markets Eligibility Review Queue** (on-chain SPL Memo **Approve / Hide**).
 
 ## How it works
 
@@ -54,10 +55,11 @@ apps/web (Next.js PWA) ──signs──▶ Solana devnet
    │                               ├─ flick_perps      shared-pool perps (Pyth ≤30 s, conf-band fills, vol-scaled OI caps, insurance)
    │                               ├─ $PREDICT pm-AMM  prediction pools (dynamic pm-AMM + early Sell + user custom markets)
    │                               ├─ flick_resolver   creates Pyth-settled pm-AMM markets, resolves at the expiry second
-   │                               └─ SPL Memo v1/v2   on-chain skin-in-the-game takes + keeper-signed community approvals (zero DB)
+   │                               └─ SPL Memo v1/v2   on-chain @usernames + skin-in-the-game takes + keeper-signed approvals (zero DB)
    ├─ /api/feed              SWR edge-cached inventory (s-maxage=20) + approved community cards (+ ?include=<pda> direct preview)
    ├─ /api/propose-terms     public Black-Scholes Φ(d₂) opening-odds preview for user-created Pyth price markets
    ├─ /api/stats             verifiable on-chain $PREDICT pm-AMM & flick_perps traction metrics
+   ├─ /api/handles           global first-come-first-served on-chain @username registry (SPL Memo v1, signer-verified)
    ├─ /api/market            live on-chain holders, decoded trade feed, and SPL Memo takes per market
    ├─ /api/trader            in-app trader open book, ROI, avg leverage & Bayesian-shrunk Brier calibration
    ├─ /api/leaderboard       skill-first Forecasters (Brier) and Perp Traders (leverage-adjusted ROI)
@@ -65,7 +67,7 @@ apps/web (Next.js PWA) ──signs──▶ Solana devnet
    ├─ /api/push-prices       keeps on-chain Pyth fresh while the app is open
    ├─ /api/keeper            every 5 min (GitHub Actions): TP/SL, resolutions, sports/World/Polymarket/Panta mirrors
    ├─ /api/spot, /api/phoenix, /api/candles, /api/history   live Pyth prices, Phoenix marks, Coinbase candles, CLOB history
-   └─ /admin + /api/admin/*  operator panel + community market eligibility moderation
+   └─ /admin + /api/admin/*  Medium-inspired operator studio, live fee telemetry, all-markets control & community review queue
 ```
 
 Details: [docs/architecture.md](docs/architecture.md).
