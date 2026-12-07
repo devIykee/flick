@@ -30,9 +30,11 @@ For pixel/motion/iOS rules, follow [`docs/ui.md`](ui.md) verbatim.
 
 ### Routes
 
-- `/` — the app: Apple Welcome onboarding (first visit), feed with Liquid Glass top bar (Balance → Wallet, Trophy → Leaderboard, Positions count) and unified thumb-zone Action Dock (`Short · Skip · Long` / `No · Skip · Yes`), plus sheets (`SizeSheet`, `PositionsSheet`, `MarketSheet`, `PredictionSheet`, `TraderSheet`, `LeaderboardSheet`). Supports deep-linked Call Receipts (`/?card=<id>&title=...&side=...&ref=...`) with dynamic OpenGraph metadata. See `docs/ui.md`.
-- `/admin` — operator panel (not linked from the app, `noindex`), locked by `ADMIN_SECRET`.
-- `/api/feed` (`GET`) — `{ cards: FeedCard[], predictionMarkets: string[], updatedAt }` (`apps/web/src/lib/feed-types.ts`). Perp cards carry 24h history and on-chain `stats` (fees, OI, cap, funding, pool); prediction cards carry `probYes`, strike, liquidity and holders, sports cards an `event`, and mirrored cards `external` + cross-venue `venues`/`gap`. Live perp prices are read on-chain by the client every second.
+- `/` — the app: Apple Welcome onboarding (first visit), feed with Liquid Glass top bar (`+` Create Market, Balance → Wallet, Positions count — with Leaderboard & Settings in Positions' bottom-right bar) and unified thumb-zone Action Dock (`Short · Skip · Long` / `No · Skip · Yes`), plus sheets (`CreateMarketSheet`, `SizeSheet`, `PositionsSheet`, `MarketSheet`, `PredictionSheet`, `TraderSheet`, `LeaderboardSheet`). Supports deep-linked Call Receipts (`/?card=<id>&title=...&side=...&ref=...`) with dynamic OpenGraph metadata. See `docs/ui.md`.
+- `/admin` — operator panel (not linked from the app, `noindex`), locked by `ADMIN_SECRET`, including the **Community Markets Review Queue** (on-chain SPL Memo **Approve / Hide**).
+- `/api/feed` (`GET`, optional `?include=<marketPda>`) — `{ cards: FeedCard[], predictionMarkets: string[], updatedAt }` (`apps/web/src/lib/feed-types.ts`). Perp cards carry 24h history and on-chain `stats`; prediction cards carry `probYes`, strike, liquidity and holders, sports cards an `event`, mirrored cards `external` + cross-venue `venues`/`gap`, and approved user-created community cards `creator`/`community`. Passing `?include=<pda>` also renders a pending (unreviewed) community market for direct share links while blocking explicitly hidden ones.
+- `/api/propose-terms` (`GET`, `?symbol=...&expiryTs=...&strikeUsd=...`) — public read-only Black-Scholes `Φ(d₂)` preview for Mode A user-created Pyth price markets.
+- `/api/stats` (`GET`) — verifiable on-chain `$PREDICT` pm-AMM and `flick_perps` traction metrics (markets, liquidity, holders, creators, observed market txs, perp TVL/fees/OI), 60 s cache.
 - `/api/market` (`GET`, `?id=0|1|2` or `?pm=<pda>`) — live on-chain holders with PnL, decoded recent trades, and 100% on-chain SPL Memo takes (`MarketTake[]`) with 10 s cache + in-flight deduplication.
 - `/api/trader` (`GET`, `?wallet=<pubkey>`) — in-app trader open book (all open perps & predictions, winners and losers), open ROI, average leverage, and Bayesian-shrunk Brier score (`m = 3`), 20 s bounded cache + in-flight dedup.
 - `/api/leaderboard` (`GET`) — skill-first Forecasters (Bayesian-shrunk Brier) and Perp Traders (leverage-adjusted open ROI), 45 s cache + in-flight dedup.
@@ -41,11 +43,11 @@ For pixel/motion/iOS rules, follow [`docs/ui.md`](ui.md) verbatim.
 - `/api/spot` (`GET`) — latest Hermes price for the seven listed assets (2 s cache).
 - `/api/phoenix` (`GET`) — Phoenix mainnet mark price for SOL / BTC / ETH (3 s cache).
 - `/api/push-prices` (`POST`, no auth) — refreshes the on-chain Pyth accounts when stale; no-op when fresh, rate-limited otherwise.
-- `/api/faucet` (`POST`, body `{ wallet }`) — 0.05 devnet SOL + $500 mock USDC for a new wallet.
+- `/api/faucet` (`POST`, body `{ wallet }`) — 0.10 devnet SOL (covers market creation rent + trading fees) + $500 mock USDC for a new wallet.
 - `/api/keeper` (`GET`, `Authorization: Bearer $CRON_SECRET`) — executes crossed TP/SL orders (refreshing stale Pyth first), resolves expired Pyth markets (max 5 per run), finished sports markets, and mirrored markets, then creates new markets and ensures creator fee accounts. Called every 5 minutes by `.github/workflows/keeper.yml`.
-- `/api/admin/status` (`GET`), `/api/admin/action` (`POST`) — `Authorization: Bearer $ADMIN_SECRET`; see `docs/architecture.md`.
+- `/api/admin/status` (`GET`), `/api/admin/action` (`POST`, including `approve-market`) — `Authorization: Bearer $ADMIN_SECRET`; see `docs/architecture.md`.
 
-### Trade Execution Helpers (`apps/web/src/lib/flick.ts` + `useFlickWallet()`)
+### Trade Execution Helpers (`apps/web/src/lib/flick.ts` + `apps/web/src/lib/create-market-client.ts` + `useFlickWallet()`)
 - No `"connect wallet"` modal. `WalletProvider` automatically generates & persists an Ed25519 Solana devnet `Keypair` in `localStorage` (`flick_devnet_wallet_v1`) and exposes `useFlickWallet()` (`{ publicKey, solBalance, usdcBalance, balancesLoaded, isFunding, fundWallet, signAndSend, refreshBalances }`). A passkey can replace it with a wallet derived from the passkey (`lib/passkey.ts`).
 - `executePerpSwipe({ wallet, marketId, isLong, collateralUsd, leverage, pythPriceAccount }) => Promise<string>`
   Silently signs & confirms `flick_perps::open_position` (zero popups). Returns devnet tx signature.
@@ -53,7 +55,8 @@ For pixel/motion/iOS rules, follow [`docs/ui.md`](ui.md) verbatim.
   Silently signs & confirms `flick_perps::close_position`. Returns devnet tx signature.
 - `executePredictionSwipe({ connection, wallet, marketPda, side, stakeUsd, minOutputMicro }) => Promise<string>`
   Silently signs & confirms `$PREDICT` pm-AMM `swap` (`usdcToYes` / `usdcToNo`). Returns devnet tx signature.
-- `fundWallet()` (calls `POST /api/faucet` — atomically sends `0.05` devnet SOL + mints `$500` mock USDC to the auto-generated wallet).
+- `createUserPythMarket(...)` / `createUserCustomMarket(...)` / `resolveCreatorMarket(...)` (`apps/web/src/lib/create-market-client.ts`) — browser-safe user market creation (Mode A trustless Pyth & Mode B custom question with 1% creator fees) and creator settlement.
+- `fundWallet()` (calls `POST /api/faucet` — atomically sends `0.10` devnet SOL + mints `$500` mock USDC to the auto-generated wallet).
 - `devnetExplorerTxUrl(signature) => string`
 
 

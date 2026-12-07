@@ -36,6 +36,17 @@ export interface AdminStatus {
     probYes: number | null;
     liquidityUsd: number | null;
   }[];
+  communityMarkets: {
+    market: string;
+    question: string;
+    creator: string;
+    expiryTs: number;
+    probYes: number | null;
+    liquidityUsd: number | null;
+    moderation: "pending" | "approved" | "hidden";
+    marketStatus: "live" | "expired" | "resolved";
+    winner: "yes" | "no" | null;
+  }[];
   updatedAt: number;
 }
 
@@ -49,4 +60,5 @@ export type AdminAction =
   | { action: "add-liquidity"; market: string; liquidityUsd: number }
   | { action: "fund-keeper"; usdc: number }
   | { action: "sports-next" }
-  | { action: "mirror-next" };
+  | { action: "mirror-next" }
+  | { action: "approve-market"; market: string; approved: boolean };

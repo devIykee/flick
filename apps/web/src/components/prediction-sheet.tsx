@@ -12,7 +12,9 @@ import { useFollowing } from "@/hooks/use-following";
 import type { TradePrefs } from "@/hooks/use-trade-prefs";
 import { formatUsd } from "@/lib/assets";
 import { addressGradient } from "@/lib/colors";
+import { resolveCreatorMarket } from "@/lib/create-market-client";
 import type { PredictionCard } from "@/lib/feed-types";
+import { devnetExplorerTxUrl } from "@/lib/flick";
 import { assetLogo, VENUE_LOGOS } from "@/lib/logos";
 import { buildShareUrl } from "@/lib/social";
 import { ago, predictionOrderDetails, usd, utcDateTime } from "@/lib/trade-details";
@@ -90,6 +92,7 @@ export function PredictionSheet({
   onTrade,
   onSelectTrader,
   onMirrorFade,
+  onResolved,
 }: {
   open: boolean;
   onClose: () => void;
@@ -100,6 +103,7 @@ export function PredictionSheet({
   onTrade: (card: PredictionCard, direction: "left" | "right") => void;
   onSelectTrader: (wallet: string) => void;
   onMirrorFade: (card: PredictionCard, action: MirrorAction) => void;
+  onResolved?: () => void;
 }) {
   const [tab, setTab] = useState<Tab>("overview");
   const [tf, setTf] = useState<Timeframe>("1h");
@@ -107,7 +111,9 @@ export function PredictionSheet({
   const [history, setHistory] = useState<HistoryPoint[]>([]);
   const [activity, setActivity] = useState<PredictionActivity | null>(null);
   const [activityError, setActivityError] = useState(false);
-  const { publicKey } = useFlickWallet();
+  const [resolving, setResolving] = useState<"yes" | "no" | null>(null);
+  const wallet = useFlickWallet();
+  const { publicKey } = wallet;
   const { isFollowing } = useFollowing();
   const { slippageBps } = useSettings().settings;
   const toast = useToast();
@@ -202,7 +208,50 @@ export function PredictionSheet({
     }
   };
 
-  const category = card.event ? card.event.sport : card.external ? card.external.category : card.symbol ? `${card.symbol} Price` : "Prediction";
+  const isCreator = Boolean(me && card.creator && card.creator === me);
+  const canCreatorResolve = isCreator && Date.now() / 1000 >= card.expiryTs;
+
+  const handleCreatorResolve = async (side: "yes" | "no") => {
+    if (!canCreatorResolve || resolving) return;
+    setResolving(side);
+    const pending = toast.show({ tone: "neutral", text: `resolving ${side.toUpperCase()}…`, spinner: true });
+    try {
+      const sig = await resolveCreatorMarket({
+        connection: wallet.connection,
+        wallet,
+        marketPda: card.marketPda,
+        side,
+      });
+      toast.hide(pending);
+      toast.show({
+        tone: "long",
+        text: `resolved ${side.toUpperCase()}`,
+        link: { label: "view tx", href: devnetExplorerTxUrl(sig) },
+        autoDismissMs: 3500,
+      });
+      onResolved?.();
+      onClose();
+    } catch (err) {
+      toast.hide(pending);
+      toast.show({
+        tone: "short",
+        text: err instanceof Error ? err.message.slice(0, 90) : "resolution failed",
+        autoDismissMs: 3500,
+      });
+    } finally {
+      setResolving(null);
+    }
+  };
+
+  const category = card.event
+    ? card.event.sport
+    : card.external
+      ? card.external.category
+      : card.community
+        ? "Community"
+        : card.symbol
+          ? `${card.symbol} Price`
+          : "Prediction";
 
   return (
     <Sheet open={open} onClose={onClose} heightFraction={HEIGHT_FRACTION} progress={progress} label="market">
@@ -300,6 +349,35 @@ export function PredictionSheet({
           <div role="tabpanel" className="px-2">
             {tab === "overview" && (
               <div className="flex flex-col gap-2">
+                {card.pendingReview && (
+                  <div className="inset-group px-2 py-1.5 text-[13px] font-medium text-muted">
+                    Direct share link · Pending admin eligibility check before joining the public feed.
+                  </div>
+                )}
+
+                {canCreatorResolve && (
+                  <div className="inset-group flex flex-col gap-1.5 p-2">
+                    <p className="text-[12px] font-semibold tracking-[0.03em] text-accent uppercase">Creator Settlement</p>
+                    <p className="text-[13px] text-muted">This market has closed. Settle the final outcome on-chain:</p>
+                    <div className="flex gap-1">
+                      <Pressable
+                        disabled={resolving !== null}
+                        onClick={() => void handleCreatorResolve("yes")}
+                        className="flex h-[40px] flex-1 items-center justify-center rounded-full bg-long text-[14px] font-semibold text-bg disabled:opacity-50"
+                      >
+                        {resolving === "yes" ? "Resolving…" : "Resolve YES"}
+                      </Pressable>
+                      <Pressable
+                        disabled={resolving !== null}
+                        onClick={() => void handleCreatorResolve("no")}
+                        className="flex h-[40px] flex-1 items-center justify-center rounded-full bg-short text-[14px] font-semibold text-bg disabled:opacity-50"
+                      >
+                        {resolving === "no" ? "Resolving…" : "Resolve NO"}
+                      </Pressable>
+                    </div>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-2 gap-1">
                   <div className="inset-group rounded-tile p-1.5">
                     <p className="text-[11px] font-semibold tracking-[0.03em] text-muted uppercase">Pool Liquidity</p>
@@ -310,10 +388,25 @@ export function PredictionSheet({
                   </div>
                   <div className="inset-group rounded-tile p-1.5">
                     <p className="text-[11px] font-semibold tracking-[0.03em] text-muted uppercase">Settlement</p>
-                    <p className="mt-0.5 text-[15px] font-bold text-text">
-                      {card.resolverBacked ? "Trustless Pyth" : "Flick Keeper"}
-                    </p>
-                    <p className="text-[11px] text-muted">{card.resolverBacked ? "Zero admin key" : "Official result"}</p>
+                    {card.creator ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onSelectTrader(card.creator!)}
+                          className="mt-0.5 block text-left text-[15px] font-bold text-text underline decoration-border"
+                        >
+                          {isCreator ? "You (Creator)" : shortAddress(card.creator)}
+                        </button>
+                        <p className="text-[11px] text-muted">1% creator fee</p>
+                      </>
+                    ) : (
+                      <>
+                        <p className="mt-0.5 text-[15px] font-bold text-text">
+                          {card.resolverBacked ? "Trustless Pyth" : "Flick Keeper"}
+                        </p>
+                        <p className="text-[11px] text-muted">{card.resolverBacked ? "Zero admin key" : "Official result"}</p>
+                      </>
+                    )}
                   </div>
                 </div>
 

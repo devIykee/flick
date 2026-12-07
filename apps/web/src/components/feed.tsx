@@ -24,6 +24,7 @@ import { FEED_SCALE_UNDER_SHEET } from "@/lib/physics";
 import { CardStack } from "./card-stack";
 import { useSettings } from "./settings-provider";
 import { ConfirmSheet, type PendingTrade } from "./confirm-sheet";
+import { CreateMarketSheet } from "./create-market-sheet";
 import { LeaderboardSheet } from "./leaderboard-sheet";
 import { MarketSheet } from "./market-sheet";
 import { PredictionSheet } from "./prediction-sheet";
@@ -35,7 +36,7 @@ import { useToast } from "./toast";
 import { TopBar } from "./top-bar";
 import { TraderSheet, type TraderMirrorRequest } from "./trader-sheet";
 
-type OpenSheet = "size" | "positions" | "market" | "prediction" | "trader" | "leaderboard" | "confirm" | null;
+type OpenSheet = "size" | "positions" | "market" | "prediction" | "trader" | "leaderboard" | "confirm" | "create" | null;
 
 /** SOL kept back for fees; below it a trade cannot be paid for even with USDC. */
 const MIN_SOL_FOR_FEES = 0.002;
@@ -62,7 +63,10 @@ export function Feed({
   /** Opens wallet setup (passkey or not); the pending trade waits for it. */
   onNeedWallet: () => void;
 }) {
-  const feed = useFeed();
+  const [pinnedCardId, setPinnedCardId] = useState<string | null>(null);
+  const [includePda, setIncludePda] = useState<string | null>(null);
+  const [sharedByLabel, setSharedByLabel] = useState<string | null>(null);
+  const { feed, refresh: refreshFeed } = useFeed(includePda);
   const cards = feed?.cards ?? null;
   const prices = useLivePrices();
   useOracleRefresh(prices);
@@ -75,8 +79,6 @@ export function Feed({
   const [mirrorContext, setMirrorContext] = useState<MirrorContext | null>(null);
   const [traderWallet, setTraderWallet] = useState<string | null>(null);
   const [positionsInitialView, setPositionsInitialView] = useState<"positions" | "wallet" | "settings">("positions");
-  const [pinnedCardId, setPinnedCardId] = useState<string | null>(null);
-  const [sharedByLabel, setSharedByLabel] = useState<string | null>(null);
   const ready = cards !== null && Object.keys(prices).length > 0;
   const wallet = useFlickWallet();
   const balances = useBalances();
@@ -88,7 +90,12 @@ export function Feed({
     const cardParam = params.get("card")?.trim();
     const refParam = params.get("ref")?.trim();
     const sideParam = params.get("side")?.trim();
-    if (cardParam) setPinnedCardId(cardParam);
+    if (cardParam) {
+      setPinnedCardId(cardParam);
+      if (cardParam.startsWith("prediction-")) {
+        setIncludePda(cardParam.slice("prediction-".length));
+      }
+    }
     if (refParam) {
       const shortRef = refParam.length > 10 ? `${refParam.slice(0, 4)}…${refParam.slice(-4)}` : refParam;
       setSharedByLabel(sideParam ? `${shortRef} · ${sideParam}` : shortRef);
@@ -250,6 +257,7 @@ export function Feed({
       <motion.main ref={main} className="h-dvh overflow-hidden bg-bg" style={{ scale }}>
         <TopBar
           positionCount={positions.length}
+          onCreatePress={() => setSheet("create")}
           onPositionsPress={() => {
             setPositionsInitialView("positions");
             setSheet("positions");
@@ -311,6 +319,23 @@ export function Feed({
         }
         onSelectTrader={openTrader}
         onMirrorFade={openMirror}
+        onResolved={() => {
+          void refreshFeed();
+          refreshPositions();
+        }}
+      />
+      <CreateMarketSheet
+        open={sheet === "create"}
+        onClose={close}
+        progress={progress}
+        spot={spot}
+        onNeedFunds={needFunds}
+        onCreated={(marketPda) => {
+          setIncludePda(marketPda);
+          setPinnedCardId(`prediction-${marketPda}`);
+          void refreshFeed(marketPda);
+          close();
+        }}
       />
       <ConfirmSheet
         open={sheet === "confirm"}

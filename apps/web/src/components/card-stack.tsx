@@ -118,7 +118,7 @@ export function CardStack({
   const [queue, setQueue] = useState<QueueEntry[]>([]);
   const seen = useRef<Map<string, SeenRecord>>(new Map());
   const lap = useRef(0);
-  const pinnedApplied = useRef(false);
+  const lastPinnedId = useRef<string | null>(null);
   useEffect(() => {
     seen.current = loadSeen();
   }, []);
@@ -159,6 +159,20 @@ export function CardStack({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cards]);
 
+  // If a new pinnedCardId arrives (deep link or user just created a market), bring it to the top immediately.
+  useEffect(() => {
+    if (!pinnedCardId || pinnedCardId === lastPinnedId.current) return;
+    if (!byId.has(pinnedCardId)) return;
+    lastPinnedId.current = pinnedCardId;
+    setQueue((q) => {
+      if (q.length === 0) return q;
+      if (q[index]?.id === pinnedCardId) return q;
+      const before = q.slice(0, index);
+      const after = q.slice(index).filter((e) => e.id !== pinnedCardId);
+      return [...before, { key: `${pinnedCardId}#pin${Date.now()}`, id: pinnedCardId }, ...after];
+    });
+  }, [pinnedCardId, byId, index]);
+
   // Keep at least two screens of cards queued: append a freshly ranked round when it runs low.
   useEffect(() => {
     if (cards.length === 0 || queue.length - index > DEPTH + 1) return;
@@ -179,13 +193,13 @@ export function CardStack({
       previous,
     });
     // Pin a shared deep-linked card to slot 0 on the initial round.
-    if (pinnedCardId && !pinnedApplied.current) {
+    if (pinnedCardId && lastPinnedId.current !== pinnedCardId) {
       const matchIdx = round.findIndex((c) => c.id === pinnedCardId);
       if (matchIdx > 0) {
         const [pinned] = round.splice(matchIdx, 1);
         if (pinned) round.unshift(pinned);
       }
-      if (matchIdx >= 0) pinnedApplied.current = true;
+      if (matchIdx >= 0) lastPinnedId.current = pinnedCardId;
     }
     // Never the same card twice in a row across a round boundary.
     if (round.length > 1 && previous && round[0]!.id === previous.id) round.push(round.shift()!);

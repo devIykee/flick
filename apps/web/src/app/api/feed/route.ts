@@ -12,6 +12,7 @@ import { after } from "next/server";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 
 import { ASSET_SYMBOLS, ASSETS, type AssetSymbol } from "@/lib/assets";
+import { fetchCommunityApprovals, isCommunityMarketId } from "@/lib/community-markets";
 import { keeperKeypair } from "@/lib/keeper";
 import { ambientKeeperRound } from "@/lib/keeper-round";
 import { type ExternalSource, lookupExternal, mirrorSource, splitMirrorName } from "@/lib/external-markets";
@@ -39,6 +40,8 @@ const MAX_SPORTS = 12;
 const MAX_MIRRORS = 40;
 /** Mirrored cards per source and category, so one busy topic never floods the feed. */
 const MIRRORS_PER_CATEGORY = 5;
+/** Approved user-created custom question markets per feed. */
+const MAX_COMMUNITY = 20;
 /** The production keeper (public key), whose sports and world markets the feed lists. */
 const DEFAULT_KEEPER_ADDRESS = "5MBpd9sxTziAYRGJPEkoK82jAQnZNDyF9zaFzLxi7hvp";
 /** History for every listed asset: perps and prediction underlyings share one Hermes call per hour. */
@@ -158,13 +161,18 @@ const RANK = new Map(ASSET_SYMBOLS.map((symbol, i) => [symbol, i]));
 
 async function predictions(
   now: number,
-  history: Promise<History>
+  history: Promise<History>,
+  includePda: string | null
 ): Promise<{ cards: PredictionCard[]; allFlickMarkets: string[] }> {
   const client = await createReadOnlyPmAmmClient(getConnection(), PM_AMM_PROGRAM, USDC_MINT);
-  const [markets, terms] = await Promise.all([
+  // The keeper's address is public; the secret is only needed to sign, so production lists
+  // keeper-made sports/world markets and reads keeper-signed community approvals even without the key.
+  const keeper = keeperKeypair()?.publicKey ?? new PublicKey(process.env.KEEPER_ADDRESS ?? DEFAULT_KEEPER_ADDRESS);
+  const [markets, terms, approvals] = await Promise.all([
     client.fetchAllMarkets(),
     // Without resolver terms the feed still lists pm-AMM markets, just none as resolver-backed.
     fetchResolverTerms().catch(() => new Map<string, ResolverTerms>()),
+    fetchCommunityApprovals(getConnection(), keeper).catch(() => new Map<string, boolean>()),
   ]);
   const allFlickMarkets = markets.filter((m) => m.account.collateralMint.equals(USDC_MINT)).map((m) => m.publicKey.toBase58());
 
@@ -177,22 +185,37 @@ async function predictions(
     term: ResolverTerms | undefined;
   };
   const backed: Candidate[] = [];
-  // The keeper's address is public; the secret is only needed to sign, so production lists
-  // keeper-made sports and world markets even before KEEPER_SECRET_KEY is configured.
-  const keeper = keeperKeypair()?.publicKey ?? new PublicKey(process.env.KEEPER_ADDRESS ?? DEFAULT_KEEPER_ADDRESS);
   const mirrorCandidatesSeen: { m: (typeof markets)[number]; name: string; expiryTs: number; probYes: number; from: { source: ExternalSource; key: string } }[] = [];
   const sportsCandidates: { m: (typeof markets)[number]; name: string; expiryTs: number; probYes: number; idEvent: string }[] = [];
+  const communityCandidates: { m: (typeof markets)[number]; name: string; expiryTs: number; probYes: number; pendingReview: boolean }[] = [];
   const unbacked = new Map<AssetSymbol, Candidate>();
   for (const m of markets) {
     const a = m.account;
-    const term = terms.get(m.publicKey.toBase58());
+    const addr = m.publicKey.toBase58();
+    const term = terms.get(addr);
     const expiryTs = term?.expiryTs ?? Number(a.endTs.toString());
     if (a.resolved || term?.resolved || expiryTs <= now || !a.collateralMint.equals(USDC_MINT)) continue;
     // Markets with no liquidity cannot be priced or traded, so they never show.
     if (BigInt(a.lZero.toString()) === 0n) continue;
     const name = Buffer.from(a.name).toString("utf8").replace(/\0+$/, "").trim();
+    const marketId = BigInt(a.marketId.toString());
+    // Mode B: user-created custom question markets (5_000_000_000..5_999_999_999).
+    // Only join the public feed once approved in /admin (SPL Memo signed by keeper).
+    // Pending markets can still be opened via direct share link (`?include=<pda>`), while
+    // explicitly hidden/rejected markets (`false`) are blocked everywhere.
+    if (isCommunityMarketId(marketId)) {
+      const decision = approvals.get(addr);
+      const isDirectPending = decision === undefined && includePda === addr;
+      if (decision === true || isDirectPending) {
+        const probYes = probYesFromReserves(a, now);
+        if (Number.isFinite(probYes) && name.length > 0) {
+          communityCandidates.push({ m, name, expiryTs, probYes, pendingReview: decision !== true });
+        }
+      }
+      continue;
+    }
     // Sports markets: our keeper's, with an id derived from a TheSportsDB event (lib/sports.ts).
-    const from = mirrorSource(BigInt(a.marketId.toString()));
+    const from = mirrorSource(marketId);
     if (from !== null) {
       if (a.authority.equals(keeper)) {
         const probYes = probYesFromReserves(a, now);
@@ -200,7 +223,7 @@ async function predictions(
       }
       continue;
     }
-    const idEvent = sportsEventId(BigInt(a.marketId.toString()));
+    const idEvent = sportsEventId(marketId);
     if (idEvent !== null) {
       if (a.authority.equals(keeper)) {
         const probYes = probYesFromReserves(a, now);
@@ -228,13 +251,22 @@ async function predictions(
   const chosen = [...backed, ...[...unbacked.values()].filter(({ symbol }) => !covered.has(symbol))]
     .sort((a, b) => (RANK.get(a.symbol) ?? 0) - (RANK.get(b.symbol) ?? 0) || a.expiryTs - b.expiryTs)
     .slice(0, MAX_PREDICTIONS);
+  const chosenCommunity = communityCandidates
+    .sort((a, b) => Number(b.pendingReview) - Number(a.pendingReview) || a.expiryTs - b.expiryTs)
+    .slice(0, MAX_COMMUNITY);
 
-  const [held, vaults, hourly] = await Promise.all([
+  const [held, vaults, hourly, communityHeld, communityVaults] = await Promise.all([
     Promise.all(chosen.map(({ m }) => holders(m.account.yesMint, m.account.noMint))),
     getConnection()
       .getMultipleAccountsInfo(chosen.map(({ m }) => m.account.vault))
       .catch(() => chosen.map(() => null)),
     history,
+    Promise.all(chosenCommunity.map(({ m }) => holders(m.account.yesMint, m.account.noMint))),
+    chosenCommunity.length > 0
+      ? getConnection()
+          .getMultipleAccountsInfo(chosenCommunity.map(({ m }) => m.account.vault))
+          .catch(() => chosenCommunity.map(() => null))
+      : Promise.resolve([]),
   ]);
   // Assets without Pyth history (no PYTH_API_KEY) fall back to Coinbase hourly closes, one
   // cached request per asset.
@@ -268,12 +300,39 @@ async function predictions(
     noHolders: no,
     };
   });
+  const communityCards = chosenCommunity.map(({ m, name, expiryTs, probYes, pendingReview }, i): PredictionCard => {
+    const { yes, no } = communityHeld[i] ?? { yes: null, no: null };
+    const vault = communityVaults[i];
+    return {
+      kind: "prediction",
+      id: `prediction-${m.publicKey.toBase58()}`,
+      symbol: null,
+      event: null,
+      external: null,
+      venues: [],
+      gap: null,
+      question: name,
+      expiryTs,
+      probYes,
+      marketPda: m.publicKey.toBase58(),
+      sparkline: [],
+      sentimentPct: yes !== null && no !== null && yes + no > 0 ? (yes / (yes + no)) * 100 : null,
+      strikeUsd: null,
+      resolverBacked: false,
+      liquidityUsd: vault && vault.data.length >= 72 ? Number(vault.data.readBigUInt64LE(64)) / 1e6 : null,
+      yesHolders: yes,
+      noHolders: no,
+      creator: m.account.authority.toBase58(),
+      community: true,
+      pendingReview,
+    };
+  });
   const [sportsCards, worldCards] = await Promise.all([
     Promise.all(sports.map((c) => sportsCard(c).catch(() => null))),
     Promise.all(pickMirrors(mirrorCandidatesSeen).map((c) => mirrorCard(c).catch(() => null))),
   ]);
   return {
-    cards: [...cards, ...[...sportsCards, ...worldCards].filter((c): c is PredictionCard => c !== null)],
+    cards: [...cards, ...communityCards, ...[...sportsCards, ...worldCards].filter((c): c is PredictionCard => c !== null)],
     allFlickMarkets,
   };
 }
@@ -403,6 +462,70 @@ async function sportsCard(c: {
  * Live perp prices are not included; the client reads them from Pyth on-chain every second.
  */
 /**
+ * Fast single-market lookup used only when a visitor opens a direct share link (`?include=<pda>`)
+ * to a newly created market (Pyth or pending Community question) not yet present in the shared
+ * cached public feed. Explicitly hidden/rejected community markets (`approved === false`) are
+ * always refused.
+ */
+async function fetchIncludedCard(pda: string, now: number): Promise<PredictionCard | null> {
+  let marketKey: PublicKey;
+  try {
+    marketKey = new PublicKey(pda);
+  } catch {
+    return null;
+  }
+  const connection = getConnection();
+  const keeper = keeperKeypair()?.publicKey ?? new PublicKey(process.env.KEEPER_ADDRESS ?? DEFAULT_KEEPER_ADDRESS);
+  const client = await createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM, USDC_MINT);
+  const [m, approvals, terms] = await Promise.all([
+    client.fetchMarket(marketKey).catch(() => null),
+    fetchCommunityApprovals(connection, keeper).catch(() => new Map<string, boolean>()),
+    fetchResolverTerms().catch(() => new Map<string, ResolverTerms>()),
+  ]);
+  if (!m || m.resolved || !m.collateralMint.equals(USDC_MINT)) return null;
+  const term = terms.get(pda);
+  const expiryTs = term?.expiryTs ?? Number(m.endTs.toString());
+  if (term?.resolved || expiryTs <= now || BigInt(m.lZero.toString()) === 0n) return null;
+
+  const marketId = BigInt(m.marketId.toString());
+  const community = isCommunityMarketId(marketId);
+  if (community && approvals.get(pda) === false) return null;
+
+  const name = Buffer.from(m.name).toString("utf8").replace(/\0+$/, "").trim();
+  const probYes = probYesFromReserves(m, now);
+  if (!name || !Number.isFinite(probYes)) return null;
+
+  const [held, vault] = await Promise.all([
+    holders(m.yesMint, m.noMint),
+    connection.getAccountInfo(m.vault).catch(() => null),
+  ]);
+  const symbol = term ? term.symbol : community ? null : symbolInName(name);
+  return {
+    kind: "prediction",
+    id: `prediction-${pda}`,
+    symbol,
+    event: null,
+    external: null,
+    venues: [],
+    gap: null,
+    question: name,
+    expiryTs,
+    probYes,
+    marketPda: pda,
+    sparkline: [],
+    sentimentPct: held.yes !== null && held.no !== null && held.yes + held.no > 0 ? (held.yes / (held.yes + held.no)) * 100 : null,
+    strikeUsd: term?.strikeUsd ?? null,
+    resolverBacked: term !== undefined,
+    liquidityUsd: vault && vault.data.length >= 72 ? Number(vault.data.readBigUInt64LE(64)) / 1e6 : null,
+    yesHolders: held.yes,
+    noHolders: held.no,
+    creator: community ? m.authority.toBase58() : undefined,
+    community: community || undefined,
+    pendingReview: community ? approvals.get(pda) !== true : undefined,
+  };
+}
+
+/**
  * The feed is the same for every visitor (positions are read separately, client-side), and
  * building it takes several seconds of chain and partner reads. So one build is shared: kept in
  * memory for FEED_TTL_MS, with concurrent requests waiting on the same build, and served with
@@ -421,7 +544,7 @@ function startBuild(previous: typeof feedCache): { at: number; body: Promise<Fee
   return entry;
 }
 
-export async function GET(): Promise<Response> {
+export async function GET(req: Request): Promise<Response> {
   // Keep markets flowing while the app is in use: at most one keeper round per instance every
   // few minutes, run after this response is sent, so it never slows the feed.
   after(ambientKeeperRound);
@@ -440,9 +563,29 @@ export async function GET(): Promise<Response> {
         rebuilding = false;
       });
   }
-  return Response.json(await feedCache.body, {
-    headers: { "Cache-Control": "public, s-maxage=20, stale-while-revalidate=60" },
-  });
+  const base = await feedCache.body;
+  const rawInclude = new URL(req.url).searchParams.get("include")?.trim() ?? null;
+  const includePda = rawInclude && rawInclude.length >= 32 && rawInclude.length <= 48 ? rawInclude : null;
+
+  if (!includePda || base.cards.some((c) => c.kind === "prediction" && c.marketPda === includePda)) {
+    return Response.json(base, {
+      headers: {
+        "Cache-Control": includePda ? "no-store" : "public, s-maxage=20, stale-while-revalidate=60",
+      },
+    });
+  }
+
+  const extra = await fetchIncludedCard(includePda, Math.floor(Date.now() / 1000)).catch(() => null);
+  const body: FeedResponse = extra
+    ? {
+        cards: [extra, ...base.cards],
+        predictionMarkets: base.predictionMarkets.includes(includePda)
+          ? base.predictionMarkets
+          : [includePda, ...base.predictionMarkets],
+        updatedAt: Date.now(),
+      }
+    : base;
+  return Response.json(body, { headers: { "Cache-Control": "no-store" } });
 }
 
 async function buildFeed(): Promise<FeedResponse> {
@@ -453,7 +596,8 @@ async function buildFeed(): Promise<FeedResponse> {
     // A pm-AMM read failure leaves a perps-only feed rather than no feed.
     predictions(
       now,
-      perpsRead.then(({ history }) => history)
+      perpsRead.then(({ history }) => history),
+      null
     ).catch(() => ({ cards: [] as PredictionCard[], allFlickMarkets: [] as string[] })),
   ]);
 

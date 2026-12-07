@@ -178,7 +178,21 @@ export function FeedCard({
   const gap = strike !== null && spotUsd ? (strike - spotUsd) / spotUsd : null;
   const yes = card.kind === "prediction" ? card.probYes : 0;
 
-  const category = isPerp ? "Perp" : event ? event.sport : external ? external.category : "Predict";
+  const community = card.kind === "prediction" && Boolean(card.community);
+  const creatorShort =
+    card.kind === "prediction" && card.creator
+      ? `${card.creator.slice(0, 4)}…${card.creator.slice(-4)}`
+      : null;
+
+  const category = isPerp
+    ? "Perp"
+    : event
+      ? event.sport
+      : external
+        ? external.category
+        : community
+          ? "Community"
+          : "Predict";
   const range = isPerp && card.sparkline.length > 1 ? [...card.sparkline, ...(live > 0 && !paused ? [live] : [])] : [];
   const sparkTone = isPerp
     ? change24h === null
@@ -291,6 +305,8 @@ export function FeedCard({
                       <span>{`+${((gap ?? 0) * 100).toFixed(1)}% to ${formatUsd(strike)}`}</span>
                     )}
                   </span>
+                ) : creatorShort ? (
+                  <span className="text-muted">{`By ${creatorShort} · Pays $1 if right`}</span>
                 ) : (
                   <span className="text-muted">Pays $1 if right</span>
                 )}

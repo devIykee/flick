@@ -16,14 +16,14 @@ import {
 import { DEVNET_USDC_MINT, USDC_PRECISION } from "@flick/sdk";
 
 const DEFAULT_DEVNET_RPC = "https://api.devnet.solana.com";
-/** Devnet gas stipend sent from faucet authority (0.05 SOL covers ~10,000 swipes). */
-const GAS_STIPEND_LAMPORTS = Math.round(0.05 * LAMPORTS_PER_SOL);
+/** Devnet gas stipend sent from faucet authority (0.10 SOL covers market creation rent + thousands of swipes). */
+const GAS_STIPEND_LAMPORTS = Math.round(0.10 * LAMPORTS_PER_SOL);
 /** Default mock USDC minted per onboarding faucet call ($500). */
 const DEFAULT_MINT_USDC = 500;
 
 /**
  * POST /api/faucet — Funds an auto-generated devnet wallet in one atomic transaction:
- * transfers 0.05 devnet SOL for gas + creates ATA + mints $500 mock USDC (`8Z4XUC...cNiBj`).
+ * transfers 0.10 devnet SOL for gas/rent + creates ATA + mints $500 mock USDC (`8Z4XUC...cNiBj`).
  * Falls back to public devnet SOL airdrop if `FAUCET_AUTHORITY_SECRET_KEY` is unset.
  * Body: `{ wallet: string, amountUsd?: number }`
  */
@@ -69,7 +69,7 @@ export async function POST(req: Request) {
     const currentToken = await connection.getTokenAccountBalance(recipientAta).catch(() => null);
     const currentUsdc = currentToken ? Number(currentToken.value.amount) / USDC_PRECISION : 0;
 
-    const needsSol = currentLamports < Math.round(0.02 * LAMPORTS_PER_SOL);
+    const needsSol = currentLamports < Math.round(0.04 * LAMPORTS_PER_SOL);
     const needsUsdc = currentUsdc < 100;
 
     if (!needsSol && !needsUsdc) {
@@ -115,7 +115,7 @@ export async function POST(req: Request) {
     return NextResponse.json({
       ok: true,
       signature: sig,
-      solSent: needsSol ? 0.05 : 0,
+      solSent: needsSol ? 0.1 : 0,
       usdcMinted: needsUsdc ? amountUsd : 0,
       explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=devnet`,
     });
