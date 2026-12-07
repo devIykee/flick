@@ -1,7 +1,7 @@
 # Architecture
 
 `flick` is a single-loop mobile-first trading app on Solana: one card, one call, one flick.
-Perpetuals execute against `flick_perps` (a shared-pool Anchor program); predictions execute directly against the live `$PREDICT` pm-AMM (`GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`) with permissionless Pyth resolution via `flick_resolver`.
+Perpetuals execute against `flick_perps` (a shared-pool Anchor program); predictions execute directly against the live `$PREDICT` pm-AMM (`GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`), with permissionless Pyth resolution via `flick_resolver` for price markets and keeper settlement from the final score for sports markets.
 
 ## System Diagram
 
@@ -20,7 +20,18 @@ flowchart TB
 
   subgraph API["apps/web/src/app/api (force-dynamic, no-store)"]
     FAUCET["/api/faucet\n(0.05 SOL + $500 mock USDC, rate-limited)"]
-    FEED["/api/feed\n(live Pyth + pm-AMM probs + 24h history)"]
+    FEED["/api/feed\n(inventory, on-chain stats, 24h history, fixtures)"]
+    PUSH["/api/push-prices\n(keeps on-chain Pyth fresh)"]
+    KEEPER["/api/keeper (every 5 min)\n(TP/SL, resolutions, new markets)"]
+    ADMIN["/admin + /api/admin/*"]
+    SPOT["/api/spot, /api/phoenix"]
+  end
+
+  subgraph External["Off-chain data"]
+    HERMES["Pyth Hermes"]
+    SPORTS["TheSportsDB"]
+    WORLD["World API (key)"]
+    PHX["Phoenix API"]
   end
 
   subgraph RPC["Helius Devnet RPC"]
@@ -38,6 +49,18 @@ flowchart TB
   UI --> EW
   UI --> FAUCET
   UI --> FEED
+  UI --> PUSH
+  UI --> SPOT
+  FEED --> HERMES
+  FEED --> SPORTS
+  FEED --> WORLD
+  SPOT --> HERMES
+  SPOT --> PHX
+  PUSH --> HERMES
+  PUSH --> SOL
+  KEEPER --> SOL
+  KEEPER --> SPORTS
+  ADMIN --> SOL
   FC --> PM
   FC --> PYTH_S
   FC --> SOL
@@ -57,7 +80,7 @@ flowchart TB
 
 ### Trading (`apps/web`)
 
-- A committed left/right swipe calls `useTrader().trade` (`hooks/use-trader.ts`) and returns at once; the feed never waits. Perps: `executePerpSwipe` with the card's `marketId` and `PYTH_PRICE_ACCOUNTS[symbol]`. Predictions: `quoteMinOutputMicro` (`lib/prediction-quote.ts`) prices the swap on the accrued curve (stored reserves scaled by `L_now / L_last_accrual`, 2% fee off the USDC in), minus 1% slippage, then `executePredictionSwipe`. Verified against a simulated devnet swap: quote 15,921,693 vs executed 15,921,630.
+- A committed left/right swipe calls `useTrader().trade` (`hooks/use-trader.ts`) and returns at once; the feed never waits. Perps: `executePerpSwipe` with the card's `marketId` and `PYTH_PRICE_ACCOUNTS[symbol]`. Predictions: `quoteMinOutputMicro` (`lib/prediction-quote.ts`) prices the swap on the accrued curve (stored reserves scaled by `L_now / L_last_accrual`, 2% fee off the USDC in), minus the user's slippage setting (default 1%), then `executePredictionSwipe`. Verified against a simulated devnet swap: quote 15,921,693 vs executed 15,921,630.
 - Positions (`hooks/use-positions.ts`, polled every 10s and after each confirmed tx): perps via `fetchOpenPerpPositions`; predictions via `lib/prediction-positions.ts`, which reads only the markets in `/api/feed`'s `predictionMarkets`. `fetchOpenPredictionPositions` scans all ~10k accounts on the shared pm-AMM program and decoding them blocked the browser main thread for ~1s per poll.
 - Partial close and TP/SL go through `useTrader` with SDK builders (`buildDecreasePositionIx`, `buildSetTriggersIx`, `buildCancelTriggersIx`, `buildExecuteTriggerIx`) and `signAndSend`. `hooks/use-trigger-orders.ts` reads the wallet's orders and whether the upgraded program is live (the `Insurance` PDA exists).
 - **`GET /api/keeper`** (`Authorization: Bearer $CRON_SECRET`, `maxDuration` 60s): scans every `TriggerOrder` (`getProgramAccounts` by discriminator and size), checks the live on-chain Pyth price, and sends `execute_trigger` for each order hit, signed by `KEEPER_SECRET_KEY`. Then resolves every expired, unresolved `flick_resolver` market: fetches the Hermes update published at the expiry second, posts it through the Pyth receiver and calls `resolve_with_pyth` in one batch. `.github/workflows/keeper.yml` calls it every 5 minutes (repo secret `CRON_SECRET`, optional repo variable `KEEPER_URL`).
