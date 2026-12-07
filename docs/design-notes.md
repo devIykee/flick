@@ -251,3 +251,39 @@ pm-AMM emits no swap events (its IDL has only `LZeroSuggestion`) and an RPC cann
 
 - Trackpads send a burst of wheel events with momentum after the fingers lift. Treating each event as a swipe would skip several cards, so wheel deltas are summed (60 px skips) and further input is ignored until the stream has been quiet for 350 ms: one gesture, one card. `deltaMode` 1 (lines, classic mouse wheels) is scaled to pixels (W3C UI Events, `WheelEvent`). Horizontal scrolling never trades, because a trade should always be a deliberate drag, key or button.
 
+---
+
+## 4. Social Trading Experience (`apps/web`, 2026-12-07)
+
+Every social mechanic in `flick` is built to amplify signal and accountability while actively countering the documented harms of retail social trading feeds (herding, disposition-effect contagion, leader risk-shifting, and attention-driven overtrading). The feed itself stays quiet (TikTok model: zero comments, likes, or extra chrome on the swipe stack); social depth lives inside sheets behind the card.
+
+### 4.1 Private Follow & Transparent Open Book — Pelster & Hofmann (2018); Heimer (2016)
+
+- **Papers:** M. Pelster & A. Hofmann, *"About the Fear of Reputational Loss: Social Trading and the Disposition Effect"*, *Journal of Banking & Finance* 94 (2018); R. Heimer, *"Peer Pressure: Social Interaction and the Disposition Effect"*, *Review of Financial Studies* 29(11) (2016).
+- **Finding:** Traders with visible follower counts hold losing positions significantly longer out of reputational fear, and social observation amplifies the disposition effect in peers.
+- **Our design (`components/trader-sheet.tsx`, `hooks/use-following.ts`):** Following a wallet is strictly **private** (`localStorage` `flick_following_v1`, never exposed as a public follower count). Tapping any wallet in Holders, Feed, Takes, or Leaderboard opens `TraderSheet` showing **all** open positions (winners and losers side by side) plus average leverage — never cherry-picked highlights.
+
+### 4.2 Anti-Herd Mirror / Fade — Apesteguia, Oechssler & Weidenholzer (2020); Barber et al. (2022)
+
+- **Papers:** J. Apesteguia, J. Oechssler, S. Weidenholzer, *"Copy Trading"*, *Management Science* 66(12) (2020); B. Barber, X. Huang, T. Odean, C. Schwarz, *"Attention-Induced Trading and Returns: Evidence from Robinhood Users"*, *Journal of Finance* 77(6) (2022).
+- **Finding:** Blind one-click copy-trading induces excessive risk-taking among leaders and herds followers into adverse entry prices; attention-grabbing rankings trigger negative-alpha chasing.
+- **Our design (`components/size-sheet.tsx`, `components/trader-sheet.tsx`, `components/takes-tab.tsx`):** Every live position or take offers **both** `Mirror` and `Fade` equally. Neither executes blindly: both open `SizeSheet` at the follower's own chosen size and leverage, displaying the leader's entry context transparently so the user consciously prices the entry gap.
+
+### 4.3 Skill-First Scoring & Bayesian-Shrunk Brier — Brier (1950); Mellers & Tetlock (2014/2015)
+
+- **Papers:** G. W. Brier, *"Verification of Forecasts Expressed in Terms of Probability"*, *Monthly Weather Review* 78(1) (1950); B. Mellers et al., *"Identifying and Cultivating Superforecasters as a Method of Improving Probabilistic Predictions"*, *Perspectives on Psychological Science* 10(3) (2015).
+- **Our design (`lib/social.ts`, `app/api/leaderboard/route.ts`, `app/api/trader/route.ts`):** Forecasters are ranked by **Bayesian-shrunk Brier Score** with $m = 3$ pseudo-observations at the $0.25$ coin-flip prior:
+  $$\text{Brier}_{\text{shrunk}} = \frac{\sum_{i=1}^{N} (p_i - o_i)^2 + 3 \cdot 0.25}{N + 3}$$
+  This remains a strictly proper scoring rule while preventing 1-bet luck from topping the board. Perp traders are ranked by **leverage-adjusted open ROI** (`avgROI / sqrt(avgLeverage)`), never raw dollar PnL or follower count.
+
+### 4.4 Blind Mode & Post-Swipe Crowd Contrast — Bikhchandani et al. (1992); Dursun et al. (2026)
+
+- **Papers:** S. Bikhchandani, D. Hirshleifer, I. Welch, *"A Theory of Fads, Fashion, Custom, and Cultural Change as Informational Cascades"*, *JPE* 100(5) (1992); A. Dursun et al. (2026) on crowd-split framing.
+- **Our design (`components/settings-provider.tsx`, `components/sentiment-bar.tsx`, `hooks/use-trader.ts`):** `Settings → Trading → blind mode` hides the card's crowd split before swiping so traders form independent views without informational cascades. After committing a trade, the confirmed toast reveals crowd alignment (`"faded 68% short"` / `"with 72% crowd"`).
+
+### 4.5 100% On-Chain Skin-in-the-Game Takes & Call Receipts (`lib/social.ts`, `app/api/og/route.tsx`)
+
+- **Zero-DB On-Chain Takes:** Holders with an active position on a perp or prediction market can post a 140-character thesis directly to Solana via SPL Memo v2 (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`) with payload `flick:take:v1:<marketKey>:<text>` and `marketKey` as a read-only account. Because `getSignaturesForAddress(marketKey)` indexes these memos right alongside swaps and opens, takes require zero external database, are verifiable on Solana Explorer, and are automatically tagged with the author's live on-chain position status (or `exited` once closed).
+- **Deep-Linked Call Receipts:** Sharing any market or open position generates `/?card=<id>&title=...&side=...&ref=...` backed by an Edge `1200×630` OpenGraph PNG card (`/api/og`). Opening a shared link pins that exact card to slot 0 of `CardStack` with a subtle referrer chip.
+
+

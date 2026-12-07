@@ -9,7 +9,7 @@ import {
 } from "@flick/sdk";
 import NumberFlow from "@number-flow/react";
 import type { MotionValue } from "framer-motion";
-import { ChevronLeft, Settings as SettingsIcon, Wallet } from "lucide-react";
+import { ChevronLeft, Settings as SettingsIcon, Share, Trophy, Wallet } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import type { TradePrefs } from "@/hooks/use-trade-prefs";
@@ -17,16 +17,20 @@ import type { TriggerOrder } from "@/hooks/use-trigger-orders";
 import type { FeedCard, MarketSymbol, PredictionCard } from "@/lib/feed-types";
 import type { OpenPositionItem } from "@/lib/flick";
 import type { PositionItem } from "@/lib/prediction-positions";
+import { buildShareUrl } from "@/lib/social";
 import { resolutionRule, utcDateTime, type DetailRow } from "@/lib/trade-details";
 import { ASSET_COLORS, addressGradient } from "@/lib/colors";
 
 import { Details } from "./details";
+import { signedUsd } from "./market-bits";
 import { Pressable } from "./pressable";
 import { ScrollArea } from "./scroll-area";
 import { SettingsView, settingsTitle, type SettingsPage } from "./settings-view";
 import { Sheet } from "./sheet";
+import { useToast } from "./toast";
 import { WalletView } from "./wallet-view";
 import { useBalances } from "./balance-provider";
+import { useFlickWallet } from "./WalletProvider";
 
 const ICON = { size: 20, strokeWidth: 1.5 } as const;
 type View = "positions" | "wallet" | "settings";
@@ -204,12 +208,42 @@ function Row({
   onSetTriggers: (tpUsd: number, slUsd: number) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const { publicKey } = useFlickWallet();
+  const toast = useToast();
   const isPerp = p.kind === "perp";
   const pnl = isPerp ? livePnlUsd(p, price) : null;
   const size =
     isPerp && p.leverage ? `$${(p.sizeUsd / p.leverage).toFixed(2)} · ${p.leverage}x` : `${p.sizeUsd.toFixed(2)} shares`;
   const sideColor = p.side === "long" || p.side === "yes" ? "text-long border-long" : "text-short border-short";
   const btn = "h-5 shrink-0 rounded-full border border-border px-2 text-body font-medium disabled:text-muted";
+
+  const shareReceipt = async () => {
+    const prob = !isPerp ? (card?.kind === "prediction" ? card.probYes : p.market?.probYes ?? undefined) : undefined;
+    const url = buildShareUrl(window.location.origin, {
+      cardId: card?.id ?? (isPerp ? `perp:${p.title}` : p.pmAmmMarketPda ?? p.id),
+      title: isPerp ? `${p.title} perp` : p.title,
+      kind: isPerp ? "perp" : "prediction",
+      side: p.side,
+      price: isPerp && price ? usd(price.priceUsd) : undefined,
+      prob,
+      lev: isPerp ? p.leverage : undefined,
+      entry: isPerp && p.entryPriceUsd ? usd(p.entryPriceUsd) : undefined,
+      pnl: pnl !== null ? signedUsd(pnl) : undefined,
+      ref: publicKey?.toBase58(),
+    });
+    const text = isPerp
+      ? `${p.leverage ?? 1}x ${p.side} ${p.title}${p.entryPriceUsd ? ` at ${usd(p.entryPriceUsd)}` : ""}${pnl !== null ? ` (${signedUsd(pnl)})` : ""} on flick`
+      : `${p.side.toUpperCase()} on "${p.title}" on flick`;
+    try {
+      if (navigator.share) await navigator.share({ title: "flick call receipt", text, url });
+      else {
+        await navigator.clipboard.writeText(`${text} ${url}`);
+        toast.show({ tone: "neutral", text: "call receipt link copied", autoDismissMs: 2000 });
+      }
+    } catch {
+      // Share sheet dismissed.
+    }
+  };
 
   const triggers = [
     order?.takeProfitUsd ? `tp ${usd(order.takeProfitUsd)}` : null,
@@ -271,6 +305,13 @@ function Row({
             <PerpControls p={p} order={order} onDecrease={onDecrease} onSetTriggers={onSetTriggers} />
           </div>
         )}
+        <Pressable
+          className="mt-1 flex h-4 w-full items-center justify-center gap-1 rounded-full border border-border text-label font-medium text-text uppercase"
+          onClick={() => void shareReceipt()}
+        >
+          <Share size={14} strokeWidth={1.75} />
+          share call receipt
+        </Pressable>
       </div>
     )}
     </li>
@@ -313,6 +354,7 @@ export function PositionsSheet({
   prefs,
   onPrefs,
   onReplayTutorial,
+  onOpenLeaderboard,
 }: {
   open: boolean;
   onClose: () => void;
@@ -332,6 +374,7 @@ export function PositionsSheet({
   prefs: TradePrefs;
   onPrefs: (next: TradePrefs) => void;
   onReplayTutorial: () => void;
+  onOpenLeaderboard: () => void;
 }) {
   const balances = useBalances();
   const [view, setView] = useState<View>("positions");
@@ -418,14 +461,23 @@ export function PositionsSheet({
             ? balances.usdc.toLocaleString("en-US", { style: "currency", currency: "USD" })
             : "—"}
         </Pressable>
-        <Pressable
-          aria-label="settings"
-          aria-pressed={view === "settings"}
-          className="-mr-1 flex size-5 items-center justify-center"
-          onClick={() => setView(view === "settings" ? "positions" : "settings")}
-        >
-          <SettingsIcon {...ICON} />
-        </Pressable>
+        <div className="-mr-1 flex items-center gap-1">
+          <Pressable
+            aria-label="leaderboard"
+            className="flex size-5 items-center justify-center"
+            onClick={onOpenLeaderboard}
+          >
+            <Trophy {...ICON} />
+          </Pressable>
+          <Pressable
+            aria-label="settings"
+            aria-pressed={view === "settings"}
+            className="flex size-5 items-center justify-center"
+            onClick={() => setView(view === "settings" ? "positions" : "settings")}
+          >
+            <SettingsIcon {...ICON} />
+          </Pressable>
+        </div>
       </div>
     </Sheet>
   );

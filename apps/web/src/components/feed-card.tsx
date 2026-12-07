@@ -18,6 +18,7 @@ import { CardBackdrop } from "./card-backdrop";
 import { Matchup, WatchLine } from "./event-media";
 import { Pressable } from "./pressable";
 import { SentimentBar } from "./sentiment-bar";
+import { useSettings } from "./settings-provider";
 import { Sparkline } from "./sparkline";
 
 const PERCENT_0: Format = { style: "percent", maximumFractionDigits: 0 };
@@ -173,6 +174,7 @@ export function FeedCard({
   sizeUsd,
   leverage,
   onSizePress,
+  sharedBy,
 }: {
   card: FeedCardData;
   /** Live gated price for perp cards; ignored for predictions. */
@@ -191,7 +193,10 @@ export function FeedCard({
   leverage: number;
   /** Opens the size sheet. */
   onSizePress: () => void;
+  /** Optional short wallet/label when opened from a shared deep link (`?ref=`). */
+  sharedBy?: string | null;
 }) {
+  const { settings } = useSettings();
   const now = useNow();
   const isPerp = card.kind === "perp";
   const paused = isPerp && (price?.isPaused ?? true);
@@ -235,6 +240,7 @@ export function FeedCard({
           </span>
         ) : null}
       </div>
+      {sharedBy && <p className="mt-1 truncate text-label text-accent">{sharedBy}</p>}
       {isPerp ? (
         <div className="mt-2 flex items-center gap-1">
           {assetLogo(card.symbol) && (
@@ -319,7 +325,7 @@ export function FeedCard({
       )}
 
       <div>
-        <SentimentBar pct={card.sentimentPct} kind={card.kind} />
+        <SentimentBar pct={card.sentimentPct} kind={card.kind} blind={settings.blindMode} />
         <Pressable
           className="mt-3 h-6 w-full rounded-full border border-border text-body font-medium"
           // The size line is its own control: pressing it must not start a card drag.

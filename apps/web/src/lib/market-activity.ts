@@ -14,6 +14,7 @@ import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { type ParsedTransactionWithMeta, PublicKey } from "@solana/web3.js";
 import bs58 from "bs58";
 
+import { MEMO_PROGRAM_ID, parseTakeMemo } from "./social";
 import { getConnection } from "./solana";
 
 /** One open position on a perp market, read from its `Position` account. */
@@ -40,6 +41,20 @@ export interface MarketTrade {
   leverage: number | null;
 }
 
+/** One 100% on-chain Solana Memo take, paired with the author's live verified position. */
+export interface MarketTake {
+  signature: string;
+  time: number | null;
+  author: string;
+  text: string;
+  /** Live on-chain skin-in-the-game badge; null if the author has since exited. */
+  position: {
+    side: "long" | "short" | "yes" | "no";
+    label: string;
+    entryUsd?: number;
+  } | null;
+}
+
 const anchorDisc = (name: string) => createHash("sha256").update(name).digest().subarray(0, 8);
 const POSITION_DISC = bs58.encode(anchorDisc("account:Position"));
 const OPEN_IX = anchorDisc("global:open_position");
@@ -52,6 +67,34 @@ const ACTIONS: Record<string, MarketTrade["action"]> = {
   SetTriggers: "set tp/sl",
 };
 const TRADE_LIMIT = 20;
+
+/** Extracts a Flick Memo take payload from a parsed Solana transaction, if present. */
+function decodeMemoTake(
+  signature: string,
+  time: number | null,
+  tx: ParsedTransactionWithMeta,
+  marketKey: string
+): Omit<MarketTake, "position"> | null {
+  const author = tx.transaction.message.accountKeys.find((k) => k.signer)?.pubkey.toBase58();
+  if (!author) return null;
+  for (const ix of tx.transaction.message.instructions) {
+    if (!ix.programId.equals(MEMO_PROGRAM_ID)) continue;
+    let raw: string | null = null;
+    if ("parsed" in ix && typeof ix.parsed === "string") {
+      raw = ix.parsed;
+    } else if ("data" in ix && typeof ix.data === "string") {
+      try {
+        raw = Buffer.from(bs58.decode(ix.data)).toString("utf8");
+      } catch {
+        raw = null;
+      }
+    }
+    if (!raw) continue;
+    const text = parseTakeMemo(raw, marketKey);
+    if (text) return { signature, time, author, text };
+  }
+  return null;
+}
 
 /**
  * Every open position on perp market `marketId`, largest first. `Position` layout: 8 discriminator,
@@ -93,9 +136,9 @@ function decodeOpen(tx: ParsedTransactionWithMeta): Pick<MarketTrade, "isLong" |
   return { isLong: null, sizeUsd: null, leverage: null };
 }
 
-/** Decoded trades by signature. A confirmed transaction never changes, so each is read once. */
+/** Decoded trades & memo takes by signature. A confirmed transaction never changes, so each is read once. */
 const MAX_DECODED_CACHE = 2_000;
-const decoded = new Map<string, MarketTrade | null>();
+const decoded = new Map<string, { trade: MarketTrade | null; take: Omit<MarketTake, "position"> | null }>();
 /** New transactions read per call; the public RPC rate-limits batches, so they go one at a time. */
 const MAX_NEW_READS = 8;
 
@@ -113,14 +156,15 @@ function decodeTrade(signature: string, time: number | null, tx: ParsedTransacti
 }
 
 /**
- * The last 20 successful flick_perps transactions on perp market `marketId`, newest first, named
- * from the program's `Instruction:` logs. Transactions the program logs nothing known for (price
- * pushes, risk updates) are left out. Each transaction is decoded once and cached; a call reads
- * at most 8 it has not seen, so the list fills in over a few refreshes on a rate-limited RPC.
+ * The last 20 successful flick_perps transactions & Memo takes on perp market `marketId`, newest first.
  */
-export async function marketTrades(marketId: number): Promise<MarketTrade[]> {
+export async function marketTradesAndTakes(
+  marketId: number,
+  holders: readonly Holder[]
+): Promise<{ trades: MarketTrade[]; takes: MarketTake[] }> {
   const connection = getConnection();
   const [market] = getMarketPda(marketId, DEFAULT_FLICK_PERPS_PROGRAM_ID);
+  const marketKey = market.toBase58();
   const sigs = (await connection.getSignaturesForAddress(market, { limit: TRADE_LIMIT })).filter((s) => s.err === null);
   let reads = 0;
   for (const s of sigs) {
@@ -132,10 +176,38 @@ export async function marketTrades(marketId: number): Promise<MarketTrade[]> {
     if (tx === undefined) break; // rate-limited: try the rest next time
     if (tx) {
       if (decoded.size >= MAX_DECODED_CACHE) decoded.delete(decoded.keys().next().value!);
-      decoded.set(s.signature, decodeTrade(s.signature, s.blockTime ?? null, tx));
+      decoded.set(s.signature, {
+        trade: decodeTrade(s.signature, s.blockTime ?? null, tx),
+        take: decodeMemoTake(s.signature, s.blockTime ?? null, tx, marketKey),
+      });
     }
   }
-  return sigs.map((s) => decoded.get(s.signature)).filter((t): t is MarketTrade => Boolean(t));
+  const holderMap = new Map(holders.map((h) => [h.owner, h]));
+  const trades = sigs.map((s) => decoded.get(s.signature)?.trade).filter((t): t is MarketTrade => Boolean(t));
+  // Deduplicate takes to latest per author so one wallet cannot flood the takes tab.
+  const seenAuthor = new Set<string>();
+  const takes: MarketTake[] = [];
+  for (const s of sigs) {
+    const rawTake = decoded.get(s.signature)?.take;
+    if (!rawTake || seenAuthor.has(rawTake.author)) continue;
+    seenAuthor.add(rawTake.author);
+    const h = holderMap.get(rawTake.author);
+    takes.push({
+      ...rawTake,
+      position: h
+        ? {
+            side: h.isLong ? "long" : "short",
+            label: `${h.leverage}x ${h.isLong ? "long" : "short"} · $${Math.round(h.sizeUsd)}`,
+            entryUsd: h.entryUsd,
+          }
+        : null,
+    });
+  }
+  return { trades, takes };
+}
+
+export async function marketTrades(marketId: number): Promise<MarketTrade[]> {
+  return (await marketTradesAndTakes(marketId, [])).trades;
 }
 
 // ---------------------------------------------------------------- Prediction markets
@@ -162,7 +234,7 @@ export interface PredictionTrade {
 /** SPL token account: mint at 0, owner at 32, amount (u64 LE) at 64. */
 const TOKEN_ACCOUNT_SIZE = 165;
 const SHARE_PRECISION = 1_000_000;
-const predictionDecoded = new Map<string, PredictionTrade | null>();
+const predictionDecoded = new Map<string, { trade: PredictionTrade | null; take: Omit<MarketTake, "position"> | null }>();
 
 async function outcomeHolders(mint: PublicKey, side: "yes" | "no"): Promise<PredictionHolder[]> {
   const accounts = await getConnection().getProgramAccounts(TOKEN_PROGRAM_ID, {
@@ -214,15 +286,16 @@ function decodeSwap(
 }
 
 /**
- * Holders (largest first) and the last 20 trades of a pm-AMM market. Holders come from the YES
- * and NO token accounts; trades from the market's transactions, decoded once each by the change
- * in the trader's YES / NO and USDC balances (at most 8 new reads per call, as for perps).
+ * Holders (largest first), last 20 trades, and position-verified Memo takes of a pm-AMM market.
  */
-export async function predictionActivity(marketPda: PublicKey): Promise<{ holders: PredictionHolder[]; trades: PredictionTrade[] } | null> {
+export async function predictionActivity(
+  marketPda: PublicKey
+): Promise<{ holders: PredictionHolder[]; trades: PredictionTrade[]; takes: MarketTake[] } | null> {
   const connection = getConnection();
   pmClient ??= createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM_ID, DEVNET_USDC_MINT);
   const m = await (await pmClient).fetchMarket(marketPda).catch(() => null);
   if (!m) return null;
+  const marketKey = marketPda.toBase58();
   const mints = { yes: m.yesMint.toBase58(), no: m.noMint.toBase58(), usdc: DEVNET_USDC_MINT.toBase58() };
   const [yesHolders, noHolders, sigs] = await Promise.all([
     outcomeHolders(m.yesMint, "yes").catch(() => []),
@@ -239,13 +312,36 @@ export async function predictionActivity(marketPda: PublicKey): Promise<{ holder
     if (tx === undefined) break;
     if (tx) {
       if (predictionDecoded.size >= MAX_DECODED_CACHE) predictionDecoded.delete(predictionDecoded.keys().next().value!);
-      predictionDecoded.set(s.signature, decodeSwap(s.signature, s.blockTime ?? null, tx, mints, marketPda.toBase58()));
+      predictionDecoded.set(s.signature, {
+        trade: decodeSwap(s.signature, s.blockTime ?? null, tx, mints, marketKey),
+        take: decodeMemoTake(s.signature, s.blockTime ?? null, tx, marketKey),
+      });
     }
   }
-  return {
-    holders: [...yesHolders, ...noHolders].sort((a, b) => b.shares - a.shares),
-    trades: sigs.map((s) => predictionDecoded.get(s.signature)).filter((t): t is PredictionTrade => Boolean(t)),
-  };
+  const holders = [...yesHolders, ...noHolders].sort((a, b) => b.shares - a.shares);
+  const holderMap = new Map<string, PredictionHolder>();
+  for (const h of holders) {
+    if (!holderMap.has(h.owner)) holderMap.set(h.owner, h);
+  }
+  const trades = sigs.map((s) => predictionDecoded.get(s.signature)?.trade).filter((t): t is PredictionTrade => Boolean(t));
+  const seenAuthor = new Set<string>();
+  const takes: MarketTake[] = [];
+  for (const s of sigs) {
+    const rawTake = predictionDecoded.get(s.signature)?.take;
+    if (!rawTake || seenAuthor.has(rawTake.author)) continue;
+    seenAuthor.add(rawTake.author);
+    const h = holderMap.get(rawTake.author);
+    takes.push({
+      ...rawTake,
+      position: h
+        ? {
+            side: h.side,
+            label: `${h.shares.toFixed(1)} ${h.side}`,
+          }
+        : null,
+    });
+  }
+  return { holders, trades, takes };
 }
 
 type PmClient = ReturnType<typeof createReadOnlyPmAmmClient>;

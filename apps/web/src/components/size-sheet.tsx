@@ -30,10 +30,18 @@ function Chip({ selected, onPress, children }: { selected: boolean; onPress: () 
   );
 }
 
+export interface MirrorContext {
+  mode: "mirror" | "fade";
+  side: "left" | "right";
+  trader: string;
+  entryLabel: string;
+}
+
 /**
  * Size sheet (docs/ui.md c): size chips, leverage chips on perps, then every number behind the
  * trade at the chosen size (fill, liquidation, fees, funding, open interest; or shares, payout,
- * the exact resolution rule), then done. Edits stay local until "done", so dismissing discards them.
+ * the exact resolution rule), then done. When opened via Mirror / Fade from a trader or take,
+ * shows the leader's entry delta honestly and lets the follower execute at their own size/leverage.
  */
 export function SizeSheet({
   open,
@@ -43,6 +51,8 @@ export function SizeSheet({
   price,
   prefs,
   onDone,
+  mirrorContext,
+  onExecuteMirror,
 }: {
   open: boolean;
   onClose: () => void;
@@ -52,6 +62,8 @@ export function SizeSheet({
   price: PythPriceSnapshot | undefined;
   prefs: TradePrefs;
   onDone: (next: TradePrefs) => void;
+  mirrorContext?: MirrorContext | null;
+  onExecuteMirror?: (next: TradePrefs, side: "left" | "right") => void;
 }) {
   const [draft, setDraft] = useState(prefs);
   useEffect(() => {
@@ -67,9 +79,24 @@ export function SizeSheet({
         ? predictionOrderDetails(card, draft.sizeUsd, slippageBps)
         : [];
 
+  const mirrorUp = mirrorContext?.side === "right";
+  const mirrorActionLabel = mirrorContext
+    ? isPerp
+      ? `${mirrorUp ? "long" : "short"} ${card.symbol} · $${draft.sizeUsd} · ${draft.leverage}x`
+      : `buy ${mirrorUp ? "yes" : "no"} · $${draft.sizeUsd}`
+    : null;
+
   return (
     <Sheet open={open} onClose={onClose} heightFraction={HEIGHT_FRACTION} progress={progress} label="size">
       <div className="flex min-h-0 flex-1 flex-col px-2 pb-2">
+        {mirrorContext && (
+          <div className="mb-1.5 rounded-card border border-border bg-bg/60 px-1.5 py-1">
+            <p className="text-label font-semibold text-accent uppercase">
+              {`${mirrorContext.mode === "mirror" ? "mirroring" : "fading"} · your own size & leverage`}
+            </p>
+            <p className="mt-0.5 text-label text-muted">{mirrorContext.entryLabel}</p>
+          </div>
+        )}
         <div className="flex gap-1">
           {SIZE_CHIPS_USD.map((s) => (
             <Chip key={s} selected={draft.sizeUsd === s} onPress={() => setDraft({ ...draft, sizeUsd: s })}>
@@ -89,12 +116,23 @@ export function SizeSheet({
         <ScrollArea className="mt-2 flex-1">
           <Details rows={rows} />
         </ScrollArea>
-        <Pressable
-          className="mt-2 h-6 w-full shrink-0 rounded-full bg-accent text-body font-semibold text-on-accent"
-          onClick={() => onDone(draft)}
-        >
-          done
-        </Pressable>
+        {mirrorContext && onExecuteMirror ? (
+          <Pressable
+            className={`mt-2 h-6 w-full shrink-0 rounded-full text-body font-semibold text-on-media ${
+              mirrorUp ? "bg-long" : "bg-short"
+            }`}
+            onClick={() => onExecuteMirror(draft, mirrorContext.side)}
+          >
+            {mirrorActionLabel}
+          </Pressable>
+        ) : (
+          <Pressable
+            className="mt-2 h-6 w-full shrink-0 rounded-full bg-accent text-body font-semibold text-on-accent"
+            onClick={() => onDone(draft)}
+          >
+            done
+          </Pressable>
+        )}
       </div>
     </Sheet>
   );

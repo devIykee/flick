@@ -1,19 +1,21 @@
 "use client";
 
-import type { PythPriceSnapshot } from "@flick/sdk";
+import { getMarketPda, type PythPriceSnapshot } from "@flick/sdk";
 import NumberFlow from "@number-flow/react";
 import type { MotionValue } from "framer-motion";
 import { CandlestickChart, ExternalLink, LineChart, Share } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { TIMEFRAMES, type Candle, type Timeframe } from "@/app/api/candles/route";
 import type { MarketActivity } from "@/app/api/market/route";
+import { useFollowing } from "@/hooks/use-following";
 import type { TradePrefs } from "@/hooks/use-trade-prefs";
 import { ASSETS, formatUsd } from "@/lib/assets";
 import { ASSET_SOLID, addressGradient } from "@/lib/colors";
 import { assetLogo } from "@/lib/logos";
 import type { PerpCard } from "@/lib/feed-types";
 import { priceFormat } from "@/lib/format";
+import { buildShareUrl } from "@/lib/social";
 import { ago, fundingLabel, usd, usdCompact } from "@/lib/trade-details";
 
 import { CandleChart } from "./candle-chart";
@@ -22,22 +24,20 @@ import { Avatar, explorer, shortAddress as short, SideBadge, signedUsd as signed
 import { Pressable } from "./pressable";
 import { ScrollArea } from "./scroll-area";
 import { Sheet } from "./sheet";
+import { TakesTab, type MirrorAction } from "./takes-tab";
 import { useToast } from "./toast";
 import { useFlickWallet } from "./WalletProvider";
 
 const HEIGHT_FRACTION = 0.92;
 const ICON = { size: 20, strokeWidth: 1.5 } as const;
 const ACTIVITY_POLL_MS = 10_000;
-type Tab = "holders" | "feed" | "about";
+type Tab = "holders" | "feed" | "takes" | "about";
 
 /**
  * The full market view behind a perp card (tap the card's chart), laid out like a trading app:
  * ticker and max leverage, live Pyth price with the 24h change, open interest, a candle or line
- * chart with price and time axes, then three tabs. Holders: every open position on the market,
- * read from its on-chain `Position` account, with live PnL. Feed: the market's last trades from
- * its transactions. About: the numbers behind the market and Phoenix's price. Long and short at
- * the default size stay at the bottom. Candles are Coinbase spot (labelled); trades execute on
- * flick_perps at Pyth's price.
+ * chart with price and time axes, then four tabs: Holders, Feed, Takes (100% on-chain Memo
+ * skin-in-the-game thesis), and About.
  */
 export function MarketSheet({
   open,
@@ -48,6 +48,8 @@ export function MarketSheet({
   phoenixMark,
   prefs,
   onTrade,
+  onSelectTrader,
+  onMirrorFade,
 }: {
   open: boolean;
   onClose: () => void;
@@ -57,6 +59,8 @@ export function MarketSheet({
   phoenixMark: number | undefined;
   prefs: TradePrefs;
   onTrade: (card: PerpCard, direction: "left" | "right") => void;
+  onSelectTrader: (wallet: string) => void;
+  onMirrorFade: (card: PerpCard, action: MirrorAction) => void;
 }) {
   const [tf, setTf] = useState<Timeframe>("15m");
   const [mode, setMode] = useState<"candles" | "line">("candles");
@@ -65,6 +69,7 @@ export function MarketSheet({
   const [activity, setActivity] = useState<MarketActivity | null>(null);
   const [activityError, setActivityError] = useState(false);
   const { publicKey } = useFlickWallet();
+  const { isFollowing } = useFollowing();
   const toast = useToast();
   const symbol = card?.symbol;
   const marketId = card?.marketId;
@@ -89,30 +94,28 @@ export function MarketSheet({
     };
   }, [open, symbol, tf]);
 
+  const loadActivity = useCallback(async () => {
+    if (marketId === undefined) return;
+    try {
+      const res = await fetch(`/api/market?id=${marketId}`, { cache: "no-store" });
+      if (!res.ok) throw new Error(String(res.status));
+      const body = (await res.json()) as MarketActivity;
+      setActivity(body);
+      setActivityError(false);
+    } catch {
+      setActivityError(true);
+    }
+  }, [marketId]);
+
   useEffect(() => {
     if (!open || marketId === undefined) return;
-    let stopped = false;
-    const load = async () => {
-      try {
-        const res = await fetch(`/api/market?id=${marketId}`, { cache: "no-store" });
-        if (!res.ok) throw new Error(String(res.status));
-        const body = (await res.json()) as MarketActivity;
-        if (!stopped) {
-          setActivity(body);
-          setActivityError(false);
-        }
-      } catch {
-        if (!stopped) setActivityError(true);
-      }
-    };
     setActivity(null);
-    void load();
-    const t = setInterval(() => void load(), ACTIVITY_POLL_MS);
+    void loadActivity();
+    const t = setInterval(() => void loadActivity(), ACTIVITY_POLL_MS);
     return () => {
-      stopped = true;
       clearInterval(t);
     };
-  }, [open, marketId]);
+  }, [open, marketId, loadActivity]);
 
   const live = price && price.priceUsd > 0 ? price.priceUsd : null;
   const s = card?.stats;
@@ -120,18 +123,33 @@ export function MarketSheet({
   const changePct = changeUsd !== null && card?.open24hUsd ? changeUsd / card.open24hUsd : null;
   const me = publicKey?.toBase58();
   const holders = activity?.holders ?? [];
+  const takes = activity?.takes ?? [];
+  const myHolder = me ? holders.find((h) => h.owner === me) : undefined;
   const pnl = (h: MarketActivity["holders"][number]) =>
     live && h.entryUsd > 0 ? (h.isLong ? 1 : -1) * h.sizeUsd * (live / h.entryUsd - 1) : null;
 
   const share = async () => {
     if (!card) return;
-    const text = `${card.symbol} ${live ? formatUsd(live) : ""} on flick`.trim();
-    const url = window.location.origin;
+    const myPnl = myHolder ? pnl(myHolder) : null;
+    const url = buildShareUrl(window.location.origin, {
+      cardId: card.id,
+      title: `${card.symbol} perp`,
+      kind: "perp",
+      side: myHolder ? (myHolder.isLong ? "long" : "short") : undefined,
+      price: live ? formatUsd(live) : undefined,
+      lev: myHolder?.leverage,
+      entry: myHolder ? formatUsd(myHolder.entryUsd) : undefined,
+      pnl: myPnl !== null ? signed(myPnl) : undefined,
+      ref: me,
+    });
+    const text = myHolder
+      ? `${myHolder.leverage}x ${myHolder.isLong ? "long" : "short"} ${card.symbol} at ${formatUsd(myHolder.entryUsd)} on flick`
+      : `${card.symbol} ${live ? formatUsd(live) : ""} on flick`.trim();
     try {
       if (navigator.share) await navigator.share({ title: "flick", text, url });
       else {
         await navigator.clipboard.writeText(`${text} ${url}`);
-        toast.show({ tone: "neutral", text: "link copied", autoDismissMs: 2000 });
+        toast.show({ tone: "neutral", text: "receipt link copied", autoDismissMs: 2000 });
       }
     } catch {
       // The share sheet was dismissed.
@@ -208,10 +226,16 @@ export function MarketSheet({
               </div>
 
               <Tabs
-                tabs={["holders", "feed", "about"] as const}
+                tabs={["holders", "feed", "takes", "about"] as const}
                 value={tab}
                 onChange={setTab}
-                label={(k) => (k === "holders" && activity ? `holders (${holders.length})` : k)}
+                label={(k) =>
+                  k === "holders" && activity
+                    ? `holders (${holders.length})`
+                    : k === "takes" && activity && takes.length > 0
+                      ? `takes (${takes.length})`
+                      : k
+                }
               />
 
               <div role="tabpanel" className="px-2">
@@ -223,7 +247,7 @@ export function MarketSheet({
                   <>
                     <div className="flex items-center justify-between pb-1 text-body text-muted">
                       <span>{`${holders.filter((h) => h.isLong).length} long · ${holders.filter((h) => !h.isLong).length} short`}</span>
-                      <span>leveraged size · pnl</span>
+                      <span>tap wallet to profile</span>
                     </div>
                     {holders.length === 0 && <p className="py-2 text-body text-muted">no open positions yet. be the first.</p>}
                     <ul className="flex flex-col">
@@ -231,12 +255,19 @@ export function MarketSheet({
                         const p = pnl(h);
                         return (
                           <li key={h.owner}>
-                            <a href={explorer("address", h.owner)} target="_blank" rel="noreferrer" className="flex items-center gap-1 py-1">
+                            <button
+                              type="button"
+                              onClick={() => onSelectTrader(h.owner)}
+                              className="flex w-full items-center gap-1 py-1 text-left"
+                            >
                               <Avatar text={h.owner.slice(0, 2)} background={addressGradient(h.owner)} />
                               <span className="min-w-0 flex-1">
-                                <span className="flex items-center gap-0.5 text-body font-medium">
+                                <span className="flex flex-wrap items-center gap-0.5 text-body font-medium">
                                   {h.owner === me ? "you" : short(h.owner)}
                                   <SideBadge up={h.isLong}>{`${h.leverage}x ${h.isLong ? "long" : "short"}`}</SideBadge>
+                                  {isFollowing(h.owner) && (
+                                    <span className="rounded-full bg-accent/20 px-0.5 text-label text-accent">following</span>
+                                  )}
                                 </span>
                                 <span className="block text-label text-muted tabular-nums">{`avg. entry ${formatUsd(h.entryUsd)}`}</span>
                               </span>
@@ -246,7 +277,7 @@ export function MarketSheet({
                                   {p === null ? "—" : signed(p)}
                                 </span>
                               </span>
-                            </a>
+                            </button>
                           </li>
                         );
                       })}
@@ -259,8 +290,12 @@ export function MarketSheet({
                     {activity.trades.length === 0 && <p className="py-2 text-body text-muted">no trades yet.</p>}
                     <ul className="flex flex-col">
                       {activity.trades.map((t) => (
-                        <li key={t.signature}>
-                          <a href={explorer("tx", t.signature)} target="_blank" rel="noreferrer" className="flex items-center gap-1 py-1">
+                        <li key={t.signature} className="flex items-center gap-1 py-1">
+                          <button
+                            type="button"
+                            onClick={() => t.trader && onSelectTrader(t.trader)}
+                            className="flex min-w-0 flex-1 items-center gap-1 text-left"
+                          >
                             <Avatar text={t.trader.slice(0, 2)} background={addressGradient(t.trader)} />
                             <span className="min-w-0 flex-1">
                               <span className="flex flex-wrap items-center gap-0.5 text-body">
@@ -270,12 +305,32 @@ export function MarketSheet({
                               </span>
                               <span className="block text-label text-muted">{t.time ? ago(t.time) : "just now"}</span>
                             </span>
-                            {t.sizeUsd !== null && <span className="text-body font-semibold tabular-nums">{usd(t.sizeUsd)}</span>}
+                          </button>
+                          <a
+                            href={explorer("tx", t.signature)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-right text-body font-semibold tabular-nums"
+                          >
+                            {t.sizeUsd !== null ? usd(t.sizeUsd) : "tx ↗"}
                           </a>
                         </li>
                       ))}
                     </ul>
                   </>
+                )}
+
+                {tab === "takes" && activity && (
+                  <TakesTab
+                    marketKey={getMarketPda(card.marketId)[0].toBase58()}
+                    takes={takes}
+                    myPositionLabel={
+                      myHolder ? `${myHolder.leverage}x ${myHolder.isLong ? "long" : "short"} · ${usd(myHolder.sizeUsd)}` : null
+                    }
+                    onPosted={() => void loadActivity()}
+                    onSelectTrader={onSelectTrader}
+                    onMirrorFade={(action) => onMirrorFade(card, action)}
+                  />
                 )}
 
                 {tab === "about" && (

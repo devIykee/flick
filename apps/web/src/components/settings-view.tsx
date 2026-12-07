@@ -242,6 +242,17 @@ export function SettingsView({
           </div>
           <Hint>if the price moves more than this before your buy lands, it is rejected instead of filling worse.</Hint>
         </Section>
+        <Section title="blind mode">
+          <div className="flex gap-1">
+            <Chip selected={!settings.blindMode} onPress={() => update({ blindMode: false })}>
+              show crowd
+            </Chip>
+            <Chip selected={settings.blindMode} onPress={() => update({ blindMode: true })}>
+              blind mode
+            </Chip>
+          </div>
+          <Hint>hide the crowd split on cards until after you swipe, so you decide before seeing the herd.</Hint>
+        </Section>
           </>
         )}
         {page === "network" && (

@@ -80,6 +80,8 @@ export function CardStack({
   onNeedFunds,
   tutorial,
   onTutorialDone,
+  pinnedCardId,
+  sharedByLabel,
 }: {
   cards: readonly FeedCardData[];
   prices: Partial<Record<MarketSymbol, PythPriceSnapshot>>;
@@ -104,11 +106,16 @@ export function CardStack({
   tutorial: boolean;
   /** First real swipe: the tutorial is never shown again. */
   onTutorialDone: () => void;
+  /** Optional card id from a shared deep link (`?card=`) pinned to slot 0 on first load. */
+  pinnedCardId?: string | null;
+  /** Optional referrer badge (`?ref=`) shown on the pinned card. */
+  sharedByLabel?: string | null;
 }) {
   const [index, setIndex] = useState(0);
   const [queue, setQueue] = useState<QueueEntry[]>([]);
   const seen = useRef<Map<string, SeenRecord>>(new Map());
   const lap = useRef(0);
+  const pinnedApplied = useRef(false);
   useEffect(() => {
     seen.current = loadSeen();
   }, []);
@@ -146,11 +153,20 @@ export function CardStack({
       valueOf: pricesRef.current,
       previous,
     });
+    // Pin a shared deep-linked card to slot 0 on the initial round.
+    if (pinnedCardId && !pinnedApplied.current) {
+      const matchIdx = round.findIndex((c) => c.id === pinnedCardId);
+      if (matchIdx > 0) {
+        const [pinned] = round.splice(matchIdx, 1);
+        if (pinned) round.unshift(pinned);
+      }
+      if (matchIdx >= 0) pinnedApplied.current = true;
+    }
     // Never the same card twice in a row across a round boundary.
     if (round.length > 1 && previous && round[0]!.id === previous.id) round.push(round.shift()!);
     const l = lap.current++;
     setQueue((q) => [...q, ...round.map((c) => ({ key: `${c.id}#${l}`, id: c.id }))]);
-  }, [cards, queue, index, byId, held]);
+  }, [cards, queue, index, byId, held, pinnedCardId]);
   const [exiting, setExiting] = useState<Slot[]>([]);
   const top = useRef<SwipeCardHandle>(null);
   const [hintStep, setHintStep] = useState(0);
@@ -271,6 +287,7 @@ export function CardStack({
           leverage={leverage}
           onSizePress={() => onOpenSize(card)}
           onOpen={() => onOpenMarket(card)}
+          sharedBy={card.id === pinnedCardId ? sharedByLabel : null}
         />
       </SwipeCard>
     );

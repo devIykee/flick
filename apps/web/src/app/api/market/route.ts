@@ -3,9 +3,10 @@ import { NextResponse } from "next/server";
 
 import {
   type Holder,
+  type MarketTake,
   type MarketTrade,
   marketHolders,
-  marketTrades,
+  marketTradesAndTakes,
   predictionActivity,
   type PredictionHolder,
   type PredictionTrade,
@@ -17,6 +18,7 @@ export const dynamic = "force-dynamic";
 export interface MarketActivity {
   holders: Holder[];
   trades: MarketTrade[];
+  takes: MarketTake[];
   updatedAt: number;
 }
 
@@ -24,6 +26,7 @@ export interface MarketActivity {
 export interface PredictionActivity {
   holders: PredictionHolder[];
   trades: PredictionTrade[];
+  takes: MarketTake[];
   updatedAt: number;
 }
 
@@ -32,7 +35,7 @@ const MAX_PREDICTION_CACHE = 200;
 const predictionCache = new Map<string, { at: number; value: PredictionActivity }>();
 const predictionInflight = new Map<string, Promise<PredictionActivity | null>>();
 
-/** A pm-AMM market's holders and trades, with the same 10 s cache; 404 when it is not a market. */
+/** A pm-AMM market's holders, trades, and Memo takes, with 10 s cache; 404 when not a market. */
 async function prediction(pm: string): Promise<Response> {
   let key: PublicKey;
   try {
@@ -66,8 +69,9 @@ const cache = new Map<number, { at: number; value: MarketActivity }>();
 const inflight = new Map<number, Promise<MarketActivity>>();
 
 async function load(id: number): Promise<MarketActivity> {
-  const [holders, trades] = await Promise.all([marketHolders(id), marketTrades(id).catch(() => [])]);
-  return { holders, trades, updatedAt: Date.now() };
+  const holders = await marketHolders(id);
+  const { trades, takes } = await marketTradesAndTakes(id, holders).catch(() => ({ trades: [], takes: [] }));
+  return { holders, trades, takes, updatedAt: Date.now() };
 }
 
 /**
