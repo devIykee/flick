@@ -97,6 +97,9 @@ function parse(m: GammaMarket, category: string, eventSlug?: string): ExternalMa
   if (!Number.isFinite(endTs)) return null;
   const closed = Boolean(m.closed);
   const yes = prices[0]!;
+  const rawSlug = eventSlug ?? m.events?.[0]?.slug ?? m.slug;
+  const safeSlug = typeof rawSlug === "string" && /^[\w-]+$/.test(rawSlug) ? rawSlug : "";
+  const safeImage = typeof m.image === "string" && m.image.startsWith("https://") ? m.image : null;
   return {
     source: "polymarket",
     id: m.id,
@@ -104,8 +107,8 @@ function parse(m: GammaMarket, category: string, eventSlug?: string): ExternalMa
     category,
     yes,
     endTs,
-    image: m.image ?? null,
-    url: `https://polymarket.com/event/${eventSlug ?? m.events?.[0]?.slug ?? m.slug}`,
+    image: safeImage,
+    url: safeSlug ? `https://polymarket.com/event/${safeSlug}` : "https://polymarket.com",
     closed,
     winner: closed && (yes === 1 || yes === 0) ? (yes === 1 ? "yes" : "no") : null,
     historyToken: firstToken(m.clobTokenIds),

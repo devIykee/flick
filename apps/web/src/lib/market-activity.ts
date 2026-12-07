@@ -79,17 +79,22 @@ export async function marketHolders(marketId: number): Promise<Holder[]> {
 function decodeOpen(tx: ParsedTransactionWithMeta): Pick<MarketTrade, "isLong" | "sizeUsd" | "leverage"> {
   for (const ix of tx.transaction.message.instructions) {
     if (!("data" in ix) || !ix.programId.equals(DEFAULT_FLICK_PERPS_PROGRAM_ID)) continue;
-    const d = Buffer.from(bs58.decode(ix.data));
-    // open_position(is_long: bool, collateral: u64, leverage: u8)
-    if (d.length >= 18 && d.subarray(0, 8).equals(OPEN_IX)) {
-      const leverage = d[17] ?? 0;
-      return { isLong: d[8] === 1, sizeUsd: (Number(d.readBigUInt64LE(9)) / USDC_PRECISION) * leverage, leverage };
+    try {
+      const d = Buffer.from(bs58.decode(ix.data));
+      // open_position(is_long: bool, collateral: u64, leverage: u8)
+      if (d.length >= 18 && d.subarray(0, 8).equals(OPEN_IX)) {
+        const leverage = d[17] ?? 0;
+        return { isLong: d[8] === 1, sizeUsd: (Number(d.readBigUInt64LE(9)) / USDC_PRECISION) * leverage, leverage };
+      }
+    } catch {
+      continue;
     }
   }
   return { isLong: null, sizeUsd: null, leverage: null };
 }
 
 /** Decoded trades by signature. A confirmed transaction never changes, so each is read once. */
+const MAX_DECODED_CACHE = 2_000;
 const decoded = new Map<string, MarketTrade | null>();
 /** New transactions read per call; the public RPC rate-limits batches, so they go one at a time. */
 const MAX_NEW_READS = 8;
@@ -125,7 +130,10 @@ export async function marketTrades(marketId: number): Promise<MarketTrade[]> {
       .getParsedTransaction(s.signature, { maxSupportedTransactionVersion: 0, commitment: "confirmed" })
       .catch(() => undefined);
     if (tx === undefined) break; // rate-limited: try the rest next time
-    if (tx) decoded.set(s.signature, decodeTrade(s.signature, s.blockTime ?? null, tx));
+    if (tx) {
+      if (decoded.size >= MAX_DECODED_CACHE) decoded.delete(decoded.keys().next().value!);
+      decoded.set(s.signature, decodeTrade(s.signature, s.blockTime ?? null, tx));
+    }
   }
   return sigs.map((s) => decoded.get(s.signature)).filter((t): t is MarketTrade => Boolean(t));
 }
@@ -229,7 +237,10 @@ export async function predictionActivity(marketPda: PublicKey): Promise<{ holder
       .getParsedTransaction(s.signature, { maxSupportedTransactionVersion: 0, commitment: "confirmed" })
       .catch(() => undefined);
     if (tx === undefined) break;
-    if (tx) predictionDecoded.set(s.signature, decodeSwap(s.signature, s.blockTime ?? null, tx, mints, marketPda.toBase58()));
+    if (tx) {
+      if (predictionDecoded.size >= MAX_DECODED_CACHE) predictionDecoded.delete(predictionDecoded.keys().next().value!);
+      predictionDecoded.set(s.signature, decodeSwap(s.signature, s.blockTime ?? null, tx, mints, marketPda.toBase58()));
+    }
   }
   return {
     holders: [...yesHolders, ...noHolders].sort((a, b) => b.shares - a.shares),

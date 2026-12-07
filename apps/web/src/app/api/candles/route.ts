@@ -22,27 +22,38 @@ const cache = new Map<string, { at: number; body: Candle[] }>();
  */
 export async function GET(req: Request): Promise<Response> {
   const url = new URL(req.url);
-  const symbol = url.searchParams.get("symbol") as AssetSymbol | null;
-  const tf = (url.searchParams.get("tf") ?? "1h") as Timeframe;
-  if (!symbol || !(symbol in PRODUCTS) || !(tf in TIMEFRAMES)) {
-    return Response.json({ error: "symbol must be a listed asset; tf one of 5m, 15m, 1h, 6h, 1d" }, { status: 400 });
+  const symbol = url.searchParams.get("symbol");
+  const tf = url.searchParams.get("tf") ?? "1h";
+  if (!symbol || !Object.hasOwn(PRODUCTS, symbol) || !Object.hasOwn(TIMEFRAMES, tf)) {
+    return Response.json(
+      { error: "symbol must be a listed asset; tf one of 5m, 15m, 1h, 6h, 1d" },
+      { status: 400, headers: { "Cache-Control": "no-store" } }
+    );
   }
-  const key = `${symbol}:${tf}`;
+  const sym = symbol as AssetSymbol;
+  const frame = tf as Timeframe;
+  const key = `${sym}:${frame}`;
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_MS) return Response.json(hit.body);
+  if (hit && Date.now() - hit.at < CACHE_MS) {
+    return Response.json(hit.body, { headers: { "Cache-Control": "no-store" } });
+  }
   try {
-    const res = await fetch(`https://api.exchange.coinbase.com/products/${PRODUCTS[symbol]}/candles?granularity=${TIMEFRAMES[tf]}`, {
+    const res = await fetch(`https://api.exchange.coinbase.com/products/${PRODUCTS[sym]}/candles?granularity=${TIMEFRAMES[frame]}`, {
       headers: { "User-Agent": "flick" },
       cache: "no-store",
     });
     if (!res.ok) throw new Error(`coinbase ${res.status}`);
     // Coinbase rows are [time, low, high, open, close, volume], newest first.
-    const rows = (await res.json()) as [number, number, number, number, number, number][];
-    const body: Candle[] = rows.map(([t, low, high, open, close, vol]) => [t, open, high, low, close, vol] as Candle).reverse();
+    const rows = (await res.json()) as unknown;
+    if (!Array.isArray(rows)) throw new Error("unexpected coinbase payload");
+    const body: Candle[] = rows
+      .filter((r): r is [number, number, number, number, number, number] => Array.isArray(r) && r.length >= 6)
+      .map(([t, low, high, open, close, vol]) => [t, open, high, low, close, vol] as Candle)
+      .reverse();
     cache.set(key, { at: Date.now(), body });
-    return Response.json(body);
+    return Response.json(body, { headers: { "Cache-Control": "no-store" } });
   } catch {
-    if (hit) return Response.json(hit.body);
-    return Response.json({ error: "candles unavailable" }, { status: 502 });
+    if (hit) return Response.json(hit.body, { headers: { "Cache-Control": "no-store" } });
+    return Response.json({ error: "candles unavailable" }, { status: 502, headers: { "Cache-Control": "no-store" } });
   }
 }

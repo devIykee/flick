@@ -30,6 +30,7 @@ export interface PredictionActivity {
 const MARKET_IDS = new Set([0, 1, 2]);
 const MAX_PREDICTION_CACHE = 200;
 const predictionCache = new Map<string, { at: number; value: PredictionActivity }>();
+const predictionInflight = new Map<string, Promise<PredictionActivity | null>>();
 
 /** A pm-AMM market's holders and trades, with the same 10 s cache; 404 when it is not a market. */
 async function prediction(pm: string): Promise<Response> {
@@ -39,17 +40,25 @@ async function prediction(pm: string): Promise<Response> {
   } catch {
     return NextResponse.json({ error: "bad market address" }, { status: 400 });
   }
-  const hit = predictionCache.get(pm);
+  const canonical = key.toBase58();
+  const hit = predictionCache.get(canonical);
   if (hit && Date.now() - hit.at < TTL_MS) return NextResponse.json(hit.value, { headers: { "cache-control": "no-store" } });
-  const read = await predictionActivity(key).catch(() => null);
-  if (!read) {
+  let p = predictionInflight.get(canonical);
+  if (!p) {
+    p = predictionActivity(key)
+      .then((read) => (read ? { ...read, updatedAt: Date.now() } : null))
+      .catch(() => null)
+      .finally(() => predictionInflight.delete(canonical));
+    predictionInflight.set(canonical, p);
+  }
+  const value = await p;
+  if (!value) {
     return hit
       ? NextResponse.json(hit.value, { headers: { "cache-control": "no-store" } })
       : NextResponse.json({ error: "not a pm-AMM market" }, { status: 404 });
   }
-  const value: PredictionActivity = { ...read, updatedAt: Date.now() };
   if (predictionCache.size >= MAX_PREDICTION_CACHE) predictionCache.delete(predictionCache.keys().next().value!);
-  predictionCache.set(pm, { at: Date.now(), value });
+  predictionCache.set(canonical, { at: Date.now(), value });
   return NextResponse.json(value, { headers: { "cache-control": "no-store" } });
 }
 const TTL_MS = 10_000;
@@ -71,7 +80,8 @@ export async function GET(req: Request) {
   const params = new URL(req.url).searchParams;
   const pm = params.get("pm");
   if (pm) return prediction(pm);
-  const id = Number(params.get("id"));
+  const rawId = params.get("id");
+  const id = rawId === null || rawId === "" ? NaN : Number(rawId);
   if (!MARKET_IDS.has(id)) return NextResponse.json({ error: "unknown market" }, { status: 400 });
   const hit = cache.get(id);
   if (hit && Date.now() - hit.at < TTL_MS) return NextResponse.json(hit.value, { headers: { "cache-control": "no-store" } });

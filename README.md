@@ -96,7 +96,7 @@ The web app is also checked with Playwright at 390x844: gestures, sheets, onboar
 
 ## Honest status
 
-- Devnet only, test USDC. No external audit; nine internal audit passes, 23 findings fixed ([docs/security.md](docs/security.md)).
+- Devnet only, test USDC. No external audit; ten internal audit passes, 24 findings fixed ([docs/security.md](docs/security.md)).
 - Sports markets are settled by flick's keeper from TheSportsDB, not by an oracle. Price markets are trustless.
 - World odds need a World API key (requested; not yet issued). Phoenix and World are shown as reference prices, not traded through.
 - Not yet tested on a physical iPhone.

@@ -8,6 +8,7 @@ import {
   DEFAULT_FLICK_PERPS_PROGRAM_ID,
   DEVNET_USDC_MINT,
   fetchPythPricesOnChain,
+  getMarketAuthorityPda,
   getMarketPda,
   PYTH_PRICE_ACCOUNTS,
   USDC_PRECISION,
@@ -443,6 +444,8 @@ const MAX_FEE_ACCOUNTS_PER_RUN = 15;
  */
 export async function ensureCreatorFeeAccounts(keeper: Keypair): Promise<{ created: string[] }> {
   const connection = getConnection();
+  const sol = (await connection.getBalance(keeper.publicKey)) / 1e9;
+  if (sol < KEEPER_SOL_RESERVE + 0.01) return { created: [] };
   const now = Math.floor(Date.now() / 1000);
   const pm = await createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM, DEVNET_USDC_MINT);
   const live = (await pm.fetchAllMarkets()).filter(
@@ -450,7 +453,11 @@ export async function ensureCreatorFeeAccounts(keeper: Keypair): Promise<{ creat
       !m.account.resolved &&
       Number(m.account.endTs.toString()) > now &&
       m.account.collateralMint.equals(DEVNET_USDC_MINT) &&
-      BigInt(m.account.lZero.toString()) > 0n
+      BigInt(m.account.lZero.toString()) > 0n &&
+      // Audit #10: only fund ATAs for Flick's own keeper or keyless flick_resolver PDAs so third
+      // parties cannot create dummy markets and close our keeper-funded ATAs to steal SOL rent.
+      (m.account.authority.equals(keeper.publicKey) ||
+        m.account.authority.equals(getMarketAuthorityPda(m.publicKey, RESOLVER_PROGRAM)[0]))
   );
   const owners = [...new Map(live.map((m) => [m.account.authority.toBase58(), m.account.authority])).values()];
   const atas = owners.map((o) => getAssociatedTokenAddressSync(DEVNET_USDC_MINT, o, true));
