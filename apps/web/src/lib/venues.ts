@@ -1,6 +1,6 @@
 import "server-only";
 
-import { pantaCatalog, pantaPrice } from "./external-markets";
+import { pantaCatalog, pantaPrice, type WorldEvent, worldEventList } from "./external-markets";
 
 /**
  * Odds for the same question on other prediction venues, and the price gaps between them.
@@ -17,7 +17,6 @@ import { pantaCatalog, pantaPrice } from "./external-markets";
  */
 
 const GAMMA = "https://gamma-api.polymarket.com";
-const WORLD = "https://api.world.xyz/api/v1";
 
 export type Venue = "flick" | "polymarket" | "world" | "panta";
 
@@ -81,40 +80,9 @@ export async function polymarketHomeWin(home: string, away: string, kickoffTs: n
   return null;
 }
 
-interface WorldEvent {
-  title: string;
-  ticker: string;
-  markets?: { title?: string; yesSubTitle?: string; yesBid?: string | number | null; yesAsk?: string | number | null }[];
-}
-
-/** Logged once per server instance: the response shape World actually returns. */
-let loggedWorldShape = false;
-
-async function worldEvents(): Promise<WorldEvent[]> {
-  const key = process.env.WORLD_API_KEY;
-  if (!key) return [];
-  try {
-    const q = new URLSearchParams({ status: "active", withNestedMarkets: "true", sortBy: "volume24h", limit: "200" });
-    const res = await fetch(`${WORLD}/events?${q.toString()}`, { headers: { "x-api-key": key }, next: { revalidate: 300 } });
-    // Runtime-log diagnostics (status and field names only, never the key or values).
-    if (!res.ok) {
-      console.warn(`world ${res.status} /events`);
-      return [];
-    }
-    const body = (await res.json()) as { events?: WorldEvent[] } & Record<string, unknown>;
-    const events = body.events ?? [];
-    if (!loggedWorldShape) {
-      loggedWorldShape = true;
-      const m = events.find((e) => (e.markets?.length ?? 0) > 0)?.markets?.[0];
-      console.warn(
-        `world events: ${events.length}; body keys ${Object.keys(body).join(",")}; market keys ${m ? Object.keys(m).join(",") : "none"}`
-      );
-    }
-    return events;
-  } catch (err) {
-    console.warn(`world request failed: ${err instanceof Error ? err.message : "error"}`);
-    return [];
-  }
+/** World's active events (shared, slimmed, cached in memory by lib/external-markets.ts). */
+function worldEvents(): Promise<WorldEvent[]> {
+  return process.env.WORLD_API_KEY ? worldEventList("active") : Promise.resolve([]);
 }
 
 /**
