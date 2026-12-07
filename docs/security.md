@@ -3,7 +3,7 @@
 ## Audit Status
 
 - **External Audit:** None yet. Neither `flick_perps` nor `flick_resolver` has undergone a third-party audit; both are Solana devnet deployments using test collateral (`8Z4XUCWgWRiqVwSERyTa6fjoWo3bTvb7nwm2oDZcNiBj`).
-- **Internal Adversarial Audits:** 8 internal security passes completed during the hackathon (22 findings identified, fixed, tested and deployed on devnet — full log below), plus threat reviews of the program upgrade and of the web / operator surfaces added on 2026-12-07.
+- **Internal Adversarial Audits:** 9 internal security passes completed during the hackathon (23 findings identified, fixed, tested and deployed on devnet — full log below), plus threat reviews of the program upgrade and of the web / operator surfaces added on 2026-12-07.
 - **Underlying `$PREDICT` pm-AMM (`GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`):** MIT-licensed open-source program validated by 216+ Rust/TS/Python reference tests (52/52 Rust math unit tests re-verified locally), no third-party external audit.
 
 ---
@@ -32,7 +32,7 @@ Both `flick_perps` and `flick_resolver` enforce **7 layered checks** on every or
 
 ---
 
-## Adversarial Audit Log (Passes #1–#8 — All Fixed & Verified Live)
+## Adversarial Audit Log (Passes #1–#9 — All Fixed & Verified Live)
 
 | # | Pass | Severity | Component | Vulnerability | Fix & Verification |
 | --- | :---: | :---: | --- | --- | --- |
@@ -103,7 +103,7 @@ Each item is a way the new instructions could be abused, and what stops it. Inte
 
 ## Remaining Known Limitations (Honest Disclosures)
 
-Items 1–4 and 6 below were fixed on 2026-12-06 and are **live on Solana devnet** (`flick_perps` `3YqjNx...AoE1D`, `Insurance`+`MarketRisk` `3peqYx...dLvZu`, `flick_resolver` `3bXkCL...B433T`). Each fix is covered by Rust unit tests and LiteSVM integration tests on the built `.so` (`packages/program-tests`).
+Items 1–4 and 6 below were fixed on 2026-12-06 and are **live on Solana devnet** (`flick_perps` `34osju...MAHQR7`, `Insurance`+`MarketRisk` `3peqYx...dLvZu`, `flick_resolver` `3bXkCL...B433T`). Each fix is covered by Rust unit tests and LiteSVM integration tests on the built `.so` (`packages/program-tests`).
 
 1. **~~Single active position per `(market, trader)`~~ — fixed.** A same-side swipe adds to the position at a notional-weighted entry `(n₁+n₂)/(n₁/p₁+n₂/p₂)` and funding snapshot (exact, since funding owed is linear in size; both rounded against the trader); an opposite-side swipe settles the old position and opens the new side. This is the per-market netting most perp venues use. The PDA layout is unchanged, so no migration.
 2. **~~Static LVR OI caps~~ — fixed.** `MarketRisk` keeps a time-weighted EWMA of per-second return variance (RiskMetrics 1996, adapted to irregular on-chain sampling) and scales the cap by `clamp(target_var / var, 25%, 100%)`. Pool LVR grows with σ² (Milionis, Moallemi, Roughgarden & Zhang 2022, arXiv:2208.06046), so the cap scales with inverse variance, the rule of Moreira & Muir (2017, *Journal of Finance* 72(4)).
