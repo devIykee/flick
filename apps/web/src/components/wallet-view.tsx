@@ -5,12 +5,13 @@ import { Transaction } from "@solana/web3.js";
 import bs58 from "bs58";
 import { AtSign, Copy, Droplet, ExternalLink, Fingerprint, KeyRound, RefreshCw } from "lucide-react";
 import { useState } from "react";
+import nacl from "tweetnacl";
 
 import { useActivity } from "@/hooks/use-activity";
 import { usePasskey } from "@/hooks/use-passkey";
 import type { FeedCard, MarketSymbol } from "@/lib/feed-types";
 import { devnetExplorerTxUrl } from "@/lib/flick";
-import { buildSetHandleIx, HANDLE_MAX_LEN, normalizeHandle } from "@/lib/handles";
+import { buildSetHandleIx, formatHandleSignMessage, HANDLE_MAX_LEN, normalizeHandle } from "@/lib/handles";
 import type { PositionItem } from "@/lib/prediction-positions";
 import { ago, usd } from "@/lib/trade-details";
 
@@ -54,11 +55,9 @@ export function positionsValueUsd(
 }
 
 /**
- * Apple Wallet-inspired account screen:
- * - Matte Titanium dark balance card (replacing clashing web3 purple)
- * - On-chain `@username` claim & edit card (SPL Memo v1)
- * - Concentric 14px rounded-square action tiles & framed QR receive card
- * - iOS inset grouped recent activity feed
+ * Editorial wallet screen:
+ * - Balance hero, wallet-signed `@username` claim & edit row (Neon Postgres + Solana Memo fallback),
+ *   minimal 4-action bar, QR receive card, and hairline recent activity list.
  */
 export function WalletView({
   positions,
@@ -120,18 +119,59 @@ export function WalletView({
 
   const saveHandle = async () => {
     if (!wallet.publicKey || !avail?.ok || !avail.handle || unchanged || savingHandle) return;
-    if (balances.loaded && balances.sol < MIN_SOL_FOR_HANDLE) {
-      toast.show({
-        tone: "neutral",
-        text: "need devnet SOL to save username",
-        action: { label: "get funds", onPress: () => void getFunds() },
-      });
-      return;
-    }
     setSavingHandle(true);
     const nextHandle = avail.handle;
-    const pending = toast.show({ tone: "neutral", text: `claiming @${nextHandle} on-chain`, spinner: true });
+    const pending = toast.show({ tone: "neutral", text: `saving @${nextHandle}`, spinner: true });
+
     try {
+      // Fast path: wallet-signed Ed25519 claim persisted atomically in Neon Postgres (strict UNIQUE, instant, zero SOL).
+      if (wallet.keypair) {
+        const ts = Math.floor(Date.now() / 1000);
+        const msg = formatHandleSignMessage(nextHandle, ts);
+        const sig = bs58.encode(nacl.sign.detached(new TextEncoder().encode(msg), wallet.keypair.secretKey));
+        const res = await fetch("/api/handles", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ wallet: address, handle: nextHandle, ts, signature: sig }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          taken?: boolean;
+          fallback?: string;
+          error?: string;
+        };
+
+        if (res.ok && data.ok) {
+          handles.setOptimistic(address, nextHandle);
+          void handles.refresh(true);
+          setEditingHandle(false);
+          toast.hide(pending);
+          toast.show({ tone: "long", text: `claimed @${nextHandle}`, autoDismissMs: 2800 });
+          return;
+        }
+        if (res.status === 409 || data.taken) {
+          void handles.refresh(true);
+          toast.hide(pending);
+          toast.show({ tone: "short", text: data.error ?? `@${nextHandle} is already taken`, autoDismissMs: 3000 });
+          return;
+        }
+        if (data.fallback !== "onchain") {
+          toast.hide(pending);
+          toast.show({ tone: "short", text: data.error ?? "couldn't save username", autoDismissMs: 3000 });
+          return;
+        }
+      }
+
+      // Fallback when Neon DATABASE_URL is not configured yet: sign on-chain SPL Memo v1.
+      if (balances.loaded && balances.sol < MIN_SOL_FOR_HANDLE) {
+        toast.hide(pending);
+        toast.show({
+          tone: "neutral",
+          text: "need devnet SOL to save username",
+          action: { label: "get funds", onPress: () => void getFunds() },
+        });
+        return;
+      }
       const ix = buildSetHandleIx(wallet.publicKey, nextHandle);
       const sig = await wallet.signAndSend(new Transaction().add(ix));
       handles.setOptimistic(address, nextHandle);
@@ -147,7 +187,7 @@ export function WalletView({
       });
     } catch {
       toast.hide(pending);
-      toast.show({ tone: "short", text: "username failed · need devnet SOL", autoDismissMs: 3000 });
+      toast.show({ tone: "short", text: "username failed · try again", autoDismissMs: 3000 });
     } finally {
       setSavingHandle(false);
     }

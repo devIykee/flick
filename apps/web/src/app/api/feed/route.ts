@@ -12,7 +12,8 @@ import { after } from "next/server";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 
 import { ASSET_SYMBOLS, ASSETS, type AssetSymbol } from "@/lib/assets";
-import { fetchCommunityApprovals, isCommunityMarketId } from "@/lib/community-markets";
+import { isCommunityMarketId } from "@/lib/community-markets";
+import { fetchMergedCommunityApprovals } from "@/lib/db";
 import { keeperKeypair } from "@/lib/keeper";
 import { ambientKeeperRound } from "@/lib/keeper-round";
 import { type ExternalSource, lookupExternal, mirrorSource, splitMirrorName } from "@/lib/external-markets";
@@ -172,7 +173,7 @@ async function predictions(
     client.fetchAllMarkets(),
     // Without resolver terms the feed still lists pm-AMM markets, just none as resolver-backed.
     fetchResolverTerms().catch(() => new Map<string, ResolverTerms>()),
-    fetchCommunityApprovals(getConnection(), keeper).catch(() => new Map<string, boolean>()),
+    fetchMergedCommunityApprovals(getConnection(), keeper).catch(() => new Map<string, boolean>()),
   ]);
   const allFlickMarkets = markets.filter((m) => m.account.collateralMint.equals(USDC_MINT)).map((m) => m.publicKey.toBase58());
 
@@ -479,7 +480,7 @@ async function fetchIncludedCard(pda: string, now: number): Promise<PredictionCa
   const client = await createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM, USDC_MINT);
   const [m, approvals, terms] = await Promise.all([
     client.fetchMarket(marketKey).catch(() => null),
-    fetchCommunityApprovals(connection, keeper).catch(() => new Map<string, boolean>()),
+    fetchMergedCommunityApprovals(connection, keeper).catch(() => new Map<string, boolean>()),
     fetchResolverTerms().catch(() => new Map<string, ResolverTerms>()),
   ]);
   if (!m || m.resolved || !m.collateralMint.equals(USDC_MINT)) return null;

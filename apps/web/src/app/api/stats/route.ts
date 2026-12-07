@@ -10,7 +10,8 @@ import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { PublicKey } from "@solana/web3.js";
 import { NextResponse } from "next/server";
 
-import { fetchCommunityApprovals, isCommunityMarketId } from "@/lib/community-markets";
+import { isCommunityMarketId } from "@/lib/community-markets";
+import { fetchMergedCommunityApprovals } from "@/lib/db";
 import { mirrorSource } from "@/lib/external-markets";
 import { DEFAULT_KEEPER_ADDRESS, keeperKeypair } from "@/lib/keeper";
 import { PERP_MARKETS } from "@/lib/markets";
@@ -93,7 +94,7 @@ async function computeStats(): Promise<FlickStatsResponse> {
   const [allMarkets, resolverTerms, approvals, perpInfos] = await Promise.all([
     pmClient.fetchAllMarkets().catch(() => []),
     fetchResolverTerms().catch(() => new Map()),
-    fetchCommunityApprovals(connection, keeper).catch(() => new Map<string, boolean>()),
+    fetchMergedCommunityApprovals(connection, keeper).catch(() => new Map<string, boolean>()),
     connection.getMultipleAccountsInfo([getPoolPda(PERPS_PROGRAM)[0], ...perpMarketPdas]).catch(() => []),
   ]);
 

@@ -101,6 +101,7 @@ Without any keys the app runs and shows live on-chain prices; funding new wallet
 | `CRON_SECRET` | `/api/keeper` (also a GitHub Actions secret for the 5-minute schedule) |
 | `ADMIN_SECRET` | `/admin` (falls back to `CRON_SECRET`) |
 | `FAUCET_AUTHORITY_SECRET_KEY` | the faucet (`0.10 SOL` + `$500` mock USDC), and minting test USDC to the keeper |
+| `DATABASE_URL` | optional Neon Postgres (Vercel Storage → Neon): strict-unique `@username` claims, instant `/admin` approvals & persistent Studio activity (auto-migrates on first call; falls back to Solana SPL Memo when unset) |
 | `WORLD_API_KEY`, `PANTA_API_KEY` | World (`world.xyz`) & Panta mirrored devnet markets and cross-venue price quotes |
 | `SPORTSDB_API_KEY` | a full TheSportsDB key (defaults to the public test key) |
 

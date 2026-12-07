@@ -99,11 +99,61 @@ let cache: { at: number; value: HandleRegistry } | null = null;
 let inflight: Promise<HandleRegistry> | null = null;
 
 /**
+ * Deterministic message signed by the user's Ed25519 wallet when claiming or renaming a `@handle`
+ * via `POST /api/handles` (Neon Postgres fast path with cryptographic signer proof).
+ */
+export function formatHandleSignMessage(rawHandle: string, tsSec: number): string {
+  const v = validateHandle(rawHandle);
+  if (!v.ok) throw new Error(v.error);
+  return `flick:handle:claim:v1:${v.handle}:${Math.floor(tsSec)}`;
+}
+
+/**
+ * Fetches parsed transactions, falling back to individual `getParsedTransaction` calls when the
+ * RPC provider (e.g. Helius free devnet plan) rejects JSON-RPC batch arrays.
+ */
+async function fetchParsedTxs(
+  connection: Connection,
+  signatures: readonly string[]
+): Promise<(Awaited<ReturnType<Connection["getParsedTransaction"]>> | null)[]> {
+  const out: (Awaited<ReturnType<Connection["getParsedTransaction"]>> | null)[] = [];
+  for (let i = 0; i < signatures.length; i += 50) {
+    const chunk = signatures.slice(i, i + 50);
+    let batch: (Awaited<ReturnType<Connection["getParsedTransaction"]>> | null)[] | null = null;
+    try {
+      batch = await connection.getParsedTransactions(chunk, {
+        maxSupportedTransactionVersion: 0,
+        commitment: "confirmed",
+      });
+    } catch {
+      batch = null;
+    }
+    if (batch) {
+      out.push(...batch);
+      continue;
+    }
+    // Single-request fallback in small concurrent batches (works on Helius free tier).
+    for (let j = 0; j < chunk.length; j += 5) {
+      const sub = chunk.slice(j, j + 5);
+      const res = await Promise.all(
+        sub.map((sig) =>
+          connection
+            .getParsedTransaction(sig, { maxSupportedTransactionVersion: 0, commitment: "confirmed" })
+            .catch(() => null)
+        )
+      );
+      out.push(...res);
+    }
+  }
+  return out;
+}
+
+/**
  * Reconstructs the global first-come-first-served Flick username registry directly from Solana
  * SPL Memo v1 transactions referencing `HANDLES_INDEX_KEY`.
  *
  * Security:
- * - Verifies each transaction's actual cryptographic signer via `getParsedTransactions`
+ * - Verifies each transaction's actual cryptographic signer via `getParsedTransaction(s)`
  *   (so no wallet can ever set or overwrite another wallet's handle).
  * - Replays claims oldest → newest so once wallet A claims `@alice`, wallet B cannot hijack it.
  * - If wallet A later claims `@alice_sol`, `@alice` is freed and wallet A maps to `@alice_sol`.
@@ -129,14 +179,10 @@ export async function fetchHandleRegistry(connection: Connection, force = false)
     if (candidates.length > 0) {
       // Oldest first so first-come-first-served ownership is deterministic.
       const chronological = [...candidates].reverse();
-      const txs: (Awaited<ReturnType<Connection["getParsedTransaction"]>> | null)[] = [];
-      for (let i = 0; i < chronological.length; i += 100) {
-        const chunk = chronological.slice(i, i + 100).map((c) => c.signature);
-        const batch = await connection
-          .getParsedTransactions(chunk, { maxSupportedTransactionVersion: 0 })
-          .catch(() => chunk.map(() => null));
-        txs.push(...batch);
-      }
+      const txs = await fetchParsedTxs(
+        connection,
+        chronological.map((c) => c.signature)
+      );
 
       for (let i = 0; i < chronological.length; i++) {
         const item = chronological[i]!;

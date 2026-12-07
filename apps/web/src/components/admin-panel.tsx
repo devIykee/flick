@@ -228,11 +228,12 @@ export function AdminPanel() {
         .then((r) => (r.ok ? (r.json() as Promise<Record<string, unknown>>) : null))
         .then((data) => {
           if (cancelled || !data) return;
+          const t = (data.terms as Record<string, unknown> | undefined) ?? data;
           setPreview({
-            question: String(data.question ?? ""),
-            openingProb: Number(data.openingProb ?? 0.5),
-            sigma: Number(data.sigma ?? 0),
-            spotUsd: Number(data.spotUsd ?? 0),
+            question: String(t.question ?? ""),
+            openingProb: Number(t.openingProb ?? 0.5),
+            sigma: Number(t.sigma ?? 0),
+            spotUsd: Number(t.spotUsd ?? 0),
           });
         })
         .catch(() => undefined)
@@ -360,9 +361,24 @@ export function AdminPanel() {
     [categoryStats]
   );
 
+  const combinedLog = useMemo(() => {
+    const persisted = status?.recentActivity ?? [];
+    if (log.length === 0) return persisted;
+    if (persisted.length === 0) return log;
+    // Merge session logs with Neon-persisted logs, deduplicating close timestamps for the same action.
+    const merged = [...log];
+    for (const p of persisted) {
+      if (!merged.some((m) => m.text === p.text && Math.abs(m.at - p.at) < 5_000)) {
+        merged.push(p);
+      }
+    }
+    return merged.sort((a, b) => b.at - a.at).slice(0, 60);
+  }, [log, status]);
+
   const configChecks = useMemo(() => {
     if (!status) return [];
     return [
+      { name: "DATABASE_URL (Neon)", ok: status.config.database, desc: "Unique @usernames, instant moderation & persistent activity" },
       { name: "PYTH_API_KEY", ok: status.config.pythApiKey, desc: "Hermes prices, history & resolutions" },
       { name: "KEEPER_SECRET_KEY", ok: status.config.keeperKey, desc: "Signs pushes, settlements & approvals" },
       { name: "CRON_SECRET", ok: status.config.cronSecret, desc: "5-min GitHub Actions keeper schedule" },
@@ -436,7 +452,7 @@ export function AdminPanel() {
     { id: "overview", label: "Overview", Icon: BarChart3, badge: null },
     { id: "review", label: "Review Queue", Icon: Inbox, badge: pendingReviews.length > 0 ? pendingReviews.length : null, green: true },
     { id: "markets", label: "Markets", Icon: Layers, badge: s ? s.allMarkets.length : null },
-    { id: "activity", label: "Activity", Icon: Activity, badge: log.length > 0 ? log.length : null },
+    { id: "activity", label: "Activity", Icon: Activity, badge: combinedLog.length > 0 ? combinedLog.length : null },
   ];
 
   return (
@@ -1481,7 +1497,9 @@ export function AdminPanel() {
                     <div>
                       <h1 className="text-[34px] leading-[40px] font-bold tracking-[-0.035em]">Activity</h1>
                       <p className={`mt-[4px] text-[14px] ${c.muted}`}>
-                        On-chain transactions executed during this Studio session.
+                        {s.config.database
+                          ? "Operator actions persisted in Neon Postgres with Solana devnet signatures."
+                          : "On-chain transactions executed during this Studio session."}
                       </p>
                     </div>
                     {log.length > 0 && (
@@ -1490,18 +1508,18 @@ export function AdminPanel() {
                         onClick={() => setLog([])}
                         className={`text-[13px] font-medium hover:underline ${c.muted}`}
                       >
-                        Clear
+                        Clear session
                       </button>
                     )}
                   </div>
 
-                  {log.length === 0 ? (
+                  {combinedLog.length === 0 ? (
                     <div className={`mt-[32px] border-t py-[72px] text-center text-[14px] ${c.border} ${c.muted}`}>
                       No actions run yet. Trigger the keeper, approve a market, or publish a price target to see live Solana signatures here.
                     </div>
                   ) : (
                     <div className={`mt-[24px] divide-y border-y ${c.border} ${c.divide}`}>
-                      {log.map((entry, idx) => (
+                      {combinedLog.map((entry, idx) => (
                         <div key={`${entry.at}-${idx}`} className="py-[18px]">
                           <div className="flex items-center justify-between gap-[12px]">
                             <span className="flex items-center gap-[8px] text-[14px] font-semibold">
@@ -1511,7 +1529,7 @@ export function AdminPanel() {
                               {entry.action}
                             </span>
                             <span className={`text-[12px] tabular-nums ${c.muted}`}>
-                              {new Date(entry.at).toLocaleTimeString()}
+                              {new Date(entry.at).toLocaleString()}
                             </span>
                           </div>
                           <p className={`mt-[6px] break-all text-[13px] leading-[20px] ${entry.ok ? c.muted : c.redText}`}>

@@ -11,6 +11,7 @@
   "dependencies": {
     "@coral-xyz/anchor": "^0.29.0",
     "@flick/sdk": "workspace:*",
+    "@neondatabase/serverless": "^1.2.2",
     "@number-flow/react": "^0.6.2",
     "@pm-amm/sdk": "^0.2.0",
     "@pythnetwork/pyth-solana-receiver": "0.17.0",
@@ -28,7 +29,8 @@
     "qrcode": "^1.5.4",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "server-only": "^0.0.1"
+    "server-only": "^0.0.1",
+    "tweetnacl": "^1.0.3"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",

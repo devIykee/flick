@@ -109,13 +109,30 @@ export async function fetchCommunityApprovals(
   }
 
   if (candidates.length > 0) {
-    // Verify in a single batched RPC call that `keeperPubkey` actually signed each candidate tx.
-    const txs = await connection
-      .getParsedTransactions(
+    // Try batch RPC first; fall back to individual fetches on providers that block JSON-RPC batches (e.g. Helius free tier).
+    let txs: (Awaited<ReturnType<Connection["getParsedTransaction"]>> | null)[] | null = null;
+    try {
+      txs = await connection.getParsedTransactions(
         candidates.map((c) => c.signature),
-        { maxSupportedTransactionVersion: 0 }
-      )
-      .catch(() => candidates.map(() => null));
+        { maxSupportedTransactionVersion: 0, commitment: "confirmed" }
+      );
+    } catch {
+      txs = null;
+    }
+    if (!txs) {
+      txs = [];
+      for (let i = 0; i < candidates.length; i += 5) {
+        const sub = candidates.slice(i, i + 5);
+        const res = await Promise.all(
+          sub.map((c) =>
+            connection
+              .getParsedTransaction(c.signature, { maxSupportedTransactionVersion: 0, commitment: "confirmed" })
+              .catch(() => null)
+          )
+        );
+        txs.push(...res);
+      }
+    }
 
     for (let i = 0; i < candidates.length; i++) {
       const c = candidates[i]!;

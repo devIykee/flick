@@ -23,7 +23,14 @@ export interface AdminMarketRow {
 /** `GET /api/admin/status` body. */
 export interface AdminStatus {
   /** Which server secrets are set (never their values). */
-  config: { pythApiKey: boolean; keeperKey: boolean; cronSecret: boolean; adminSecret: boolean; faucetAuthority: boolean };
+  config: {
+    pythApiKey: boolean;
+    keeperKey: boolean;
+    cronSecret: boolean;
+    adminSecret: boolean;
+    faucetAuthority: boolean;
+    database: boolean;
+  };
   keeper: { address: string; sol: number; usdc: number } | null;
   oracle: { symbol: MarketSymbol; priceUsd: number; ageSecs: number; paused: boolean }[];
   fees: {
@@ -84,6 +91,8 @@ export interface AdminStatus {
   }[];
   /** Unified directory of every Flick pm-AMM market (Pyth, Sports, World, Polymarket, Panta, Community). */
   allMarkets: AdminMarketRow[];
+  /** Recent operator activity persisted in Neon Postgres when connected. */
+  recentActivity: { at: number; action: string; ok: boolean; text: string }[];
   updatedAt: number;
 }
 

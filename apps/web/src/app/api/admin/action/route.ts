@@ -5,6 +5,7 @@ import { isAuthorized } from "@/lib/admin-auth";
 import { ASSET_SYMBOLS } from "@/lib/assets";
 import type { AdminAction } from "@/lib/admin-types";
 import { buildApproveMarketIx, invalidateApprovalsCache } from "@/lib/community-markets";
+import { dbInsertAdminActivity, dbUpsertCommunityApproval, isDbConfigured } from "@/lib/db";
 import { keeperKeypair } from "@/lib/keeper";
 import {
   ensureMirrorMarkets,
@@ -55,6 +56,13 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   const noStore = { headers: { "Cache-Control": "no-store" } };
+  const record = async (label: string, payload: Record<string, unknown>, status = 200) => {
+    if (body.action !== "propose-market") {
+      await dbInsertAdminActivity(label, status < 400, JSON.stringify(payload));
+    }
+    return Response.json(payload, { status, ...noStore });
+  };
+
   try {
     switch (body.action) {
       case "run-keeper": {
@@ -62,18 +70,18 @@ export async function POST(req: Request): Promise<Response> {
         const resolved = await resolveExpiredMarkets(keeper);
         const sportsResolved = await resolveSportsMarkets(keeper);
         const mirrorResolved = await resolveMirrorMarkets(keeper);
-        return Response.json({ ok: true, ...triggers, resolved, sportsResolved, mirrorResolved }, noStore);
+        return await record("run keeper", { ok: true, ...triggers, resolved, sportsResolved, mirrorResolved });
       }
       case "push-prices": {
         const { status, body: result } = await pushPrices(true);
-        return Response.json({ ok: status === 200, ...result }, { status, ...noStore });
+        return await record("push pyth prices", { ok: status === 200, ...result }, status);
       }
       case "resolve": {
         const terms = (await fetchResolverTerms()).get(body.market);
         if (!terms) return bad("not a flick_resolver market");
         if (terms.resolved) return bad("already resolved");
         if (terms.expiryTs > Date.now() / 1000) return bad("not expired yet");
-        return Response.json({ ok: true, outcome: await resolveMarket(keeper, terms) }, noStore);
+        return await record(`resolve ${body.market.slice(0, 6)}`, { ok: true, outcome: await resolveMarket(keeper, terms) });
       }
       case "resolve-keeper-market": {
         if (body.side !== "yes" && body.side !== "no") return bad("side must be yes or no");
@@ -94,7 +102,12 @@ export async function POST(req: Request): Promise<Response> {
         const signature = await sendAndConfirmTransaction(connection, new Transaction().add(ix), [keeper], {
           commitment: "confirmed",
         });
-        return Response.json({ ok: true, market: body.market, side: body.side, signature }, noStore);
+        return await record(`settle ${body.side.toUpperCase()} (${body.market.slice(0, 6)})`, {
+          ok: true,
+          market: body.market,
+          side: body.side,
+          signature,
+        });
       }
       case "propose-market":
       case "create-market": {
@@ -108,7 +121,7 @@ export async function POST(req: Request): Promise<Response> {
         if (!Number.isFinite(body.liquidityUsd) || !(body.liquidityUsd > 0 && body.liquidityUsd <= MAX_LIQUIDITY_USD)) {
           return bad(`liquidity must be 1–${MAX_LIQUIDITY_USD}`);
         }
-        return Response.json({ ok: true, terms, ...(await createMarket(keeper, terms, body.liquidityUsd)) }, noStore);
+        return await record(`publish ${body.symbol} market`, { ok: true, terms, ...(await createMarket(keeper, terms, body.liquidityUsd)) });
       }
       case "add-liquidity": {
         if (!Number.isFinite(body.liquidityUsd) || !(body.liquidityUsd > 0 && body.liquidityUsd <= MAX_LIQUIDITY_USD)) {
@@ -120,18 +133,21 @@ export async function POST(req: Request): Promise<Response> {
         } catch {
           return bad("invalid market address");
         }
-        return Response.json({ ok: true, signature: await addLiquidity(keeper, marketKey, body.liquidityUsd) }, noStore);
+        return await record(`add $${body.liquidityUsd} liquidity`, {
+          ok: true,
+          signature: await addLiquidity(keeper, marketKey, body.liquidityUsd),
+        });
       }
       case "fund-keeper": {
         if (!Number.isFinite(body.usdc) || !(body.usdc > 0 && body.usdc <= MAX_MINT_USD)) {
           return bad(`amount must be 1–${MAX_MINT_USD}`);
         }
-        return Response.json({ ok: true, signature: await mintUsdc(keeper.publicKey, body.usdc) }, noStore);
+        return await record(`mint $${body.usdc} test USDC`, { ok: true, signature: await mintUsdc(keeper.publicKey, body.usdc) });
       }
       case "mirror-next":
-        return Response.json({ ok: true, ...(await ensureMirrorMarkets(keeper)) }, noStore);
+        return await record("create next mirror market", { ok: true, ...(await ensureMirrorMarkets(keeper)) });
       case "sports-next":
-        return Response.json({ ok: true, ...(await ensureSportsMarkets(keeper)) }, noStore);
+        return await record("create next sports market", { ok: true, ...(await ensureSportsMarkets(keeper)) });
       case "approve-market": {
         if (typeof body.approved !== "boolean") return bad("approved must be boolean");
         let marketKey: PublicKey;
@@ -147,13 +163,23 @@ export async function POST(req: Request): Promise<Response> {
           [keeper],
           { commitment: "confirmed" }
         );
+        if (isDbConfigured()) {
+          await dbUpsertCommunityApproval(body.market, body.approved, signature).catch(() => undefined);
+        }
         invalidateApprovalsCache();
-        return Response.json({ ok: true, market: body.market, approved: body.approved, signature }, noStore);
+        return await record(`${body.approved ? "approve" : "hide"} market (${body.market.slice(0, 6)})`, {
+          ok: true,
+          market: body.market,
+          approved: body.approved,
+          signature,
+        });
       }
       default:
         return bad("unknown action");
     }
   } catch (err) {
-    return Response.json({ ok: false, error: errorText(err) }, { status: 500, ...noStore });
+    const msg = errorText(err);
+    await dbInsertAdminActivity(body.action, false, msg);
+    return Response.json({ ok: false, error: msg }, { status: 500, ...noStore });
   }
 }

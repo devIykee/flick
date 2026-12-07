@@ -15,7 +15,8 @@ import { PublicKey } from "@solana/web3.js";
 
 import { isAuthorized } from "@/lib/admin-auth";
 import type { AdminMarketKind, AdminMarketRow, AdminStatus } from "@/lib/admin-types";
-import { fetchCommunityApprovals, isCommunityMarketId } from "@/lib/community-markets";
+import { isCommunityMarketId } from "@/lib/community-markets";
+import { dbFetchAdminActivity, fetchMergedCommunityApprovals, isDbConfigured } from "@/lib/db";
 import { mirrorSource } from "@/lib/external-markets";
 import type { MarketSymbol } from "@/lib/feed-types";
 import { DEFAULT_KEEPER_ADDRESS, keeperKeypair } from "@/lib/keeper";
@@ -54,7 +55,7 @@ export async function GET(req: Request): Promise<Response> {
   const marketPdas = PERP_MARKETS.map(({ marketId }) => getMarketPda(marketId, PERPS)[0]);
 
   const pm = await createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM_ID, DEVNET_USDC_MINT);
-  const [prices, perpInfos, orders, terms, keeperSol, keeperUsdc, allPmMarkets, approvals] = await Promise.all([
+  const [prices, perpInfos, orders, terms, keeperSol, keeperUsdc, allPmMarkets, approvals, recentActivity] = await Promise.all([
     fetchPythPricesOnChain(connection),
     connection.getMultipleAccountsInfo([
       getPoolPda(PERPS)[0],
@@ -72,7 +73,8 @@ export async function GET(req: Request): Promise<Response> {
           .catch(() => 0)
       : Promise.resolve(0),
     pm.fetchAllMarkets().catch(() => []),
-    fetchCommunityApprovals(connection, keeperPubkey, true).catch(() => new Map<string, boolean>()),
+    fetchMergedCommunityApprovals(connection, keeperPubkey, true).catch(() => new Map<string, boolean>()),
+    dbFetchAdminActivity(40).catch(() => []),
   ]);
 
   const pool = perpInfos[0] ? decodePool(perpInfos[0].data) : null;
@@ -219,6 +221,7 @@ export async function GET(req: Request): Promise<Response> {
       cronSecret: Boolean(process.env.CRON_SECRET),
       adminSecret: Boolean(process.env.ADMIN_SECRET),
       faucetAuthority: Boolean(process.env.FAUCET_AUTHORITY_SECRET_KEY),
+      database: isDbConfigured(),
     },
     keeper: keeper ? { address: keeper.publicKey.toBase58(), sol: keeperSol / 1e9, usdc: keeperUsdc } : null,
     oracle: (Object.entries(prices) as [MarketSymbol, (typeof prices)[MarketSymbol]][]).map(([symbol, p]) => ({
@@ -247,6 +250,7 @@ export async function GET(req: Request): Promise<Response> {
     predictions,
     communityMarkets,
     allMarkets,
+    recentActivity,
     updatedAt: Date.now(),
   };
   return Response.json(body, { headers: { "Cache-Control": "no-store" } });
