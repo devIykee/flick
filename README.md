@@ -4,7 +4,7 @@ Swipe to trade perpetuals and prediction markets on Solana. One card, one decisi
 
 Swipe right to go long or bet yes, left to go short or bet no, up to skip. Every swipe is a real Solana devnet transaction, signed silently by an embedded wallet that a passkey can restore on any device.
 
-- **Live app:** https://flick-lovat.vercel.app (Solana devnet, test funds only)
+- **Live app:** https://flickperps.vercel.app (Solana devnet, test funds only)
 - **Built for:** Solana Foundation **Perps and Prediction Markets** hackathon, Dec 2026. Partners and how each is used: [docs/partners.md](docs/partners.md)
 
 ## Why it exists

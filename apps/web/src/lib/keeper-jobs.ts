@@ -25,6 +25,7 @@ import { ASSET_SYMBOLS, type AssetSymbol } from "./assets";
 import { keypairWallet } from "./keeper";
 import { addLiquidity, createMarket, mintUsdc, proposeTerms } from "./market-admin";
 import { pushPrices } from "./price-push";
+import { polymarketHomeWin, worldQuote } from "./venues";
 import { lookupExternal, mirrorCandidates, mirrorMarketId, mirrorName, mirrorSource } from "./external-markets";
 import { lookupEvent, SPORTS_MARKET_ID_BASE, sportsEventId, sportsQuestion, upcomingFixtures } from "./sports";
 import { PERP_MARKETS } from "./markets";
@@ -231,7 +232,8 @@ export async function ensureRollingMarkets(keeper: Keypair): Promise<{ created: 
 }
 
 /**
- * Opening YES price for "will HOME beat AWAY?": the long-run share of home wins. Football has
+ * Fallback opening YES price for "will HOME beat AWAY?" when neither Polymarket nor World prices
+ * the match: the long-run share of home wins. Football has
  * draws, so a home win is about 45% (Pollard & Pollard, J. Sports Sciences 2005, on long-run home
  * advantage); NBA home teams win about 58%. pm-AMM then moves with trading.
  */
@@ -284,13 +286,19 @@ export async function ensureSportsMarkets(keeper: Keypair): Promise<{ created: s
     await mintUsdc(keeper.publicKey, 1_000);
   }
 
+  // Open where the real market is: Polymarket's home-win price, else World's, else the long-run
+  // home-win share for the sport. Clamped to 1–99% as pm-AMM requires.
+  const live =
+    (await polymarketHomeWin(next.home, next.away, next.kickoffTs).catch(() => null)) ??
+    (await worldQuote(sportsQuestion(next), next.home).catch(() => null));
+  const opening = live?.yes ?? HOME_WIN_PRIOR[next.sport];
   const pm = await createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM, DEVNET_USDC_MINT);
   const create = await pm.ix.initializeMarket({
     authority: keeper.publicKey,
     marketId: BigInt(SPORTS_MARKET_ID_BASE) + BigInt(next.idEvent),
     endTs: next.kickoffTs,
     name: sportsQuestion(next),
-    initialPriceBps: Math.round(HOME_WIN_PRIOR[next.sport] * 10_000),
+    initialPriceBps: Math.min(9_900, Math.max(100, Math.round(opening * 10_000))),
   });
   await sendAndConfirmTransaction(
     connection,

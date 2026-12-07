@@ -61,7 +61,7 @@ Set these in Vercel (Production), then redeploy the web app:
 | `MIRROR_MARKETS` | optional; `off` stops the keeper mirroring Polymarket questions (weather, culture, tech, science, economy, politics, NFL, tennis) and Panta markets |
 | `KEEPER_ADDRESS` | optional; the keeper's public key, used by `/api/feed` to list keeper-owned sports and mirrored markets on deployments without `KEEPER_SECRET_KEY`. Defaults to `5MBpd9…7hvp` |
 
-The app also runs a keeper round in the background while people use it (`/api/feed`, at most once per instance every 4 minutes), so markets keep flowing even before the schedule below is set up. For a steady cadence when nobody has the app open, add the same `CRON_SECRET` as a GitHub Actions repository secret. `.github/workflows/keeper.yml` calls `GET /api/keeper` every 5 minutes (set the repository variable `KEEPER_URL` if the app is not at `flick-lovat.vercel.app`). Trigger it once by hand from the Actions tab to check.
+The app also runs a keeper round in the background while people use it (`/api/feed`, at most once per instance every 4 minutes), so markets keep flowing even before the schedule below is set up. For a steady cadence when nobody has the app open, add the same `CRON_SECRET` as a GitHub Actions repository secret. `.github/workflows/keeper.yml` calls `GET /api/keeper` every 5 minutes (set the repository variable `KEEPER_URL` if the app is not at `flickperps.vercel.app`). Trigger it once by hand from the Actions tab to check.
 
 - **TP/SL:** the keeper executes crossed orders; the app also executes the user's own whenever it is open.
 - **Prediction resolution:** the keeper resolves every expired `flick_resolver` market at its expiry price. By hand:

@@ -341,7 +341,7 @@ async function sportsCard(c: {
   const [media, poly, world, panta, held, vault] = await Promise.all([
     eventMedia(fixture),
     polymarketHomeWin(fixture.home, fixture.away, fixture.kickoffTs),
-    worldQuote(c.name),
+    worldQuote(c.name, fixture.home),
     pantaQuote(c.name),
     holders(c.m.account.yesMint, c.m.account.noMint),
     getConnection().getAccountInfo(c.m.account.vault).catch(() => null),

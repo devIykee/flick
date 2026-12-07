@@ -29,7 +29,7 @@ Runs 10 LiteSVM tests against the built `flick_perps.so`: position add and flip,
 
 ## End-to-End Devnet Walkthrough
 
-1. **Welcome & passkey wallet:** open the app (https://flick-lovat.vercel.app or `http://localhost:3000`). The Apple Welcome screen explains the loop and offers `Continue with Passkey` (Face ID / Touch ID + automatic 0.05 SOL and $500 mock USDC), `Sign In with Existing Passkey`, or `Continue without passkey`.
+1. **Welcome & passkey wallet:** open the app (https://flickperps.vercel.app or `http://localhost:3000`). The Apple Welcome screen explains the loop and offers `Continue with Passkey` (Face ID / Touch ID + automatic 0.05 SOL and $500 mock USDC), `Sign In with Existing Passkey`, or `Continue without passkey`.
 2. **Swipe or tap to trade:** on any card, swipe right for Long/Yes, left for Short/No, up to Skip — or tap the thumb-zone **Action Dock** (`Short · Skip · Long` / `No · Skip · Yes` with live cents) directly beneath the card.
 3. **Size & Leverage:** tap the `$10 · 5x ⌄` glass pill (or long-press the card) for sliding Apple segmented pickers, 2-up Key Impact cards (Position Size & Liquidation, or Est. Shares & Payout), and full inset grouped details. Confirmed glass pill toasts include post-swipe crowd contrast (`"· faded 68% short"`) and a `view tx` explorer link.
 4. **Chart, Holders & On-Chain Takes:** tap the `Chart ›` pill (or middle of the card) for live candles, Holders with live PnL, decoded trade Feed, and 100% on-chain SPL Memo **Takes** (active holders can post a 140-char thesis stored on Solana with zero external DB).
@@ -40,7 +40,7 @@ Runs 10 LiteSVM tests against the built `flick_perps.so`: position add and flip,
 
 ## Demo Video Script (≈ 2:50)
 
-Record the phone screen (or Chrome device mode at 390×844) on https://flick-lovat.vercel.app, with voice over. The judging question is "could this be a real product that people will actually use?", so every scene shows a real devnet transaction or real data, never a mock.
+Record the phone screen (or Chrome device mode at 390×844) on https://flickperps.vercel.app, with voice over. The judging question is "could this be a real product that people will actually use?", so every scene shows a real devnet transaction or real data, never a mock.
 
 ### Before recording
 
@@ -59,7 +59,7 @@ Record the phone screen (or Chrome device mode at 390×844) on https://flick-lov
 | 1:15–1:35 | Price prediction card: "will ETH be above $1,450 by Friday?" Tap **Yes 48¢** → the confirm sheet shows "pays $20.83 if yes · you can lose $10" → **confirm yes** → trustless Pyth settlement note. | "Predictions work the same way on the `$PREDICT` pm-AMM. At expiry, our resolver settles directly from Pyth with zero admin key." |
 | 1:35–1:55 | Open **Positions** → tap **Leaders** in the bottom-right → **Leaderboard** (Perp Traders by leverage-adjusted ROI, Forecasters by Bayesian Brier score); swipe a sports & Polymarket card. | "No vanity follower counts or raw dollar leaderboards — forecasters are ranked by Bayesian Brier calibration and perp traders by leverage-adjusted ROI." |
 | 1:55–2:25 | Tap **Positions** pill → Portfolio Summary card, expand SOL → **Close 50%**, set TP, tap **Share Call Receipt**; tap `$USDC` top bar pill → Titanium Wallet card with QR. | "Positions, partial close, TP/SL, and deep-linked Call Receipts with live OpenGraph cards are one tap away. Your Titanium wallet has a QR code and Solflare export." |
-| 2:25–2:50 | Settings → toggle **Blind Mode** & flick through themes; end on the feed. Title card: **flick: swipe to trade · flick-lovat.vercel.app · github.com/devIykee/flick**. | "Five themes, Blind Mode to beat herding, and peer-reviewed math behind every mechanism. flick. Swipe to trade." |
+| 2:25–2:50 | Settings → toggle **Blind Mode** & flick through themes; end on the feed. Title card: **flick: swipe to trade · flickperps.vercel.app · github.com/devIykee/flick**. | "Five themes, Blind Mode to beat herding, and peer-reviewed math behind every mechanism. flick. Swipe to trade." |
 
 ### If something goes wrong while recording
 
