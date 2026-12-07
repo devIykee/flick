@@ -413,12 +413,25 @@ function worldMid(m: WorldMarket): number {
 }
 
 /** "Lakers vs Celtics: Lakers" for an outcome inside a multi-outcome event; the market title otherwise. */
+/**
+ * A card title that stands on its own. World splits some questions into one market per outcome
+ * or range ("40-41°F" inside "Highest temperature in NYC on Dec 8"), and the market title alone
+ * then loses the city or the teams: it is joined to the event title unless it already carries
+ * most of the event's words. A plain "Yes" label is never appended.
+ */
 function worldQuestion(e: WorldEvent, m: WorldMarket, single: boolean): string {
   const side = (m.yesSubTitle ?? "").trim();
-  // A plain "Yes" label says nothing: use the market's own title, else the event's.
   const generic = side === "" || /^(yes|no)$/i.test(side);
-  if (single || generic) return m.title && m.title !== e.title ? m.title : e.title;
-  return e.title.includes(side) ? m.title || e.title : `${e.title}: ${side}`;
+  const own = (m.title ?? "").trim();
+  const label = generic ? own : side;
+  if (!label || label === e.title) return e.title;
+  const eventWords = e.title.toLowerCase().split(/\W+/).filter((w) => w.length > 3);
+  const shared = eventWords.filter((w) => label.toLowerCase().includes(w)).length;
+  const standsAlone = eventWords.length === 0 || shared / eventWords.length >= 0.5;
+  if (standsAlone && (single || generic)) return label;
+  // One outcome of several always names its outcome, even when the event title mentions it.
+  if (!single && !generic) return `${e.title}: ${label}`;
+  return e.title.includes(label) ? e.title : `${e.title}: ${label}`;
 }
 
 function fromWorld(e: WorldEvent, m: WorldMarket, single: boolean): ExternalMarket {
