@@ -2,6 +2,7 @@ import "./buffer-polyfill";
 
 import { DEFAULT_FLICK_PERPS_PROGRAM_ID } from "@flick/sdk";
 import { Connection, PublicKey, TransactionInstruction } from "@solana/web3.js";
+import bs58 from "bs58";
 
 import { MEMO_V1_PROGRAM_ID } from "./social";
 
@@ -108,55 +109,47 @@ export function formatHandleSignMessage(rawHandle: string, tsSec: number): strin
   return `flick:handle:claim:v1:${v.handle}:${Math.floor(tsSec)}`;
 }
 
-/**
- * Fetches parsed transactions, falling back to individual `getParsedTransaction` calls when the
- * RPC provider (e.g. Helius free devnet plan) rejects JSON-RPC batch arrays.
- */
-async function fetchParsedTxs(
-  connection: Connection,
-  signatures: readonly string[]
-): Promise<(Awaited<ReturnType<Connection["getParsedTransaction"]>> | null)[]> {
-  const out: (Awaited<ReturnType<Connection["getParsedTransaction"]>> | null)[] = [];
-  for (let i = 0; i < signatures.length; i += 50) {
-    const chunk = signatures.slice(i, i + 50);
-    let batch: (Awaited<ReturnType<Connection["getParsedTransaction"]>> | null)[] | null = null;
-    try {
-      batch = await connection.getParsedTransactions(chunk, {
-        maxSupportedTransactionVersion: 0,
-        commitment: "confirmed",
-      });
-    } catch {
-      batch = null;
-    }
-    if (batch) {
-      out.push(...batch);
-      continue;
-    }
-    // Single-request fallback in small concurrent batches (works on Helius free tier).
-    for (let j = 0; j < chunk.length; j += 5) {
-      const sub = chunk.slice(j, j + 5);
-      const res = await Promise.all(
-        sub.map((sig) =>
-          connection
-            .getParsedTransaction(sig, { maxSupportedTransactionVersion: 0, commitment: "confirmed" })
-            .catch(() => null)
-        )
-      );
-      out.push(...res);
-    }
+/** Permanent per-signature cache: a confirmed handle claim transaction never changes. */
+const decodedClaims = new Map<string, { signer: string; handle: string } | null>();
+
+function extractHandleFromTx(
+  tx: NonNullable<Awaited<ReturnType<Connection["getParsedTransaction"]>>>,
+  fallbackMemo: string | null | undefined
+): { signer: string; handle: string } | null {
+  if (tx.meta?.err) return null;
+  const signer = tx.transaction.message.accountKeys.find((k) => k.signer)?.pubkey.toBase58();
+  if (!signer) return null;
+
+  if (fallbackMemo) {
+    const h = parseHandleMemo(fallbackMemo);
+    if (h) return { signer, handle: h };
   }
-  return out;
+
+  for (const ix of tx.transaction.message.instructions) {
+    if (!ix.programId.equals(MEMO_V1_PROGRAM_ID)) continue;
+    let raw: string | null = null;
+    if ("parsed" in ix && typeof ix.parsed === "string") {
+      raw = ix.parsed;
+    } else if ("data" in ix && typeof ix.data === "string") {
+      try {
+        raw = Buffer.from(bs58.decode(ix.data)).toString("utf8");
+      } catch {
+        raw = null;
+      }
+    }
+    if (!raw) continue;
+    const h = parseHandleMemo(raw);
+    if (h) return { signer, handle: h };
+  }
+  return null;
 }
 
 /**
  * Reconstructs the global first-come-first-served Flick username registry directly from Solana
  * SPL Memo v1 transactions referencing `HANDLES_INDEX_KEY`.
  *
- * Security:
- * - Verifies each transaction's actual cryptographic signer via `getParsedTransaction(s)`
- *   (so no wallet can ever set or overwrite another wallet's handle).
- * - Replays claims oldest → newest so once wallet A claims `@alice`, wallet B cannot hijack it.
- * - If wallet A later claims `@alice_sol`, `@alice` is freed and wallet A maps to `@alice_sol`.
+ * Uses single `getParsedTransaction` calls (never JSON-RPC batch arrays, which free-tier RPCs
+ * reject or silently return nulls for) with permanent per-signature caching.
  */
 export async function fetchHandleRegistry(connection: Connection, force = false): Promise<HandleRegistry> {
   if (!force && cache && Date.now() - cache.at < REGISTRY_TTL_MS) {
@@ -165,43 +158,49 @@ export async function fetchHandleRegistry(connection: Connection, force = false)
   if (!force && inflight) return inflight;
 
   const run = async (): Promise<HandleRegistry> => {
-    const sigs = await connection.getSignaturesForAddress(HANDLES_INDEX_KEY, { limit: 250 }).catch(() => []);
-    const candidates: { signature: string; handle: string }[] = [];
-    for (const s of sigs) {
-      if (s.err !== null || !s.memo) continue;
-      const handle = parseHandleMemo(s.memo);
-      if (handle) candidates.push({ signature: s.signature, handle });
+    let sigs = await connection.getSignaturesForAddress(HANDLES_INDEX_KEY, { limit: 250 }).catch(() => null);
+    if (!sigs) {
+      await new Promise((r) => setTimeout(r, 300));
+      sigs = await connection.getSignaturesForAddress(HANDLES_INDEX_KEY, { limit: 250 }).catch(() => []);
     }
 
+    const validSigs = sigs.filter((s) => s.err === null);
     const byWallet: Record<string, string> = {};
     const byHandle: Record<string, string> = {};
 
-    if (candidates.length > 0) {
+    if (validSigs.length > 0) {
       // Oldest first so first-come-first-served ownership is deterministic.
-      const chronological = [...candidates].reverse();
-      const txs = await fetchParsedTxs(
-        connection,
-        chronological.map((c) => c.signature)
-      );
+      const chronological = [...validSigs].reverse();
 
-      for (let i = 0; i < chronological.length; i++) {
-        const item = chronological[i]!;
-        const tx = txs[i];
-        if (!tx || tx.meta?.err) continue;
-        const signer = tx.transaction.message.accountKeys.find((k) => k.signer)?.pubkey.toBase58();
-        if (!signer) continue;
+      for (const s of chronological) {
+        if (decodedClaims.has(s.signature)) continue;
+        // Skip clearly unrelated memos if memo string is present and doesn't match prefix.
+        if (s.memo && !parseHandleMemo(s.memo)) {
+          decodedClaims.set(s.signature, null);
+          continue;
+        }
+        const tx = await connection
+          .getParsedTransaction(s.signature, { maxSupportedTransactionVersion: 0, commitment: "confirmed" })
+          .catch(() => undefined);
+        // Only cache definitive results (don't permanently cache transient RPC errors).
+        if (tx === undefined) continue;
+        decodedClaims.set(s.signature, tx ? extractHandleFromTx(tx, s.memo) : null);
+      }
 
-        const existingOwner = byHandle[item.handle];
+      for (const s of chronological) {
+        const claim = decodedClaims.get(s.signature);
+        if (!claim) continue;
+        const existingOwner = byHandle[claim.handle];
         // Ignore attempts to steal a handle currently owned by another wallet.
-        if (existingOwner && existingOwner !== signer) continue;
+        if (existingOwner && existingOwner !== claim.signer) continue;
 
         // Release this signer's previous handle if they are renaming.
-        const prevHandle = byWallet[signer];
-        if (prevHandle && prevHandle !== item.handle) {
+        const prevHandle = byWallet[claim.signer];
+        if (prevHandle && prevHandle !== claim.handle) {
           delete byHandle[prevHandle];
         }
-        byWallet[signer] = item.handle;
-        byHandle[item.handle] = signer;
+        byWallet[claim.signer] = claim.handle;
+        byHandle[claim.handle] = claim.signer;
       }
     }
 
