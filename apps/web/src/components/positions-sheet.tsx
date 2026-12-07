@@ -283,9 +283,14 @@ function Row({
           <Pressable className="h-[34px] shrink-0 rounded-full bg-long px-1.75 text-[13px] font-semibold text-white" onClick={onClaim}>
             Claim
           </Pressable>
+        ) : !p.resolved && !(p.market && p.market.endTs * 1000 <= Date.now()) ? (
+          // Before resolution a prediction is closed by selling its shares back to the pool.
+          <Pressable className={btn} onClick={onClose}>
+            Sell
+          </Pressable>
         ) : (
           <span className="shrink-0 rounded-full bg-fill px-1.25 py-0.5 text-[12px] font-medium text-muted">
-            {p.resolved ? "Lost" : p.market && p.market.endTs * 1000 <= Date.now() ? "Resolving" : "Open"}
+            {p.resolved ? "Lost" : "Resolving"}
           </span>
         )}
       </div>

@@ -336,7 +336,8 @@ export function Feed({
         positions={positions}
         loaded={positionsLoaded}
         prices={prices}
-        onClosePosition={trader.close}
+        // Perps close at the oracle price; open predictions sell their shares back to the pool.
+        onClosePosition={(p) => (p.kind === "perp" ? trader.close(p) : trader.sell(p))}
         onClaim={trader.claim}
         orders={triggerOrders.orders}
         upgraded={triggerOrders.upgraded}
