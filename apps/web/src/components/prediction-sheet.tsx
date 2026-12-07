@@ -365,14 +365,14 @@ export function PredictionSheet({
                       <Pressable
                         disabled={resolving !== null}
                         onClick={() => void handleCreatorResolve("yes")}
-                        className="flex h-[40px] flex-1 items-center justify-center rounded-full bg-long text-[14px] font-semibold text-bg disabled:opacity-50"
+                        className="flex h-[40px] flex-1 items-center justify-center rounded-full bg-long text-[14px] font-semibold text-on-long disabled:opacity-50"
                       >
                         {resolving === "yes" ? "Resolving…" : "Resolve YES"}
                       </Pressable>
                       <Pressable
                         disabled={resolving !== null}
                         onClick={() => void handleCreatorResolve("no")}
-                        className="flex h-[40px] flex-1 items-center justify-center rounded-full bg-short text-[14px] font-semibold text-bg disabled:opacity-50"
+                        className="flex h-[40px] flex-1 items-center justify-center rounded-full bg-short text-[14px] font-semibold text-white disabled:opacity-50"
                       >
                         {resolving === "no" ? "Resolving…" : "Resolve NO"}
                       </Pressable>

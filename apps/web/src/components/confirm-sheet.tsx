@@ -131,7 +131,7 @@ function Body({
         </Pressable>
         <Pressable
           className={`h-6 flex-[2] rounded-full text-body font-semibold ${
-            walletReady ? `${up ? "bg-long" : "bg-short"} text-on-media` : "bg-accent text-on-accent"
+            walletReady ? (up ? "bg-long text-on-long" : "bg-short text-white") : "bg-accent text-on-accent"
           }`}
           onClick={() => onConfirm(take)}
         >

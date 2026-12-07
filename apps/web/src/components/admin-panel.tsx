@@ -267,6 +267,7 @@ export function AdminPanel() {
   const c = dark
     ? {
         bg: "bg-[#0c0c0d]",
+        headerBg: "bg-[#0c0c0d]/95",
         rail: "bg-[#111113]",
         card: "bg-[#141416]",
         cardHover: "hover:border-[#303036]",
@@ -290,6 +291,7 @@ export function AdminPanel() {
       }
     : {
         bg: "bg-[#ffffff]",
+        headerBg: "bg-[#ffffff]/95",
         rail: "bg-[#fafafa]",
         card: "bg-[#ffffff]",
         cardHover: "hover:border-[#d4d4d8]",
@@ -565,7 +567,7 @@ export function AdminPanel() {
         </aside>
 
         {/* ─────────── MOBILE / TABLET TOP BAR ─────────── */}
-        <header className={`sticky top-0 z-20 border-b backdrop-blur-md lg:hidden ${c.bg}/95 ${c.border}`}>
+        <header className={`sticky top-0 z-20 border-b backdrop-blur-md lg:hidden ${c.headerBg} ${c.border}`}>
           <div className="flex h-[56px] items-center justify-between px-[16px]">
             <div className="flex items-center gap-[8px]">
               <span className="text-[20px] font-bold tracking-[-0.03em]">flick</span>

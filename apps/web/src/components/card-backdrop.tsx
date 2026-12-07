@@ -154,7 +154,7 @@ function TeamBadge({ name, badge }: { name: string; badge: string | null }) {
   return (
     <div className="flex w-[40%] flex-col items-center gap-0.75">
       {badge ? (
-        <Image src={badge} alt="" width={46} height={46} className="size-[44px] object-contain drop-shadow" unoptimized />
+        <Image src={badge} alt="" width={46} height={46} className="size-[44px] object-contain drop-shadow-sm" unoptimized />
       ) : (
         <span className="flex size-[44px] items-center justify-center rounded-full bg-white/15 text-[14px] font-bold text-white uppercase">
           {name.slice(0, 3)}

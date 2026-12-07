@@ -279,7 +279,7 @@ function Row({
             Close
           </Pressable>
         ) : p.canClaim ? (
-          <Pressable className="h-[34px] shrink-0 rounded-full bg-long px-1.75 text-[13px] font-semibold text-white" onClick={onClaim}>
+          <Pressable className="h-[34px] shrink-0 rounded-full bg-long px-1.75 text-[13px] font-semibold text-on-long" onClick={onClaim}>
             Claim
           </Pressable>
         ) : !p.resolved && !(p.market && p.market.endTs * 1000 <= Date.now()) ? (

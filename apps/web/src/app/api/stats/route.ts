@@ -224,7 +224,12 @@ export async function GET(): Promise<Response> {
       });
     }
     const value = await inflight;
-    cached = { at: Date.now(), value };
+    const degraded = value.pmAmm.totalMarkets === 0 && value.perps.poolTvlUsd === null;
+    if (!degraded) {
+      cached = { at: Date.now(), value };
+    } else if (cached) {
+      return NextResponse.json(cached.value, { headers: { "Cache-Control": "no-store" } });
+    }
     return NextResponse.json(value, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     if (cached) return NextResponse.json(cached.value, { headers: { "Cache-Control": "no-store" } });

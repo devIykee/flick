@@ -16,19 +16,16 @@ export const FUND_AFTER_PASSKEY = "flick_fund_after_passkey";
 const FEATURES = [
   {
     icon: ArrowLeftRight,
-    tint: "#30D158",
     title: "Swipe or Tap to Trade",
     body: "Go long or short on Solana perps, or call Yes / No on live prediction markets in one motion.",
   },
   {
     icon: Fingerprint,
-    tint: "#0A84FF",
     title: "Instant Passkey Wallet",
     body: "Secured with Face ID or Touch ID and pre-loaded with $500 devnet USDC — no extensions needed.",
   },
   {
     icon: ShieldCheck,
-    tint: "#FF9F0A",
     title: "Verified On-Chain Calls",
     body: "Every position, take, and Brier calibration score settles transparently on Solana.",
   },
@@ -36,7 +33,7 @@ const FEATURES = [
 
 /**
  * Wallet setup, shown only when someone tries to trade without a wallet (browsing never needs
- * one): clear hierarchy, 3 feature rows with tinted iOS icon tiles, and a calm bottom CTA stack.
+ * one): clear hierarchy, 3 editorial feature rows with hairline icon circles, and a calm CTA stack.
  * "Not now" returns to the feed; the trade that asked for a wallet waits for it.
  */
 export function Onboarding({ onDone, onClose }: { onDone: () => void; /** "not now": back to browsing. */ onClose: () => void }) {
@@ -95,30 +92,27 @@ export function Onboarding({ onDone, onClose }: { onDone: () => void; /** "not n
       <div className="mx-auto flex w-full max-w-feed flex-1 flex-col justify-between px-3 py-4">
         <div className="mt-3">
           <div
-            className="mb-2 flex size-[52px] items-center justify-center rounded-[15px] bg-surface-2 text-accent"
-            style={{ boxShadow: "inset 0 1px 0 var(--specular), 0 8px 24px rgb(0 0 0 / 0.35)" }}
+            className="mb-2 flex size-[52px] items-center justify-center rounded-full border border-border bg-surface text-accent"
+            style={{ boxShadow: "var(--elev-shadow)" }}
           >
-            <Sparkles size={26} strokeWidth={1.9} aria-hidden />
+            <Sparkles size={24} strokeWidth={1.85} aria-hidden />
           </div>
-          <h1 className="text-[36px] leading-[40px] font-bold tracking-[-0.035em] text-text">
+          <h1 className="text-[34px] leading-[38px] font-bold tracking-[-0.035em] text-text">
             Set Up Your Wallet
           </h1>
-          <p className="mt-1 text-[16px] leading-[22px] text-muted">
+          <p className="mt-1 text-[16px] leading-[23px] text-muted">
             You need a wallet to trade. It takes one tap and comes with $500 of devnet USDC.
           </p>
 
-          <ul className="mt-4 flex flex-col gap-2.5">
-            {FEATURES.map(({ icon: Icon, tint, title, body }) => (
+          <ul className="mt-4 flex flex-col gap-2.5 border-t border-border pt-3">
+            {FEATURES.map(({ icon: Icon, title, body }) => (
               <li key={title} className="flex items-start gap-2">
-                <span
-                  className="mt-0.25 flex size-[40px] shrink-0 items-center justify-center rounded-[12px] text-white"
-                  style={{ background: `${tint}22`, color: tint, boxShadow: `inset 0 1px 0 ${tint}33` }}
-                >
-                  <Icon size={20} strokeWidth={2} aria-hidden />
+                <span className="mt-0.25 flex size-[38px] shrink-0 items-center justify-center rounded-full border border-border bg-surface text-text">
+                  <Icon size={18} strokeWidth={1.85} aria-hidden />
                 </span>
                 <div className="min-w-0">
                   <p className="text-[15px] font-semibold text-text">{title}</p>
-                  <p className="mt-0.25 text-[14px] leading-[19px] text-muted">{body}</p>
+                  <p className="mt-0.25 text-[14px] leading-[20px] text-muted">{body}</p>
                 </div>
               </li>
             ))}
@@ -133,7 +127,6 @@ export function Onboarding({ onDone, onClose }: { onDone: () => void; /** "not n
             <div className="flex flex-col gap-1.25">
               <Pressable
                 className="flex h-[52px] w-full items-center justify-center gap-1 rounded-full bg-accent text-[15px] font-semibold text-on-accent disabled:opacity-60"
-                style={{ boxShadow: "inset 0 1px 0 rgb(255 255 255 / 0.25)" }}
                 disabled={!balancesLoaded || isFunding || passkey.busy}
                 onClick={createPasskey}
               >
@@ -142,7 +135,7 @@ export function Onboarding({ onDone, onClose }: { onDone: () => void; /** "not n
                 Continue with Passkey
               </Pressable>
               <Pressable
-                className="flex h-[48px] w-full items-center justify-center rounded-full bg-fill text-[15px] font-semibold text-text disabled:opacity-60"
+                className="flex h-[48px] w-full items-center justify-center rounded-full border border-border bg-surface text-[15px] font-semibold text-text disabled:opacity-60"
                 disabled={passkey.busy}
                 onClick={() => void passkey.signIn()}
               >

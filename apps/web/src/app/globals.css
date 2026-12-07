@@ -14,6 +14,7 @@
   --color-text: #f5f5f7;
   --color-muted: #98989f;
   --color-long: #30d158;
+  --color-on-long: #06130a;
   --color-short: #ff453a;
   --color-accent: #8fb5ff;
   /* Text on an accent fill; themes with a light accent need a dark one and vice versa. */
@@ -60,8 +61,11 @@
   --shadow-*: initial;
   --inset-shadow-*: initial;
   --drop-shadow-*: initial;
+  --drop-shadow-sm: 0 2px 6px rgb(0 0 0 / 0.45);
   --text-shadow-*: initial;
   --blur-*: initial;
+  --blur-md: 12px;
+  --blur-xl: 24px;
 
   --spacing-topbar: 54px;
 
@@ -127,6 +131,7 @@
   --color-text: #191919;
   --color-muted: #6b6b6b;
   --color-long: #1a8917;
+  --color-on-long: #ffffff;
   --color-short: #c94a4a;
   --color-accent: #1a8917;
   --color-on-accent: #ffffff;
@@ -159,6 +164,7 @@
   --color-text: #f4f4f5;
   --color-muted: #8e8e93;
   --color-long: #22c55e;
+  --color-on-long: #07120a;
   --color-short: #f87171;
   --color-accent: #22c55e;
   --color-on-accent: #07120a;
@@ -191,6 +197,7 @@
   --color-text: #f5f5f7;
   --color-muted: #98989f;
   --color-long: #30d158;
+  --color-on-long: #06130a;
   --color-short: #ff453a;
   --color-accent: #8fb5ff;
   --color-on-accent: #080b12;
@@ -213,6 +220,7 @@
   --color-text: #15223b;
   --color-muted: #556684;
   --color-long: #168a46;
+  --color-on-long: #ffffff;
   --color-short: #d92d47;
   --color-accent: #007aff;
   --color-on-accent: #ffffff;
@@ -235,6 +243,7 @@
   --color-text: #241c0d;
   --color-muted: #6c5d3a;
   --color-long: #147a3a;
+  --color-on-long: #ffffff;
   --color-short: #c82e3b;
   --color-accent: #e56a1c;
   --color-on-accent: #ffffff;
@@ -257,6 +266,7 @@
   --color-text: #111113;
   --color-muted: #636369;
   --color-long: #1a8a3e;
+  --color-on-long: #ffffff;
   --color-short: #d92626;
   --color-accent: #007aff;
   --color-on-accent: #ffffff;
@@ -279,6 +289,7 @@
   --color-text: #eef5ef;
   --color-muted: #93a89a;
   --color-long: #4ade80;
+  --color-on-long: #07190e;
   --color-short: #ff6b6b;
   --color-accent: #f6e27f;
   --color-on-accent: #1a1606;

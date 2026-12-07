@@ -67,25 +67,28 @@ export function useActivity(active: boolean) {
           await new Promise((r) => setTimeout(r, 1500));
           return connection.getSignaturesForAddress(publicKey, { limit: LIMIT });
         });
-      // Labels are a nicety. A rate-limited batch falls back to one request at a time, stopping at
-      // the first failure; unlabelled rows still list the signature.
+      // Skip RPC tx reads for failed txs or memo-labelled actions (handles, takes).
+      // Use individual getTransaction calls (never batch arrays, which free-tier RPCs silently null).
       const opts = { maxSupportedTransactionVersion: 0, commitment: "confirmed" } as const;
-      const txs = await connection
-        .getTransactions(sigs.map((s) => s.signature), opts)
-        .catch(async () => {
-          const one: Awaited<ReturnType<typeof connection.getTransaction>>[] = [];
-          for (const s of sigs) {
-            const tx = await connection.getTransaction(s.signature, opts).catch(() => undefined);
-            if (tx === undefined) break;
-            one.push(tx);
-          }
-          return one;
-        });
+      const labels: string[] = [];
+      for (const s of sigs) {
+        if (s.err) {
+          labels.push("failed transaction");
+          continue;
+        }
+        const memoLabel = labelFromTx(s.memo, null);
+        if (memoLabel !== "transaction") {
+          labels.push(memoLabel);
+          continue;
+        }
+        const tx = await connection.getTransaction(s.signature, opts).catch(() => null);
+        labels.push(labelFromTx(s.memo, tx?.meta?.logMessages));
+      }
       setItems(
         sigs.map((s, i) => ({
           signature: s.signature,
           time: s.blockTime ?? null,
-          label: s.err ? "failed transaction" : labelFromTx(s.memo, txs[i]?.meta?.logMessages),
+          label: labels[i] ?? "transaction",
           failed: s.err !== null,
         }))
       );

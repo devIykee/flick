@@ -21,8 +21,12 @@ export async function GET(req: Request): Promise<Response> {
   if (!SYMBOLS.has(symbol)) {
     return NextResponse.json({ error: "unknown asset" }, { status: 400 });
   }
-  if (!Number.isFinite(expiryTs)) {
-    return NextResponse.json({ error: "invalid expiryTs" }, { status: 400 });
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!Number.isFinite(expiryTs) || expiryTs < nowSec + 60 || expiryTs > nowSec + 365 * 86_400) {
+    return NextResponse.json(
+      { error: "expiryTs must be between 1 minute and 365 days in the future" },
+      { status: 400 }
+    );
   }
   if (strikeUsd !== undefined && (!Number.isFinite(strikeUsd) || strikeUsd <= 0)) {
     return NextResponse.json({ error: "invalid strikeUsd" }, { status: 400 });

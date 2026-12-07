@@ -189,8 +189,8 @@ export function SizeSheet({
 
         {mirrorContext && onExecuteMirror ? (
           <Pressable
-            className={`mt-1.5 h-[50px] w-full shrink-0 rounded-full text-[15px] font-semibold text-white ${
-              mirrorUp ? "bg-long" : "bg-short"
+            className={`mt-1.5 h-[50px] w-full shrink-0 rounded-full text-[15px] font-semibold ${
+              mirrorUp ? "bg-long text-on-long" : "bg-short text-white"
             }`}
             style={{ boxShadow: "inset 0 1px 0 rgb(255 255 255 / 0.25)" }}
             onClick={() => onExecuteMirror(draft, mirrorContext.side)}
