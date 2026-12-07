@@ -21,17 +21,18 @@ flowchart TB
   subgraph API["apps/web/src/app/api (force-dynamic, no-store)"]
     FAUCET["/api/faucet\n(0.05 SOL + $500 mock USDC, rate-limited)"]
     FEED["/api/feed\n(inventory, on-chain stats, 24h history, fixtures)"]
+    SOCIAL["/api/market, /api/trader,\n/api/leaderboard, /api/og"]
     PUSH["/api/push-prices\n(keeps on-chain Pyth fresh)"]
     KEEPER["/api/keeper (every 5 min)\n(TP/SL, resolutions, new markets)"]
     ADMIN["/admin + /api/admin/*"]
-    SPOT["/api/spot, /api/phoenix"]
+    SPOT["/api/spot, /api/phoenix,\n/api/candles, /api/history"]
   end
 
   subgraph External["Off-chain data"]
     HERMES["Pyth Hermes"]
     SPORTS["TheSportsDB"]
-    WORLD["World API (key)"]
-    PHX["Phoenix API"]
+    WORLD["World / Polymarket / Panta"]
+    PHX["Phoenix / Coinbase"]
   end
 
   subgraph RPC["Helius Devnet RPC"]
@@ -42,6 +43,7 @@ flowchart TB
     PERP["flick_perps (Dx3TxS...He4Rn)\n(Shared Pool, Conf-Band, OI Cap, Ackerer Funding)"]
     PMAMM["$PREDICT pm-AMM\nGV1FMG...N16y"]
     RESOLVER["flick_resolver (8Vy8Rb...9UzDj)\n(Trustless 0-byte PDA Pyth CPI Resolver)"]
+    MEMO["SPL Memo v2 (MemoSq...fcHr)\n(100% On-Chain Skin-in-the-Game Takes)"]
     PYTH_OC["Pyth Push Oracle Canonical PDAs\nrec5EK...5LtFJ / pythWS...iRsT"]
   end
 
@@ -49,11 +51,13 @@ flowchart TB
   UI --> EW
   UI --> FAUCET
   UI --> FEED
+  UI --> SOCIAL
   UI --> PUSH
   UI --> SPOT
   FEED --> HERMES
   FEED --> SPORTS
   FEED --> WORLD
+  SOCIAL --> SOL
   SPOT --> HERMES
   SPOT --> PHX
   PUSH --> HERMES
@@ -69,6 +73,7 @@ flowchart TB
   SOL --> PERP
   SOL --> PMAMM
   SOL --> RESOLVER
+  SOL --> MEMO
   PERP -.canonical shard-0 PDA.-> PYTH_OC
   RESOLVER -.canonical shard-0 PDA.-> PYTH_OC
   RESOLVER -.CPI init & resolve_market.-> PMAMM
