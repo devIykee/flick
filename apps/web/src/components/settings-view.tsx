@@ -229,17 +229,29 @@ export function SettingsView({
           <>
             <SettingRow
               title="Color Theme"
-              description="Try Medium for crisp editorial cards, or Night for OLED dark. Every theme meets WCAG AA contrast."
+              description="Medium is the default editorial look — switch between Light and Dark, or try a classic palette."
             >
-              <div className="grid grid-cols-3 gap-1">
-                {(Object.keys(THEMES) as ThemeName[]).map((name) => (
-                  <ThemeSwatch
-                    key={name}
-                    name={name}
-                    selected={settings.theme === name}
-                    onPress={() => update({ theme: name })}
-                  />
-                ))}
+              <div className="flex flex-col gap-1.5">
+                <div className="grid grid-cols-2 gap-1">
+                  {(["medium", "medium-dark"] as const).map((name) => (
+                    <ThemeSwatch
+                      key={name}
+                      name={name}
+                      selected={settings.theme === name}
+                      onPress={() => update({ theme: name })}
+                    />
+                  ))}
+                </div>
+                <div className="grid grid-cols-5 gap-[6px]">
+                  {(["night", "sky", "butter", "paper", "matcha"] as const).map((name) => (
+                    <ThemeSwatch
+                      key={name}
+                      name={name}
+                      selected={settings.theme === name}
+                      onPress={() => update({ theme: name })}
+                    />
+                  ))}
+                </div>
               </div>
             </SettingRow>
 

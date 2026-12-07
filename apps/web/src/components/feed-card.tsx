@@ -207,7 +207,7 @@ export function FeedCard({
       : "neutral";
 
   const firstVenue = venues[0];
-  const isMedium = settings.theme === "medium";
+  const isMedium = settings.theme === "medium" || settings.theme === "medium-dark";
 
   return (
     <article className="card-rim relative isolate h-full overflow-hidden rounded-card bg-surface text-text">

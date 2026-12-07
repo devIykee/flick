@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 
 import { safeStorage } from "@/lib/storage";
-import { applyTheme, isThemeName, type ThemeName } from "@/lib/themes";
+import { applyTheme, DEFAULT_THEME, isThemeName, type ThemeName } from "@/lib/themes";
 
 /** Priority fee tiers, micro-lamports per compute unit added to every trade. */
 export const SPEEDS = {
@@ -28,7 +28,7 @@ export interface Settings {
   theme: ThemeName;
 }
 
-const DEFAULTS: Settings = { speed: "normal", slippageBps: 100, haptics: true, blindMode: false, confirmTrades: true, theme: "night" };
+const DEFAULTS: Settings = { speed: "normal", slippageBps: 100, haptics: true, blindMode: false, confirmTrades: true, theme: DEFAULT_THEME };
 const STORAGE_KEY = "flick_settings_v1";
 
 function parse(raw: string | null): Settings {

@@ -32,15 +32,15 @@ export const viewport: Viewport = {
   maximumScale: 1,
   userScalable: false,
   viewportFit: "cover",
-  themeColor: "#0A0A0B",
-  colorScheme: "dark",
+  themeColor: "#FAF9F6",
+  colorScheme: "light dark",
 };
 
 /** Root document shell. Holds no UI of its own so every screen owns its safe-area handling. */
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    // The boot script may set data-theme before React hydrates.
-    <html lang="en" suppressHydrationWarning>
+    // The boot script may update data-theme before React hydrates.
+    <html lang="en" data-theme="medium" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
         {/* `appleWebApp.capable` makes Next emit only the unprefixed tag; iOS before 16.4 keys
