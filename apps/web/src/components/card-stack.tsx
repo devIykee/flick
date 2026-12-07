@@ -16,6 +16,8 @@ import { FeedCard } from "./feed-card";
 import { SwipeCard, type SwipeCardHandle, type SwipeDirection } from "./swipe-card";
 
 const DEPTH = 3;
+/** New markets from a refresh are spaced this many cards apart in the queue. */
+const NEW_CARD_SPACING = 3;
 const HINT_ORDER: readonly SwipeDirection[] = ["right", "left", "up"];
 const HINT_STEP_MS = 2200;
 /** Vertical wheel / trackpad travel that skips a card, and the quiet time that ends one gesture. */
@@ -134,6 +136,28 @@ export function CardStack({
   useEffect(() => {
     setQueue((q) => [...q.slice(0, index), ...q.slice(index).filter((e) => byId.has(e.id))]);
   }, [byId, index]);
+
+  // Markets that appear in a refresh join a few cards ahead (never the card on screen or the two
+  // already drawn behind it), spaced out, instead of waiting for the whole round to run out.
+  const known = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (cards.length === 0) return;
+    if (known.current === null) {
+      known.current = new Set(cards.map((c) => c.id));
+      return;
+    }
+    const fresh = cards.filter((c) => !known.current!.has(c.id));
+    for (const c of cards) known.current.add(c.id);
+    if (fresh.length === 0) return;
+    const l = lap.current++;
+    setQueue((q) => {
+      const ahead = q.slice(index + DEPTH);
+      fresh.forEach((c, i) => ahead.splice(Math.min(ahead.length, i * NEW_CARD_SPACING), 0, { key: `${c.id}#${l}`, id: c.id }));
+      return [...q.slice(0, index + DEPTH), ...ahead];
+    });
+    // Only a change in the inventory should insert; the current index is read, not tracked.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cards]);
 
   // Keep at least two screens of cards queued: append a freshly ranked round when it runs low.
   useEffect(() => {

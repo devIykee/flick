@@ -37,6 +37,8 @@ const MAX_PREDICTIONS = 40;
 const MAX_SPORTS = 12;
 /** Mirrored real-world markets per feed. */
 const MAX_MIRRORS = 40;
+/** Mirrored cards per source and category, so one busy topic never floods the feed. */
+const MIRRORS_PER_CATEGORY = 5;
 /** The production keeper (public key), whose sports and world markets the feed lists. */
 const DEFAULT_KEEPER_ADDRESS = "5MBpd9sxTziAYRGJPEkoK82jAQnZNDyF9zaFzLxi7hvp";
 /** History for every listed asset: perps and prediction underlyings share one Hermes call per hour. */
@@ -268,12 +270,27 @@ async function predictions(
   });
   const [sportsCards, worldCards] = await Promise.all([
     Promise.all(sports.map((c) => sportsCard(c).catch(() => null))),
-    Promise.all(mirrorCandidatesSeen.slice(0, MAX_MIRRORS).map((c) => mirrorCard(c).catch(() => null))),
+    Promise.all(pickMirrors(mirrorCandidatesSeen).map((c) => mirrorCard(c).catch(() => null))),
   ]);
   return {
     cards: [...cards, ...[...sportsCards, ...worldCards].filter((c): c is PredictionCard => c !== null)],
     allFlickMarkets,
   };
+}
+
+/** Up to MIRRORS_PER_CATEGORY per source and category, soonest to close first, MAX_MIRRORS in all. */
+function pickMirrors<T extends { name: string; expiryTs: number; from: { source: string } }>(seen: readonly T[]): T[] {
+  const perCategory = new Map<string, number>();
+  const out: T[] = [];
+  for (const c of [...seen].sort((a, b) => a.expiryTs - b.expiryTs)) {
+    const key = `${c.from.source}:${splitMirrorName(c.name).category}`;
+    const n = perCategory.get(key) ?? 0;
+    if (n >= MIRRORS_PER_CATEGORY) continue;
+    perCategory.set(key, n + 1);
+    out.push(c);
+    if (out.length >= MAX_MIRRORS) break;
+  }
+  return out;
 }
 
 /** A mirrored real-world question as a card: the source's wording, image and live odds. */
@@ -385,10 +402,50 @@ async function sportsCard(c: {
  * that asset, then markets on every other listed Pyth asset (`lib/assets.ts`), soonest first.
  * Live perp prices are not included; the client reads them from Pyth on-chain every second.
  */
+/**
+ * The feed is the same for every visitor (positions are read separately, client-side), and
+ * building it takes several seconds of chain and partner reads. So one build is shared: kept in
+ * memory for FEED_TTL_MS, with concurrent requests waiting on the same build, and served with
+ * `s-maxage` so Vercel's edge answers most requests without running the function at all.
+ */
+const FEED_TTL_MS = 20_000;
+let feedCache: { at: number; body: Promise<FeedResponse> } | null = null;
+let rebuilding = false;
+
+/** Starts a build; a failed one falls back to `previous` (or is dropped) so no request waits on an error. */
+function startBuild(previous: typeof feedCache): { at: number; body: Promise<FeedResponse> } {
+  const entry = { at: Date.now(), body: buildFeed() };
+  entry.body.catch(() => {
+    if (feedCache === entry) feedCache = previous;
+  });
+  return entry;
+}
+
 export async function GET(): Promise<Response> {
   // Keep markets flowing while the app is in use: at most one keeper round per instance every
   // few minutes, run after this response is sent, so it never slows the feed.
   after(ambientKeeperRound);
+  if (!feedCache) {
+    feedCache = startBuild(null);
+  } else if (Date.now() - feedCache.at > FEED_TTL_MS && !rebuilding) {
+    // Stale-while-revalidate: answer with the last feed now; the fresh one replaces it when built.
+    rebuilding = true;
+    const next = startBuild(feedCache);
+    void next.body
+      .then(() => {
+        feedCache = next;
+      })
+      .catch(() => undefined) // a failed rebuild keeps serving the last feed
+      .finally(() => {
+        rebuilding = false;
+      });
+  }
+  return Response.json(await feedCache.body, {
+    headers: { "Cache-Control": "public, s-maxage=20, stale-while-revalidate=60" },
+  });
+}
+
+async function buildFeed(): Promise<FeedResponse> {
   const now = Math.floor(Date.now() / 1000);
   const perpsRead = perpCards(now);
   const [perps, prediction] = await Promise.all([
@@ -407,6 +464,5 @@ export async function GET(): Promise<Response> {
     ...perps.cards.flatMap((perp) => [perp, ...prediction.cards.filter(({ symbol }) => symbol === perp.symbol)]),
     ...prediction.cards.filter(({ symbol }) => symbol === null || !perpSymbols.has(symbol)),
   ];
-  const body: FeedResponse = { cards, predictionMarkets: prediction.allFlickMarkets, updatedAt: Date.now() };
-  return Response.json(body, { headers: { "Cache-Control": "no-store" } });
+  return { cards, predictionMarkets: prediction.allFlickMarkets, updatedAt: Date.now() };
 }

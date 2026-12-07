@@ -351,6 +351,8 @@ export async function resolveSportsMarkets(keeper: Keypair): Promise<{ market: s
 const MIRROR_LIQUIDITY_USD = 100;
 /** Mirrored markets created per keeper round at most, so the feed fills in minutes, not hours. */
 const MIRRORS_PER_ROUND = 4;
+/** No new mirror in a source's category once this many of its candidates are already live. */
+const MAX_LIVE_PER_CATEGORY = 4;
 /** Stop creating mirrors once a round has spent this long, leaving time for the other jobs. */
 const MIRROR_BUDGET_MS = 22_000;
 
@@ -376,9 +378,14 @@ export async function ensureMirrorMarkets(keeper: Keypair): Promise<{ created: s
   const infos = await connection.getMultipleAccountsInfo(candidates.map((c) => mirrorMarketPda(mirrorMarketId(c))));
   // Prefer categories with no live mirror yet, so the feed gets breadth before depth; candidates
   // arrive World first, then Polymarket, then Panta.
-  const live = new Set(candidates.filter((_, i) => infos[i]).map((c) => `${c.source}:${c.category}`));
-  const missing = candidates.filter((_, i) => !infos[i]);
-  const queue = [...missing.filter((c) => !live.has(`${c.source}:${c.category}`)), ...missing.filter((c) => live.has(`${c.source}:${c.category}`))];
+  // Live mirrors per source and category: a full category gets no more, which bounds how many
+  // markets the keeper creates (rent, liquidity) and how much the feed has to read.
+  const liveCount = new Map<string, number>();
+  candidates.forEach((c, i) => {
+    if (infos[i]) liveCount.set(`${c.source}:${c.category}`, (liveCount.get(`${c.source}:${c.category}`) ?? 0) + 1);
+  });
+  const missing = candidates.filter((c, i) => !infos[i] && (liveCount.get(`${c.source}:${c.category}`) ?? 0) < MAX_LIVE_PER_CATEGORY);
+  const queue = [...missing.filter((c) => !liveCount.has(`${c.source}:${c.category}`)), ...missing.filter((c) => liveCount.has(`${c.source}:${c.category}`))];
   if (queue.length === 0) return { created: null, reason: "stocked" };
 
   const pm = await createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM, DEVNET_USDC_MINT);
