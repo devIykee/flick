@@ -6,10 +6,14 @@ import {
   buildDecreasePositionIx,
   buildExecuteTriggerIx,
   buildSetTriggersIx,
+  createReadOnlyPmAmmClient,
+  DEVNET_USDC_MINT,
   getMarketPda,
+  PM_AMM_PROGRAM_ID,
   PYTH_PRICE_ACCOUNTS,
   USDC_PRECISION,
 } from "@flick/sdk";
+import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { ComputeBudgetProgram, PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import { useCallback, useMemo } from "react";
 
@@ -27,12 +31,14 @@ import {
   executePredictionSwipe,
   type OpenPositionItem,
 } from "@/lib/flick";
-import { quoteMinOutputMicro } from "@/lib/prediction-quote";
+import { quoteMinOutputMicro, quoteSellMinOutputMicro } from "@/lib/prediction-quote";
 import { sendAndConfirm } from "@/lib/send-tx";
 import { buildTakeIx, crowdContrastLabel, sanitizeTakeText } from "@/lib/social";
 import { tradeCopy } from "@/lib/trade-copy";
 
 const CONFIRMED_MS = 3000;
+/** pm-AMM's swap solves the curve with fixed-point Newton steps; buys use the same budget. */
+const SELL_COMPUTE_UNITS = 1_000_000;
 
 /** Perp rows carry their market symbol as the title. */
 function isPerpSymbol(s: string): s is keyof typeof PYTH_PRICE_ACCOUNTS {
@@ -252,6 +258,46 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
     [run, wallet]
   );
 
+  /**
+   * Positions sheet "sell" on an open prediction: swaps every YES (or NO) share back to USDC
+   * through pm-AMM (`yesToUsdc` / `noToUsdc`), guarded by a minimum output quoted on the accrued
+   * curve less the user's slippage. Before resolution this is how a prediction is closed.
+   */
+  const sell = useCallback(
+    (p: OpenPositionItem) => {
+      if (!p.pmAmmMarketPda || (p.side !== "yes" && p.side !== "no") || !wallet.publicKey) return;
+      const marketPda = new PublicKey(p.pmAmmMarketPda);
+      const side = p.side;
+      const sharesMicro = Math.floor(p.sizeUsd * USDC_PRECISION);
+      const label = `${p.sizeUsd.toFixed(2)} ${side}`;
+      void run({
+        pending: `selling ${label}`,
+        done: `sold ${label}`,
+        failed: "sell failed. tap to retry.",
+        exec: async () => {
+          const signer = wallet.publicKey!;
+          const minOutput = await quoteSellMinOutputMicro(wallet.connection, marketPda, side, sharesMicro, slippageBps);
+          const pm = await createReadOnlyPmAmmClient(wallet.connection, PM_AMM_PROGRAM_ID, DEVNET_USDC_MINT);
+          const swap = await pm.ix.swap({
+            signer,
+            market: marketPda,
+            direction: side === "yes" ? "yesToUsdc" : "noToUsdc",
+            amountIn: sharesMicro,
+            minOutput,
+          });
+          return wallet.signAndSend(
+            new Transaction().add(
+              ComputeBudgetProgram.setComputeUnitLimit({ units: SELL_COMPUTE_UNITS }),
+              createAssociatedTokenAccountIdempotentInstruction(signer, getAssociatedTokenAddressSync(DEVNET_USDC_MINT, signer), signer, DEVNET_USDC_MINT),
+              swap
+            )
+          );
+        },
+      });
+    },
+    [run, wallet, slippageBps]
+  );
+
   const send = useCallback(
     (ix: TransactionInstruction) => {
       if (!wallet.publicKey) throw new Error("wallet not ready");
@@ -330,5 +376,5 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
     [run, send, wallet.publicKey]
   );
 
-  return { trade, close, claim, decrease, setTriggers, executeTrigger };
+  return { trade, close, claim, sell, decrease, setTriggers, executeTrigger };
 }
