@@ -414,9 +414,11 @@ function worldMid(m: WorldMarket): number {
 
 /** "Lakers vs Celtics: Lakers" for an outcome inside a multi-outcome event; the market title otherwise. */
 function worldQuestion(e: WorldEvent, m: WorldMarket, single: boolean): string {
-  if (single) return m.title || e.title;
-  const side = m.yesSubTitle || m.title || "";
-  return side && !e.title.includes(side) ? `${e.title}: ${side}` : m.title || e.title;
+  const side = (m.yesSubTitle ?? "").trim();
+  // A plain "Yes" label says nothing: use the market's own title, else the event's.
+  const generic = side === "" || /^(yes|no)$/i.test(side);
+  if (single || generic) return m.title && m.title !== e.title ? m.title : e.title;
+  return e.title.includes(side) ? m.title || e.title : `${e.title}: ${side}`;
 }
 
 function fromWorld(e: WorldEvent, m: WorldMarket, single: boolean): ExternalMarket {
