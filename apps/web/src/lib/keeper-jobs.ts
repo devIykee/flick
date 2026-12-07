@@ -24,7 +24,7 @@ import { ASSET_SYMBOLS, type AssetSymbol } from "./assets";
 import { keypairWallet } from "./keeper";
 import { addLiquidity, createMarket, mintUsdc, proposeTerms } from "./market-admin";
 import { pushPrices } from "./price-push";
-import { lookupEvent, SPORTS_MARKET_ID_BASE, sportsQuestion, upcomingFixtures } from "./sports";
+import { lookupEvent, SPORTS_MARKET_ID_BASE, sportsEventId, sportsQuestion, upcomingFixtures } from "./sports";
 import { PERP_MARKETS } from "./markets";
 import { fetchResolverTerms, RESOLVER_PROGRAM, type ResolverTerms } from "./resolver";
 import { hermesConfig } from "./server-env";
@@ -315,11 +315,11 @@ export async function resolveSportsMarkets(keeper: Keypair): Promise<{ market: s
       m.account.authority.equals(keeper.publicKey) &&
       !m.account.resolved &&
       Number(m.account.endTs.toString()) <= now &&
-      BigInt(m.account.marketId.toString()) > BigInt(SPORTS_MARKET_ID_BASE)
+      sportsEventId(BigInt(m.account.marketId.toString())) !== null
   );
   const out: { market: string; outcome: string }[] = [];
   for (const m of mine) {
-    const idEvent = (BigInt(m.account.marketId.toString()) - BigInt(SPORTS_MARKET_ID_BASE)).toString();
+    const idEvent = sportsEventId(BigInt(m.account.marketId.toString()))!;
     const ev = await lookupEvent(idEvent);
     if (!ev?.finished || ev.homeScore === null || ev.awayScore === null) {
       out.push({ market: m.publicKey.toBase58(), outcome: `waiting for a final score (${ev?.status ?? "unknown"})` });

@@ -28,14 +28,20 @@ For pixel/motion/iOS rules, follow [`docs/ui.md`](ui.md) verbatim.
 
 ## 2. Frontend Wiring Contract (`apps/web`)
 
-### Routes (no other pages)
-- `/` — Renders the 4 states from `docs/ui.md`: Onboarding (first visit), Feed, Size Sheet (bottom sheet), Positions Sheet (bottom sheet).
-- `/api/feed` (`GET`) — Returns `{ cards: FeedCard[], predictionMarkets: string[], updatedAt: number }` (`apps/web/src/lib/feed-types.ts`): perp cards with 24h sparkline and 24h base from Pyth history, and live `$PREDICT` pm-AMM markets with reserve-derived `probYes`. Live prices and the `isPaused` gate are not in the feed: the client reads Pyth on-chain every second with `fetchPythPricesOnChain` so the gate runs on its own clock. `predictionMarkets` lists every Flick pm-AMM market (any state) so the client reads prediction holdings without scanning the shared pm-AMM program.
-- `/api/faucet` (`POST`, body `{ wallet: string }`) — Requests devnet SOL airdrop (and mock USDC once faucet keypair is set).
-- `/api/keeper` (`GET`, `Authorization: Bearer $CRON_SECRET`) — Executes every TP/SL order whose price the on-chain Pyth index has crossed, signed by `KEEPER_SECRET_KEY`; returns `{ scanned, executed: [{ position, outcome }] }`. Call every minute from any scheduler.
+### Routes
+
+- `/` — the app: onboarding (first visit), feed, size sheet, positions sheet (with the wallet and settings views inside it). See `docs/ui.md`, including its Additions section.
+- `/admin` — operator panel (not linked from the app, `noindex`), locked by `ADMIN_SECRET`.
+- `/api/feed` (`GET`) — `{ cards: FeedCard[], predictionMarkets: string[], updatedAt }` (`apps/web/src/lib/feed-types.ts`). Perp cards carry 24h history and on-chain `stats` (fees, OI, cap, funding, pool); prediction cards carry `probYes`, strike, liquidity and holders, and sports cards an `event` (fixture, badges, highlights, TV, World odds). Live perp prices are not in the feed: the client reads Pyth on-chain every second. `predictionMarkets` lists every Flick pm-AMM market so the client reads holdings without scanning the shared program. The client refreshes it every minute.
+- `/api/spot` (`GET`) — latest Hermes price for the seven listed assets (2 s cache).
+- `/api/phoenix` (`GET`) — Phoenix mainnet mark price for SOL / BTC / ETH (3 s cache).
+- `/api/push-prices` (`POST`, no auth) — refreshes the on-chain Pyth accounts when stale; no-op when fresh, rate-limited otherwise.
+- `/api/faucet` (`POST`, body `{ wallet }`) — 0.05 devnet SOL + $500 mock USDC for a new wallet.
+- `/api/keeper` (`GET`, `Authorization: Bearer $CRON_SECRET`) — executes crossed TP/SL orders (refreshing stale Pyth first), resolves expired Pyth markets (max 5 per run) and finished sports markets, then creates at most one rolling or sports market. Called every 5 minutes by `.github/workflows/keeper.yml`.
+- `/api/admin/status` (`GET`), `/api/admin/action` (`POST`) — `Authorization: Bearer $ADMIN_SECRET`; see `docs/architecture.md`.
 
 ### Trade Execution Helpers (`apps/web/src/lib/flick.ts` + `useFlickWallet()`)
-- No `"connect wallet"` modal. `WalletProvider` automatically generates & persists an Ed25519 Solana devnet `Keypair` in `localStorage` (`flick_devnet_wallet_v1`) and exposes `useFlickWallet()` (`{ publicKey, solBalance, usdcBalance, isFunding, fundWallet, signAndSend, refreshBalances }`).
+- No `"connect wallet"` modal. `WalletProvider` automatically generates & persists an Ed25519 Solana devnet `Keypair` in `localStorage` (`flick_devnet_wallet_v1`) and exposes `useFlickWallet()` (`{ publicKey, solBalance, usdcBalance, balancesLoaded, isFunding, fundWallet, signAndSend, refreshBalances }`). A passkey can replace it with a wallet derived from the passkey (`lib/passkey.ts`).
 - `executePerpSwipe({ wallet, marketId, isLong, collateralUsd, leverage, pythPriceAccount }) => Promise<string>`
   Silently signs & confirms `flick_perps::open_position` (zero popups). Returns devnet tx signature.
 - `closePerpPosition({ wallet, marketId, pythPriceAccount }) => Promise<string>`
@@ -50,15 +56,15 @@ For pixel/motion/iOS rules, follow [`docs/ui.md`](ui.md) verbatim.
 
 Every action shows pending / confirmed (explorer link, 3s) / failed (tap to retry) toasts; a funds error shows the out-of-funds toast instead.
 
-- `trade(card, "left" | "right", sizeUsd, leverage)` — perp via `executePerpSwipe`; prediction via `quoteMinOutputMicro` (accrued-curve quote, 1% slippage) then `executePredictionSwipe`.
+- `trade(card, "left" | "right", sizeUsd, leverage)` — perp via `executePerpSwipe`; prediction via `quoteMinOutputMicro` (accrued-curve quote less the user's slippage setting, default 1%) then `executePredictionSwipe`. Every transaction gets the user's priority fee (settings → transaction speed).
 - `close(position)` / `claim(position)` — via `closePerpPosition` / `claimPredictionWinnings`.
 - `decrease(position, pct)` — `buildDecreasePositionIx` (upgraded program).
 - `setTriggers(position, takeProfitUsd, stopLossUsd)` — `buildSetTriggersIx`, or `buildCancelTriggersIx` when both are 0 (upgraded program).
 - `executeTrigger(marketId, symbol, kind)` — `buildExecuteTriggerIx` with the wallet as keeper; the feed calls it when the live index crosses the wallet's own order.
 
 ### Math Helpers (`@flick/sdk`)
-- `computeLiquidationPriceUsd(entryPriceUsd, leverage, isLong)` — Size Sheet liquidation line for perp cards.
-- `estimatePredictionMaxPayoutUsd(stakeUsd, side, probYes)` — Size Sheet max payout line for prediction cards (net of 2% pm-AMM fee).
+- `computeLiquidationPriceUsd(entryPriceUsd, leverage, isLong, maintenanceMarginBps)` — liquidation prices in the size sheet and positions rows.
+- `estimatePredictionMaxPayoutUsd(stakeUsd, side, probYes)` — payout estimate net of the 2% pm-AMM fee (the size sheet now computes shares directly in `lib/trade-details.ts`).
 - `computeUnrealizedPnl1e6(sizeNotional1e6, entryPrice1e6, currentPrice1e6, isLong)` — Positions Sheet live PnL.
 - `SIZE_CHIPS_USD = [5, 10, 25, 50]`, `LEVERAGE_CHIPS = [2, 5, 10]`.
 
@@ -78,15 +84,16 @@ Every action shows pending / confirmed (explorer link, 3s) / failed (tap to retr
      - On confirm → green toast + `"view tx"` link (`devnetExplorerTxUrl(sig)`), auto-dismiss after 3s, increment positions badge.
      - On error → red toast `"trade failed. tap to retry."`.
 3. **Swipe up:** Skip card, no tx, advance to next preloaded card.
-4. **Long press (400ms) or tap `$10 · 5x` pill:** Open Size Sheet (40% height, feed scales to `0.94` + `24px` top radius + 40% dim).
+4. **Long press (400ms) or tap `$10 · 5x` pill:** Open Size Sheet (72% height with the trade's full details; feed scales to `0.94` + `24px` top radius + 40% dim).
 5. **Top bar positions icon:** Open Positions Sheet (70% height) listing open `flick_perps` positions (`"close"`) and `$PREDICT` pm-AMM outcome holdings (`"pending"` / `"claim"`).
 
 ---
 
 ## 4. Non-Negotiable Acceptance Checklist
 
-- [ ] `cargo test --manifest-path programs/Cargo.toml` passes (15/15)
-- [ ] `pnpm --filter @flick/sdk test` passes (5/5)
+- [ ] `cargo test --manifest-path programs/Cargo.toml` passes (26 tests)
+- [ ] `pnpm --filter @flick/sdk test` passes (5 tests)
+- [ ] `pnpm --filter @flick/program-tests test` passes (10 LiteSVM tests on the built `.so`)
 - [ ] `pnpm --filter @flick/web typecheck && pnpm --filter @flick/web build` passes with 0 errors
 - [ ] Perp E2E: tap `get devnet funds` (auto-wallet) → swipe SOL → real devnet tx → appears in Positions Sheet → tap `close` → settled
 - [ ] Prediction E2E: swipe prediction card → real `$PREDICT` pm-AMM devnet tx → resolve → claim

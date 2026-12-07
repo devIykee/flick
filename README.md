@@ -1,54 +1,113 @@
 # flick
 
-Swipe to trade perpetuals and prediction markets on Solana. One card, one call, one flick.
+Swipe to trade perpetuals and prediction markets on Solana. One card, one decision, one flick.
 
-Built for the Solana Foundation **Perps & Prediction Markets** Hackathon (Dec 2026), integrating live `$PREDICT` pm-AMM prediction pools with trustless Pyth oracle resolution and a custom shared-pool perps engine.
+Swipe right to go long or bet yes, left to go short or bet no, up to skip. Every swipe is a real Solana devnet transaction, signed silently by an embedded wallet that a passkey can restore on any device.
 
-## Live Devnet Deployments
+- **Live app:** https://flick-lovat.vercel.app (Solana devnet, test funds only)
+- **Built for:** Solana Foundation **Perps and Prediction Markets** hackathon, Dec 2026. Partners and how each is used: [docs/partners.md](docs/partners.md)
 
-- **`flick_perps`:** `Dx3TxSdKjXDdBHoizKcLd68WipozJJjZmG6rzmVHe4Rn`
-- **`flick_resolver` (Trustless Pyth CPI Adapter):** `8Vy8RbpiB43MSSsg38ekXz9FH7GnaBjv5TVoMiH9UzDj`
-- **`$PREDICT` pm-AMM:** `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`
-- **Unified Devnet Mock USDC Mint:** `8Z4XUCWgWRiqVwSERyTa6fjoWo3bTvb7nwm2oDZcNiBj`
+## Why it exists
 
-> **Devnet is current:** every program change in `main`, including audit #8's `close_trailing_trigger`, is deployed (`34osju…MAHQR7`; the live `flick_perps` binary matches the build byte for byte). See [docs/upgrade.md](docs/upgrade.md) and [docs/security.md](docs/security.md).
+Trading apps make people learn order books, leverage menus and wallet pop-ups before their first trade. flick puts one market on one card with the numbers that matter, and makes the trade a gesture. Under the card are real on-chain markets: a shared-pool perps engine and the `$PREDICT` pm-AMM. Price markets settle from Pyth with no admin key.
 
-## Quickstart (Under 5 Commands)
+## What you can do
+
+- **Perps on SOL, BTC, ETH** (`flick_perps`): 2–10x, live on-chain Pyth price, liquidation and fees shown before you trade, partial close, take-profit and stop-loss. Long and short are netted per market.
+- **Prediction markets** (`$PREDICT` pm-AMM):
+  - Crypto price questions on seven Pyth assets ("will SOL be above $62 by monday 6pm UTC?"). Strikes sit at spot, opening odds come from realized volatility, and settlement is trustless from Pyth at the expiry second.
+  - Football and NBA matches ("will Arsenal beat Real Madrid?") with team badges, the latest official highlights playing behind the card, and where to watch. flick's keeper settles these from the final score; the card says so.
+- **A feed that does not loop:** cards are ranked each round by what you have not seen, what moved since you looked, what closes soon and what you hold, with variety between assets. New markets appear on their own: the keeper creates rolling price markets and fixture markets.
+- **Wallet without a wallet app:** an embedded devnet wallet, one-tap faucet, passkey sign-in that restores the same wallet on any device (WebAuthn PRF), key export to Solflare, and recent activity with explorer links.
+- **Settings:** default size and leverage, transaction speed (priority fee), prediction slippage, haptics, five themes, tutorial replay, and network / oracle status.
+- **Operators:** `/admin` shows keeper, oracle, pool, insurance and every market, and creates, funds and resolves markets.
+
+## How it works
+
+```
+apps/web (Next.js PWA) ──signs──▶ Solana devnet
+   │                               ├─ flick_perps      shared-pool perps (Pyth ≤30 s, conf-band fills, vol-scaled OI caps, insurance)
+   │                               ├─ $PREDICT pm-AMM  prediction pools (dynamic pm-AMM)
+   │                               └─ flick_resolver   creates Pyth-settled pm-AMM markets, resolves at the expiry second
+   ├─ /api/feed       inventory: perps + markets + stats (on-chain), history (Pyth Hermes), fixtures (TheSportsDB)
+   ├─ /api/push-prices keeps on-chain Pyth fresh while the app is open
+   ├─ /api/keeper     every 5 min (GitHub Actions): TP/SL, resolutions, sports results, new markets
+   ├─ /api/spot, /api/phoenix   live Pyth prices for 7 assets, Phoenix mainnet marks
+   └─ /admin + /api/admin/*     operator panel
+```
+
+Details: [docs/architecture.md](docs/architecture.md).
+
+## Devnet deployments
+
+| Program / account | Address |
+| --- | --- |
+| `flick_perps` | `Dx3TxSdKjXDdBHoizKcLd68WipozJJjZmG6rzmVHe4Rn` |
+| `flick_resolver` | `8Vy8RbpiB43MSSsg38ekXz9FH7GnaBjv5TVoMiH9UzDj` |
+| `$PREDICT` pm-AMM | `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y` |
+| Mock USDC mint | `8Z4XUCWgWRiqVwSERyTa6fjoWo3bTvb7nwm2oDZcNiBj` |
+
+Every program change in `main` is deployed. The last upgrade (audit #8, [`34osju…MAHQR7`](https://explorer.solana.com/tx/34osjuqDz7QAsWYThtBE3djSHNnWbreoGMwoyFAXQpKBpmry8hhdtCD834MjAVm5ZuFPW6dUhJ1UTbgeNJMAHQR7?cluster=devnet)) was checked on 2026-12-07: the live `flick_perps` program data matches the build byte for byte. On-chain proofs of every flow: [docs/hackathon.md](docs/hackathon.md).
+
+## Run it
 
 ```bash
 git clone https://github.com/devIykee/flick.git && cd flick
-pnpm install && cp .env.example apps/web/.env.local
-pnpm --filter @flick/sdk test && cargo test --manifest-path programs/Cargo.toml
-pnpm dev
+pnpm install && cp .env.example apps/web/.env.local   # fill in the keys below
+pnpm dev                                               # http://localhost:3000
 ```
 
-## Tech Stack
+Without any keys the app runs and shows live on-chain prices; funding new wallets needs `FAUCET_AUTHORITY_SECRET_KEY` (devnet airdrops are closed). The keys add the rest:
 
-- **On-chain:** Solana Anchor (`Rust`), checked fixed-point math (`u128`/`i128` + `I80F48`), Pyth Push Oracle canonical shard-0 PDAs, `$PREDICT` pm-AMM (`@pm-amm/sdk@0.2.0`)
-- **SDK:** TypeScript (`@flick/sdk`), browser-safe instruction builders, on-chain Pyth readers
-- **Web PWA:** Next.js 16, TypeScript, Tailwind CSS v4, Framer Motion, `@number-flow/react`, Lucide, auto-generated embedded devnet wallet (`useFlickWallet`)
-- **Infra:** Helius Devnet RPC, Vercel
+| Variable | Needed for |
+| --- | --- |
+| `NEXT_PUBLIC_SOLANA_RPC_URL` | a non-rate-limited devnet RPC (Helius is free for hackathon builders) |
+| `PYTH_API_KEY` | sparklines, 24h change, live prices for all assets, price pushes, resolution |
+| `KEEPER_SECRET_KEY` | the keeper wallet: price pushes, TP/SL, resolutions, new markets |
+| `CRON_SECRET` | `/api/keeper` (also a GitHub Actions secret for the 5-minute schedule) |
+| `ADMIN_SECRET` | `/admin` (falls back to `CRON_SECRET`) |
+| `FAUCET_AUTHORITY_SECRET_KEY` | the faucet, and minting test USDC to the keeper |
+| `WORLD_API_KEY`, `SPORTSDB_API_KEY` | World odds on sports cards; a full TheSportsDB key (defaults to the public test key) |
 
-## Repo Layout
+Full list with defaults: [`.env.example`](.env.example). Operations (keeper, markets, upgrades): [docs/upgrade.md](docs/upgrade.md).
 
-- `apps/web` — Mobile-first iOS PWA (`390x844`), swipe physics, sheets, onboarding, real devnet trading, partial close and TP/SL, `/api/feed`, `/api/faucet`, `/api/keeper`
-- `programs/flick_perps` — Shared-pool perpetual futures Anchor program (Ackerer funding, conf-band execution, LVR OI caps, permissionless liquidation)
-- `programs/flick_resolver` — Permissionless Pyth oracle CPI adapter for `$PREDICT` pm-AMM markets (0-byte PDA authority, zero human key)
-- `packages/sdk` — Shared `@flick/sdk` TypeScript client + live devnet E2E scripts
-- `packages/program-tests` — LiteSVM integration tests that run the built `.so` files (plus the binary currently deployed on devnet, for compatibility), and operator scripts: `init-risk-accounts.ts`, `resolve-at-expiry.ts`
-- `docs/` — Full technical, mathematical, security, UI (with 41 colour and greyscale screenshots), upgrade and demo documentation
+## Tests
+
+```bash
+pnpm typecheck && pnpm build                                   # SDK + web, zero errors
+cargo test --manifest-path programs/Cargo.toml                 # 26 Rust unit tests
+pnpm --filter @flick/sdk test                                  # 5 SDK tests
+(cd programs/flick_perps && cargo build-sbf) && pnpm --filter @flick/program-tests test   # 10 LiteSVM tests on the built .so
+```
+
+The web app is also checked with Playwright at 390x844: gestures, sheets, onboarding, failed-trade toasts, skip tint and the passkey flow (virtual authenticator). Screenshots with greyscale twins are in [docs/ui.md](docs/ui.md#screenshots).
+
+## Repo layout
+
+- `apps/web`: the PWA, API routes, keeper jobs and admin panel
+- `programs/flick_perps`, `programs/flick_resolver`: Anchor programs
+- `packages/sdk` (`@flick/sdk`): browser-safe client for both programs, pm-AMM and Pyth
+- `packages/program-tests`: LiteSVM integration tests and operator scripts (`create-markets.ts`, `init-risk-accounts.ts`, `resolve-at-expiry.ts`)
+- `.github/workflows/keeper.yml`: calls the keeper every 5 minutes
+
+## Honest status
+
+- Devnet only, test USDC. No external audit; eight internal audit passes, 22 findings fixed ([docs/security.md](docs/security.md)).
+- Sports markets are settled by flick's keeper from TheSportsDB, not by an oracle. Price markets are trustless.
+- World odds need a World API key (requested; not yet issued). Phoenix and World are shown as reference prices, not traded through.
+- Not yet tested on a physical iPhone.
 
 ## Documentation
 
 - [Architecture](docs/architecture.md)
-- [Build & Integration Spec](docs/build-spec.md)
-- [Design Notes & Math](docs/design-notes.md)
-- [Anchor Programs Reference](docs/programs.md)
-- [Program Upgrade Runbook](docs/upgrade.md)
-- [SDK Reference](docs/sdk.md)
-- [UI Specification & Screenshots](docs/ui.md)
-- [Security, Threat Model & 6-Pass Audit Log](docs/security.md)
-- [Hackathon Partners & Data Sources](docs/partners.md)
-- [Hackathon Disclosures & Live Devnet Proofs](docs/hackathon.md)
-- [Demo Reproduction Guide](docs/demo.md)
+- [Hackathon partners and data sources](docs/partners.md)
+- [Design notes and research](docs/design-notes.md)
+- [UI specification, additions and screenshots](docs/ui.md)
+- [Anchor programs reference](docs/programs.md)
+- [SDK reference](docs/sdk.md)
+- [Build and integration spec](docs/build-spec.md)
+- [Security, threat model and audit log](docs/security.md)
+- [Operations and upgrade runbook](docs/upgrade.md)
+- [Hackathon disclosures and live devnet proofs](docs/hackathon.md)
+- [Demo walkthrough](docs/demo.md)
 - [Changelog](CHANGELOG.md)

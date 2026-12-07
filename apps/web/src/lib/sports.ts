@@ -16,6 +16,17 @@ const BASE = `https://www.thesportsdb.com/api/v1/json/${KEY}`;
 
 /** Market ids for sports markets: `SPORTS_MARKET_ID_BASE + idEvent`, so creation is idempotent. */
 export const SPORTS_MARKET_ID_BASE = 7_000_000_000;
+/**
+ * Width of the sports id range. TheSportsDB event ids are far below 1e9; price markets use
+ * millisecond timestamps (~1.8e12) as ids, which this keeps out of the range.
+ */
+const SPORTS_MARKET_ID_SPAN = 1_000_000_000n;
+
+/** The TheSportsDB event id behind a pm-AMM market id, or null when the id is not a sports market. */
+export function sportsEventId(marketId: bigint): string | null {
+  const base = BigInt(SPORTS_MARKET_ID_BASE);
+  return marketId > base && marketId < base + SPORTS_MARKET_ID_SPAN ? (marketId - base).toString() : null;
+}
 
 /** Leagues whose next fixture we list: Premier League, LaLiga, Serie A, Bundesliga, Ligue 1, Champions League, Europa League, MLS, NBA. */
 const LEAGUES = [4328, 4335, 4332, 4331, 4334, 4480, 4481, 4346, 4387];

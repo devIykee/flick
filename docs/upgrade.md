@@ -70,6 +70,8 @@ Then add the same `CRON_SECRET` as a GitHub Actions repository secret. `.github/
 
 Open `/admin`, enter `ADMIN_SECRET` (kept in that tab's session storage only). It shows which secrets are set, the keeper wallet, oracle ages, the perp pool, insurance, open TP/SL orders and every resolver market, and lets you push prices, run the keeper, resolve, add liquidity, mint test USDC to the keeper, and create a market: pick the asset and a UTC expiry at least an hour out, preview the Pyth-derived question and opening odds, then create. Creating needs 0.06 SOL on the keeper (`create_pyth_market` moves 0.05 SOL; about 0.028 stays as rent). Verified on devnet 2026-12-07: `BytUJS…Vbdm` created ([`3WtKoA…viyE`](https://explorer.solana.com/tx/3WtKoAdcJqfyENRfi17TpdZ48FsiaiAoMfEQS7QEkDB1sBMv1g3e5uEvw1c8jy8wu2L5cjK1pZTDDkAB4rj5viyE?cluster=devnet)) and seeded from the panel's API.
 
+Sports markets created on devnet by the production keeper (`5MBpd9…7hvp`) on 2026-12-07: `DxFWrRYJ4vfAyX8JEf4tUAuCXjZBdL6r3tiDMz4Jv3L8` "will Venezia beat Sassuolo?" and `7meo2VqmKHemdRdnie8J7xLybhf5wevTVuRX755oJHHH` "will New Orleans Pelicans beat Golden State Warriors?". Creation then stopped at the keeper's SOL reserve (0.0555 < 0.08), as designed. Admin resolve verified the same day: test market `BytUJS…Vbdm` resolved from `/api/admin/action` ([`5cP8KE…3vKX`](https://explorer.solana.com/tx/5cP8KEqTesoqgWF584LmmBVY7KNiCDhwmFDq97ZtFaeBFAN5aJcUTvJ6Eb3LwkTEDxBx1iTpZzaNfpam7DnG3vKX?cluster=devnet)).
+
 ## 6. New markets (script)
 
 ```bash

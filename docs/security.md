@@ -3,7 +3,7 @@
 ## Audit Status
 
 - **External Audit:** None yet. Neither `flick_perps` nor `flick_resolver` has undergone a third-party audit; both are Solana devnet deployments using test collateral (`8Z4XUCWgWRiqVwSERyTa6fjoWo3bTvb7nwm2oDZcNiBj`).
-- **Internal Adversarial Audits:** 6 systematic internal security passes completed during the hackathon (20 findings identified, fixed, unit-tested, upgraded on devnet, and verified via fresh-wallet E2E tests — full log below).
+- **Internal Adversarial Audits:** 8 internal security passes completed during the hackathon (22 findings identified, fixed, tested and deployed on devnet — full log below), plus threat reviews of the program upgrade and of the web / operator surfaces added on 2026-12-07.
 - **Underlying `$PREDICT` pm-AMM (`GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`):** MIT-licensed open-source program validated by 216+ Rust/TS/Python reference tests (52/52 Rust math unit tests re-verified locally), no third-party external audit.
 
 ---
@@ -32,7 +32,7 @@ Both `flick_perps` and `flick_resolver` enforce **7 layered checks** on every or
 
 ---
 
-## Adversarial Audit Log (Passes #1–#6 — All Fixed & Verified Live)
+## Adversarial Audit Log (Passes #1–#8 — All Fixed & Verified Live)
 
 | # | Pass | Severity | Component | Vulnerability | Fix & Verification |
 | --- | :---: | :---: | --- | --- | --- |
@@ -84,6 +84,22 @@ Each item is a way the new instructions could be abused, and what stops it. Inte
 
 ---
 
+## Threat Review of the Web and Operator Surfaces (2026-12-07)
+
+| Surface | Attack considered | Defence |
+| --- | --- | --- |
+| `/api/admin/*` | Anyone creating markets, minting, or draining the keeper | `Authorization: Bearer $ADMIN_SECRET` (falls back to `CRON_SECRET`; unset secret = locked), compared with `timingSafeEqual`; per-call caps of $10k liquidity and $50k mint; the panel keeps the secret in session storage only |
+| `/api/keeper` | Spam `ResolverConfig`s or fixtures exhausting time or SOL | `CRON_SECRET`; at most 5 Pyth resolutions per run, only listed feeds; at most one market created per run; creation stops below 0.08 SOL |
+| `/api/push-prices` (no auth) | Draining the keeper by calling it repeatedly | No-op while every feed is under 15 s old; at most one push per 10 s per instance; concurrent callers share one push (audit #8) |
+| `/api/spot`, `/api/phoenix` (no auth) | Using flick as a free Hermes / Phoenix proxy | Fixed asset lists, no user input in the upstream URL, 2–3 s shared caches |
+| Sports markets | A dishonest or buggy keeper settling the wrong way | Disclosed on every card ("by flick's keeper from the final score"); the keeper only settles after TheSportsDB reports a final score; market ids are derived from the event id and only keeper-owned markets in that range are listed, so nobody else can pose as one. Requiring World's Chainlink result to agree is the planned mitigation |
+| Passkey wallet | Phishing the passkey or a different site deriving the same wallet | WebAuthn binds the credential to the site's domain (`rpId`), so another origin cannot get the PRF output; the PRF salt is fixed and the HKDF info is domain-specific |
+| Wallet sweep on "secure with passkey" | Funds sent to the wrong address | The destination is the key just derived in the same call; perp positions (owner-keyed PDAs) block the switch instead of being stranded |
+| Key export | Shoulder-surfing or accidental sharing | Behind an explicit reveal with a warning; copies to the clipboard, never rendered |
+| Highlight video | Tracking through the embed; hijacking gestures | `youtube-nocookie.com` player, muted, top card only, `pointer-events: none` |
+| Theme boot script | Script injection | Static string built at compile time from a constant map; reads only `localStorage.flick_settings_v1.theme` and checks it against that map |
+| Third-party data (TheSportsDB, World, Phoenix, Hermes) | A bad upstream value | Shown as reference only, except TheSportsDB scores for sports settlement (above); Pyth markets never depend on them |
+
 ## Remaining Known Limitations (Honest Disclosures)
 
 Items 1–4 and 6 below were fixed on 2026-12-06 and are **live on Solana devnet** (`flick_perps` `3YqjNx...AoE1D`, `Insurance`+`MarketRisk` `3peqYx...dLvZu`, `flick_resolver` `3bXkCL...B433T`). Each fix is covered by Rust unit tests and LiteSVM integration tests on the built `.so` (`packages/program-tests`).
@@ -94,6 +110,6 @@ Items 1–4 and 6 below were fixed on 2026-12-06 and are **live on Solana devnet
 3. **~~Jump / bad-debt risk~~ — mitigated.** An `Insurance` bucket funded by 20% of fees absorbs negative equity before LPs and tops up winners beyond LP liquidity, following the liquidate → insurance → socialize layering (Chitra 2025, "Autodeleveraging: Impossibilities and Optimization", arXiv:2512.01112).
    Remaining: once insurance is exhausted, LPs absorb the rest and winner payouts are capped as before. There is no auto-deleveraging of winners.
 4. **~~Resolution spot timestamp~~ — fixed.** `resolve_with_pyth` accepts only a receiver-verified update with `publish_time ∈ [expiry_ts, expiry_ts + 2s]`. On 20 random historical seconds Hermes returned an update published at exactly the requested second (lag 0 in all 20), so the window always has data and a resolver can choose only among the few updates in those 2 s.
-5. **Devnet embedded browser wallet:** `WalletProvider` auto-generates an Ed25519 keypair in `localStorage` (`flick_devnet_wallet_v1`) for zero-popup mobile devnet UX. Mainnet production would substitute passkey/MPC embedded wallets (e.g. Turnkey or Privy).
+5. **Embedded browser wallet:** `WalletProvider` keeps an Ed25519 keypair in `localStorage` (`flick_devnet_wallet_v1`) for zero-popup trading. Since 2026-12-07 a passkey can derive it (WebAuthn PRF → HKDF), which adds recovery and cross-device use, but the derived key is still cached in `localStorage`, so code running on the page could read it. Mainnet would keep the key in a non-extractable store or an MPC / TEE signer (e.g. Turnkey or Privy).
 6. **~~No partial closes or TP/SL~~ — built at the owner's request** (overriding the spec's hard cut). `decrease_position` closes 1–99.99%. `TriggerOrder` holds TP/SL; `execute_trigger` is permissionless with a 0.10 USDC keeper reward taken from the owner's payout, never from LPs. It executes at the live conf-band price, so a stop can fill past its level when the market gaps: a stop limits exposure, not the fill (Kaminski & Lo 2014, "When do stop-loss rules stop losses?", *Journal of Financial Markets* 18). Orders record the position's `opened_at` and are void after a flip or reopen.
    Remaining: execution needs a keeper. The app executes the user's own orders while open; `/api/keeper` executes everyone's when called by a scheduler.

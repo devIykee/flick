@@ -12,7 +12,7 @@ import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 
 import { ASSET_SYMBOLS, ASSETS, type AssetSymbol } from "@/lib/assets";
 import { keeperKeypair } from "@/lib/keeper";
-import { eventMedia, lookupEvent, SPORTS_MARKET_ID_BASE } from "@/lib/sports";
+import { eventMedia, lookupEvent, sportsEventId } from "@/lib/sports";
 import { worldHomeWinOdds } from "@/lib/world";
 import type { EventInfo, FeedCard, FeedResponse, PerpCard, PredictionCard } from "@/lib/feed-types";
 import { PERP_MARKETS } from "@/lib/markets";
@@ -156,13 +156,11 @@ async function predictions(
     if (BigInt(a.lZero.toString()) === 0n) continue;
     const name = Buffer.from(a.name).toString("utf8").replace(/\0+$/, "").trim();
     // Sports markets: our keeper's, with an id derived from a TheSportsDB event (lib/sports.ts).
-    const marketId = BigInt(a.marketId.toString());
-    if (marketId > BigInt(SPORTS_MARKET_ID_BASE)) {
+    const idEvent = sportsEventId(BigInt(a.marketId.toString()));
+    if (idEvent !== null) {
       if (keeper && a.authority.equals(keeper)) {
         const probYes = probYesFromReserves(a, now);
-        if (Number.isFinite(probYes)) {
-          sportsCandidates.push({ m, name, expiryTs, probYes, idEvent: (marketId - BigInt(SPORTS_MARKET_ID_BASE)).toString() });
-        }
+        if (Number.isFinite(probYes)) sportsCandidates.push({ m, name, expiryTs, probYes, idEvent });
       }
       continue;
     }
