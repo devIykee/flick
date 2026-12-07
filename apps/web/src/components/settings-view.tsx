@@ -32,8 +32,8 @@ function Chip({ selected, onPress, children }: { selected: boolean; onPress: () 
     <Pressable
       aria-pressed={selected}
       onClick={onPress}
-      className={`h-4 flex-1 rounded-full text-label font-medium uppercase ${
-        selected ? "bg-text text-bg" : "border border-border text-text"
+      className={`h-[36px] flex-1 rounded-full text-[12px] font-semibold uppercase ${
+        selected ? "bg-text text-bg" : "bg-fill text-text"
       }`}
     >
       {children}
@@ -351,20 +351,20 @@ export function SettingsView({
   return (
     <div className="flex flex-col gap-2 pb-2">
       {GROUPS.map((group, g) => (
-        <ul key={g} className="divide-y divide-border overflow-hidden rounded-card border border-border">
+        <ul key={g} className="inset-group divide-y divide-border overflow-hidden">
           {group.map((id) => {
             const { label, Icon } = PAGES.find((x) => x.id === id)!;
             return (
               <li key={id}>
-                <Pressable className="flex w-full items-center gap-1.5 px-1.5 py-1.5 text-left" onClick={() => onPage(id)}>
-                  <span className="flex size-4 shrink-0 items-center justify-center rounded-[8px] text-white" style={{ background: PAGE_TILE[id] }}>
-                    <Icon size={18} strokeWidth={2} />
+                <Pressable className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left" onClick={() => onPage(id)}>
+                  <span className="flex size-[32px] shrink-0 items-center justify-center rounded-[9px] text-white" style={{ background: PAGE_TILE[id] }}>
+                    <Icon size={17} strokeWidth={2} />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block text-body font-medium">{label}</span>
-                    <span className="block truncate text-body text-muted">{summary[id]}</span>
+                    <span className="block text-[15px] font-semibold capitalize text-text">{label}</span>
+                    <span className="block truncate text-[13px] text-muted">{summary[id]}</span>
                   </span>
-                  <ChevronRight {...ICON} className="shrink-0 text-muted" />
+                  <ChevronRight size={17} strokeWidth={2} className="shrink-0 text-muted/70" />
                 </Pressable>
               </li>
             );

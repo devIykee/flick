@@ -1,8 +1,8 @@
 "use client";
 
 import { LEVERAGE_CHIPS, SIZE_CHIPS_USD, type PythPriceSnapshot } from "@flick/sdk";
-import type { MotionValue } from "framer-motion";
-import { useEffect, useState } from "react";
+import { motion, type MotionValue } from "framer-motion";
+import { useEffect, useId, useState } from "react";
 
 import type { TradePrefs } from "@/hooks/use-trade-prefs";
 import type { FeedCard } from "@/lib/feed-types";
@@ -12,21 +12,54 @@ import { Details } from "./details";
 import { Pressable } from "./pressable";
 import { ScrollArea } from "./scroll-area";
 import { useSettings } from "./settings-provider";
-import { Sheet } from "./sheet";
+import { Sheet, SheetHeader } from "./sheet";
 
-const HEIGHT_FRACTION = 0.72;
+const HEIGHT_FRACTION = 0.78;
 
-function Chip({ selected, onPress, children }: { selected: boolean; onPress: () => void; children: string }) {
+function SegmentedPicker<T extends number>({
+  label,
+  options,
+  value,
+  onChange,
+  format,
+}: {
+  label: string;
+  options: readonly T[];
+  value: T;
+  onChange: (v: T) => void;
+  format: (v: T) => string;
+}) {
+  const id = useId();
   return (
-    <Pressable
-      aria-pressed={selected}
-      onClick={onPress}
-      className={`h-5 flex-1 rounded-full text-label font-medium uppercase ${
-        selected ? "bg-text text-bg" : "border border-border text-text"
-      }`}
-    >
-      {children}
-    </Pressable>
+    <div>
+      <p className="mb-0.75 px-0.5 text-[12px] font-semibold tracking-[0.03em] text-muted uppercase">{label}</p>
+      <div className="relative flex rounded-[14px] bg-fill p-[3px]">
+        {options.map((opt) => {
+          const active = value === opt;
+          return (
+            <button
+              key={opt}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onChange(opt)}
+              className={`relative z-10 flex h-[38px] flex-1 items-center justify-center rounded-[11px] text-[14px] font-semibold tabular-nums transition-colors ${
+                active ? "text-text" : "text-muted"
+              }`}
+            >
+              {active && (
+                <motion.span
+                  layoutId={`pick-${id}`}
+                  transition={{ type: "spring", visualDuration: 0.24, bounce: 0.08 }}
+                  className="absolute inset-0 -z-10 rounded-[11px] bg-surface-2"
+                  style={{ boxShadow: "inset 0 1px 0 var(--specular), 0 1px 4px rgb(0 0 0 / 0.25)" }}
+                />
+              )}
+              {format(opt)}
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -38,10 +71,11 @@ export interface MirrorContext {
 }
 
 /**
- * Size sheet (docs/ui.md c): size chips, leverage chips on perps, then every number behind the
- * trade at the chosen size (fill, liquidation, fees, funding, open interest; or shares, payout,
- * the exact resolution rule), then done. When opened via Mirror / Fade from a trader or take,
- * shows the leader's entry delta honestly and lets the follower execute at their own size/leverage.
+ * Apple-grade Size & Leverage sheet:
+ * - Standardized SheetHeader with circular close button
+ * - Sliding Apple Segmented Pickers for Size & Leverage
+ * - 2-up Key Impact callout tiles (Position Size + Liquidation / Shares + Payout)
+ * - Grouped inset detail card for fees, funding, OI cap, and settlement rule
  */
 export function SizeSheet({
   open,
@@ -57,7 +91,6 @@ export function SizeSheet({
   open: boolean;
   onClose: () => void;
   progress: MotionValue<number>;
-  /** The card the sheet was opened from; decides leverage and the info line. */
   card: FeedCard | null;
   price: PythPriceSnapshot | undefined;
   prefs: TradePrefs;
@@ -79,58 +112,98 @@ export function SizeSheet({
         ? predictionOrderDetails(card, draft.sizeUsd, slippageBps)
         : [];
 
+  // Pull the 2 highest-signal summary stats into top Apple-style callout tiles.
+  const highlightLabels = isPerp ? ["position size", "liquidation"] : ["shares", "payout if right"];
+  const highlights = highlightLabels
+    .map((key) => rows.find((r) => r.label.toLowerCase().includes(key)))
+    .filter((r): r is NonNullable<typeof r> => Boolean(r));
+  const remainingRows = rows.filter((r) => !highlights.includes(r));
+
   const mirrorUp = mirrorContext?.side === "right";
   const mirrorActionLabel = mirrorContext
     ? isPerp
-      ? `${mirrorUp ? "long" : "short"} ${card.symbol} · $${draft.sizeUsd} · ${draft.leverage}x`
-      : `buy ${mirrorUp ? "yes" : "no"} · $${draft.sizeUsd}`
+      ? `${mirrorUp ? "Long" : "Short"} ${card.symbol} · $${draft.sizeUsd} · ${draft.leverage}x`
+      : `Buy ${mirrorUp ? "Yes" : "No"} · $${draft.sizeUsd}`
     : null;
+
+  const title = mirrorContext
+    ? mirrorContext.mode === "mirror"
+      ? "Mirror Trade"
+      : "Fade Trade"
+    : isPerp
+      ? `${card.symbol} Trade Size`
+      : "Trade Size";
 
   return (
     <Sheet open={open} onClose={onClose} heightFraction={HEIGHT_FRACTION} progress={progress} label="size">
+      <SheetHeader
+        title={title}
+        subtitle={card ? (isPerp ? "Applied as your default swipe size" : card.question) : undefined}
+        onClose={onClose}
+      />
+
       <div className="flex min-h-0 flex-1 flex-col px-2 pb-2">
         {mirrorContext && (
-          <div className="mb-1.5 rounded-card border border-border bg-bg/60 px-1.5 py-1">
-            <p className="text-label font-semibold text-accent uppercase">
-              {`${mirrorContext.mode === "mirror" ? "mirroring" : "fading"} · your own size & leverage`}
+          <div className="inset-group mb-1.5 px-2 py-1.25">
+            <p className="text-[11px] font-semibold tracking-[0.04em] text-accent uppercase">
+              {`${mirrorContext.mode === "mirror" ? "Mirroring" : "Fading"} · Your own size & leverage`}
             </p>
-            <p className="mt-0.5 text-label text-muted">{mirrorContext.entryLabel}</p>
+            <p className="mt-0.5 text-[13px] text-muted">{mirrorContext.entryLabel}</p>
           </div>
         )}
-        <div className="flex gap-1">
-          {SIZE_CHIPS_USD.map((s) => (
-            <Chip key={s} selected={draft.sizeUsd === s} onPress={() => setDraft({ ...draft, sizeUsd: s })}>
-              {`$${s}`}
-            </Chip>
-          ))}
+
+        <div className="flex flex-col gap-1.5">
+          <SegmentedPicker
+            label="Collateral Size"
+            options={SIZE_CHIPS_USD}
+            value={draft.sizeUsd}
+            onChange={(sizeUsd) => setDraft({ ...draft, sizeUsd })}
+            format={(s) => `$${s}`}
+          />
+          {isPerp && (
+            <SegmentedPicker
+              label="Leverage"
+              options={LEVERAGE_CHIPS}
+              value={draft.leverage}
+              onChange={(leverage) => setDraft({ ...draft, leverage })}
+              format={(l) => `${l}x`}
+            />
+          )}
         </div>
-        {isPerp && (
-          <div className="mt-2 flex gap-1">
-            {LEVERAGE_CHIPS.map((l) => (
-              <Chip key={l} selected={draft.leverage === l} onPress={() => setDraft({ ...draft, leverage: l })}>
-                {`${l}x`}
-              </Chip>
-            ))}
-          </div>
-        )}
+
         <ScrollArea className="mt-2 flex-1">
-          <Details rows={rows} />
+          <div className="flex flex-col gap-1.5 pb-1">
+            {highlights.length > 0 && (
+              <div className="grid grid-cols-2 gap-1">
+                {highlights.map((h) => (
+                  <div key={h.label} className="inset-group px-1.75 py-1.25">
+                    <p className="text-[11px] font-semibold tracking-[0.03em] text-muted uppercase">{h.label}</p>
+                    <p className="mt-0.5 text-[14px] font-bold text-text tabular-nums">{h.value}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+            <Details rows={remainingRows} />
+          </div>
         </ScrollArea>
+
         {mirrorContext && onExecuteMirror ? (
           <Pressable
-            className={`mt-2 h-6 w-full shrink-0 rounded-full text-body font-semibold text-on-media ${
+            className={`mt-1.5 h-[50px] w-full shrink-0 rounded-full text-[15px] font-semibold text-white ${
               mirrorUp ? "bg-long" : "bg-short"
             }`}
+            style={{ boxShadow: "inset 0 1px 0 rgb(255 255 255 / 0.25)" }}
             onClick={() => onExecuteMirror(draft, mirrorContext.side)}
           >
             {mirrorActionLabel}
           </Pressable>
         ) : (
           <Pressable
-            className="mt-2 h-6 w-full shrink-0 rounded-full bg-accent text-body font-semibold text-on-accent"
+            className="mt-1.5 h-[50px] w-full shrink-0 rounded-full bg-accent text-[15px] font-semibold text-on-accent"
+            style={{ boxShadow: "inset 0 1px 0 rgb(255 255 255 / 0.25)" }}
             onClick={() => onDone(draft)}
           >
-            done
+            Save Defaults
           </Pressable>
         )}
       </div>

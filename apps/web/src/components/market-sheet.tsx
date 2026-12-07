@@ -3,7 +3,7 @@
 import { getMarketPda, type PythPriceSnapshot } from "@flick/sdk";
 import NumberFlow from "@number-flow/react";
 import type { MotionValue } from "framer-motion";
-import { CandlestickChart, ExternalLink, LineChart, Share } from "lucide-react";
+import { CandlestickChart, ExternalLink, LineChart, Share, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { TIMEFRAMES, type Candle, type Timeframe } from "@/app/api/candles/route";
@@ -175,9 +175,14 @@ export function MarketSheet({
               </p>
               <p className="text-body text-muted">{`${ASSETS[card.symbol].name} perp`}</p>
             </div>
-            <Pressable aria-label="share" className="flex size-5 items-center justify-center" onClick={() => void share()}>
-              <Share {...ICON} />
-            </Pressable>
+            <div className="flex shrink-0 items-center gap-1">
+              <Pressable aria-label="share" className="flex size-[34px] items-center justify-center rounded-full bg-fill text-text" onClick={() => void share()}>
+                <Share size={16} strokeWidth={2} />
+              </Pressable>
+              <Pressable aria-label="close" className="flex size-[34px] items-center justify-center rounded-full bg-fill text-muted" onClick={onClose}>
+                <X size={16} strokeWidth={2.2} />
+              </Pressable>
+            </div>
           </div>
 
           <ScrollArea className="relative flex-1">
@@ -356,15 +361,15 @@ export function MarketSheet({
                         href="https://phoenix.trade"
                         target="_blank"
                         rel="noreferrer"
-                        className="flex items-center justify-between rounded-card border border-border px-2 py-1.5 text-body"
+                        className="inset-group flex items-center justify-between px-2 py-1.5 text-[14px]"
                       >
                         <span>
-                          <span className="block text-label font-medium text-muted uppercase">phoenix · solana mainnet</span>
-                          <span className="tabular-nums">{`${card.symbol} ${formatUsd(phoenixMark)}`}</span>
+                          <span className="block text-[11px] font-semibold tracking-[0.04em] text-muted uppercase">Phoenix · Solana Mainnet</span>
+                          <span className="font-semibold text-text tabular-nums">{`${card.symbol} ${formatUsd(phoenixMark)}`}</span>
                         </span>
-                        <span className="flex items-center gap-0.5 font-medium">
-                          trade on phoenix
-                          <ExternalLink size={16} strokeWidth={1.5} />
+                        <span className="flex items-center gap-0.5 text-[13px] font-semibold text-accent">
+                          Trade
+                          <ExternalLink size={14} strokeWidth={2} />
                         </span>
                       </a>
                     )}
@@ -374,20 +379,22 @@ export function MarketSheet({
             </div>
           </ScrollArea>
 
-          <div className="pb-safe relative flex shrink-0 gap-1 border-t border-border px-2 pt-1.5 pb-1.5">
+          <div className="pb-safe relative flex shrink-0 gap-1.25 border-t border-border px-2 pt-1.5 pb-1.5">
             <Pressable
-              className="h-6 flex-1 rounded-full bg-short text-body font-semibold text-on-media disabled:opacity-50"
+              className="h-[50px] flex-1 rounded-full bg-short text-[15px] font-semibold text-white disabled:opacity-50"
+              style={{ boxShadow: "inset 0 1px 0 rgb(255 255 255 / 0.22)" }}
               disabled={!price || price.isPaused}
               onClick={() => onTrade(card, "left")}
             >
-              {`short $${prefs.sizeUsd} · ${prefs.leverage}x`}
+              {`Short $${prefs.sizeUsd} · ${prefs.leverage}x`}
             </Pressable>
             <Pressable
-              className="h-6 flex-1 rounded-full bg-long text-body font-semibold text-on-media disabled:opacity-50"
+              className="h-[50px] flex-1 rounded-full bg-long text-[15px] font-semibold text-white disabled:opacity-50"
+              style={{ boxShadow: "inset 0 1px 0 rgb(255 255 255 / 0.22)" }}
               disabled={!price || price.isPaused}
               onClick={() => onTrade(card, "right")}
             >
-              {`long $${prefs.sizeUsd} · ${prefs.leverage}x`}
+              {`Long $${prefs.sizeUsd} · ${prefs.leverage}x`}
             </Pressable>
           </div>
         </>

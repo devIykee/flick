@@ -303,7 +303,9 @@ export function CardStack({
       </div>
       {topSlot && (
         <DesktopControls
+          kind={topSlot.card.kind}
           labels={LABELS[topSlot.card.kind]}
+          yesCents={topSlot.card.kind === "prediction" ? Math.round(topSlot.card.probYes * 100) : undefined}
           horizontalEnabled={!topPaused(topSlot)}
           onPress={(direction) => top.current?.fling(direction)}
         />

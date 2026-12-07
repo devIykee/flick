@@ -286,4 +286,18 @@ Every social mechanic in `flick` is built to amplify signal and accountability w
 - **Zero-DB On-Chain Takes:** Holders with an active position on a perp or prediction market can post a 140-character thesis directly to Solana via SPL Memo v2 (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`) with payload `flick:take:v1:<marketKey>:<text>` and `marketKey` as a read-only account. Because `getSignaturesForAddress(marketKey)` indexes these memos right alongside swaps and opens, takes require zero external database, are verifiable on Solana Explorer, and are automatically tagged with the author's live on-chain position status (or `exited` once closed).
 - **Deep-Linked Call Receipts:** Sharing any market or open position generates `/?card=<id>&title=...&side=...&ref=...` backed by an Edge `1200×630` OpenGraph PNG card (`/api/og`). Opening a shared link pins that exact card to slot 0 of `CardStack` with a subtle referrer chip.
 
+---
+
+## 5. Apple HIG Visual Craft & Discoverable UX (`apps/web`, 2026-12-07)
+
+Following an audit against Apple Human Interface Guidelines (iOS 18–27 / Liquid Glass, Apple Stocks, Apple Wallet) and Don Norman / NN/g discoverability principles, the interface was upgraded across four core axes:
+
+- **4-Tier Luminance Elevation & Concentric Geometry (`app/globals.css`):** Replaced flat uniform `1px` wireframe borders with Apple dark-mode elevation tiers (`#000000` canvas → `#141416` elevated surface → `#1E1E22` inset grouped containers → `rgba(255,255,255,0.08)` fills) plus directional top-edge specular rim highlights. All nested surfaces follow mathematical concentricity (`30px` card / `34px` sheet → `20px` inset group → `14px` tile → capsules).
+- **Optical SF Pro Typography & Apple Stocks Sparklines (`components/sparkline.tsx`, `components/feed-card.tsx`):** Switched primary UI font to native Apple SF Pro (`-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text"`) with tight `-0.035em` display tracking on hero prices and tabular numerals everywhere. Upgraded jagged monochrome polylines to smooth Catmull-Rom cubic Bezier curves with semantic vertical area gradient fades and live terminal beacons.
+- **Zero Hidden Navigation & Visible Signifiers (Don Norman 2013; NN/g Mobile Usability):**
+  - `TopBar` surfaces live **USDC Balance** (direct to Wallet), **Leaderboard**, and **Positions** as 1-tap Liquid Glass pills instead of burying all destinations behind one unlabelled icon.
+  - A unified **Thumb-Zone Action Dock** (`Short · Skip · Long` / `No · Skip · Yes` with live cents) renders on both mobile and desktop beneath the card alongside 120fps swipe physics, and the card footer exposes explicit `$10 · 5x ⌄` and `Chart ›` glass pills.
+- **Native Sheet Chrome & Dynamic Island Toasts (`components/sheet.tsx`, `components/toast.tsx`, `components/wallet-view.tsx`):** Every sheet displays a standardized `SheetHeader` with a circular frosted `×` close control; tabs and size/leverage pickers use spring-animated `layoutId` Apple Segmented Controls; `WalletView` uses a matte Titanium dark balance card; and toasts render as floating frosted glass pills with semantic status emblems.
+
+
 

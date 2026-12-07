@@ -9,16 +9,15 @@ import { addressGradient } from "@/lib/colors";
 
 import { Avatar, shortAddress, signedUsd, Tabs } from "./market-bits";
 import { ScrollArea } from "./scroll-area";
-import { Sheet } from "./sheet";
+import { Sheet, SheetHeader } from "./sheet";
 import { useFlickWallet } from "./WalletProvider";
 
-const HEIGHT_FRACTION = 0.8;
+const HEIGHT_FRACTION = 0.82;
 type Tab = "forecasters" | "perps";
 
 /**
- * Skill-first Leaderboard sheet (Phase 1B):
- * - Forecasters ranked by Bayesian-shrunk Brier Score (Brier 1950; Tetlock & Mellers 2015)
- * - Perp traders ranked by leverage-adjusted open ROI (never raw $ PnL or follower count)
+ * Skill-first Leaderboard sheet with standardized SheetHeader, Apple Segmented Control, and
+ * iOS inset grouped rows (Forecasters by Bayesian-shrunk Brier; Perps by leverage-adjusted ROI).
  */
 export function LeaderboardSheet({
   open,
@@ -60,56 +59,59 @@ export function LeaderboardSheet({
 
   return (
     <Sheet open={open} onClose={onClose} heightFraction={HEIGHT_FRACTION} progress={progress} label="leaderboard">
-      <div className="px-2 pb-1">
-        <p className="text-title font-bold">leaderboard</p>
-        <p className="text-label text-muted">ranked by calibration & risk-adjusted skill — never follower count</p>
-      </div>
+      <SheetHeader
+        title="Leaderboard"
+        subtitle="Ranked by calibration & risk-adjusted skill"
+        onClose={onClose}
+      />
 
       <Tabs
         tabs={["forecasters", "perps"] as const}
         value={tab}
         onChange={setTab}
-        label={(k) => (k === "forecasters" ? "forecasters" : "perps")}
+        label={(k) => (k === "forecasters" ? "Forecasters" : "Perp Traders")}
       />
 
       <ScrollArea className="flex-1 px-2 pt-1.5 pb-2">
         {!data ? (
-          <p className="py-2 text-body text-muted">{error ? "leaderboard unavailable right now." : "scoring on-chain calls…"}</p>
+          <div className="inset-group px-2 py-2 text-[14px] text-muted">
+            {error ? "Leaderboard unavailable right now." : "Scoring on-chain calls…"}
+          </div>
         ) : tab === "forecasters" ? (
-          <>
-            <p className="pb-1 text-label text-muted">
-              bayesian-shrunk brier score (lower is better · 0.25 = coin flip · shrunk with 3 prior draws)
+          <div className="flex flex-col gap-1.5">
+            <p className="px-0.5 text-[12px] text-muted">
+              Bayesian-shrunk Brier score (lower is better · 0.25 = coin flip · 3 prior draws)
             </p>
             {data.forecasters.length === 0 ? (
-              <p className="py-2 text-body text-muted">no prediction holders indexed yet.</p>
+              <div className="inset-group px-2 py-2 text-[14px] text-muted">No prediction holders indexed yet.</div>
             ) : (
-              <ul className="flex flex-col">
+              <ul className="inset-group divide-y divide-border px-2">
                 {data.forecasters.map((row, i) => (
                   <li key={row.wallet}>
                     <button
                       type="button"
                       onClick={() => onSelectTrader(row.wallet)}
-                      className="flex w-full items-center gap-1 py-1 text-left"
+                      className="flex w-full items-center gap-1.25 py-1.25 text-left"
                     >
-                      <span className="w-3 text-label font-semibold text-muted tabular-nums">{`${i + 1}`}</span>
+                      <span className="w-[22px] text-[13px] font-bold text-muted tabular-nums">{`${i + 1}`}</span>
                       <Avatar text={row.wallet.slice(0, 2)} background={addressGradient(row.wallet)} size={36} />
                       <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-0.5 text-body font-medium">
-                          {row.wallet === me ? "you" : shortAddress(row.wallet)}
+                        <span className="flex items-center gap-1 text-[14px] font-semibold text-text">
+                          {row.wallet === me ? "You" : shortAddress(row.wallet)}
                           {isFollowing(row.wallet) && (
-                            <span className="rounded-full bg-accent/20 px-0.5 text-label text-accent">following</span>
+                            <span className="rounded-full bg-accent/18 px-1 py-[1px] text-[11px] font-semibold text-accent">Following</span>
                           )}
                         </span>
-                        <span className="block text-label text-muted tabular-nums">
+                        <span className="block text-[12px] text-muted tabular-nums">
                           {row.settled > 0
                             ? `${row.won}/${row.settled} settled`
                             : `${row.activeShares.toFixed(1)} active shares`}
                         </span>
                       </span>
                       <span className="text-right tabular-nums">
-                        <span className="block text-body font-semibold">{`${row.brierScore.toFixed(3)}`}</span>
-                        <span className={`block text-label ${row.skillPct > 0 ? "text-long" : row.skillPct < 0 ? "text-short" : "text-muted"}`}>
-                          {row.settled > 0 ? `${row.skillPct >= 0 ? "+" : ""}${row.skillPct}% skill` : "unrated"}
+                        <span className="block text-[14px] font-bold text-text">{row.brierScore.toFixed(3)}</span>
+                        <span className={`block text-[12px] font-medium ${row.skillPct > 0 ? "text-long" : row.skillPct < 0 ? "text-short" : "text-muted"}`}>
+                          {row.settled > 0 ? `${row.skillPct >= 0 ? "+" : ""}${row.skillPct}% skill` : "Unrated"}
                         </span>
                       </span>
                     </button>
@@ -117,48 +119,48 @@ export function LeaderboardSheet({
                 ))}
               </ul>
             )}
-          </>
+          </div>
         ) : (
-          <>
-            <p className="pb-1 text-label text-muted">
-              open risk-adjusted roi (penalizes high leverage · includes open losses)
+          <div className="flex flex-col gap-1.5">
+            <p className="px-0.5 text-[12px] text-muted">
+              Open leverage-adjusted ROI (penalizes high leverage · includes open losses)
             </p>
             {data.perps.length === 0 ? (
-              <p className="py-2 text-body text-muted">no open perp positions right now.</p>
+              <div className="inset-group px-2 py-2 text-[14px] text-muted">No open perp positions right now.</div>
             ) : (
-              <ul className="flex flex-col">
+              <ul className="inset-group divide-y divide-border px-2">
                 {data.perps.map((row, i) => (
                   <li key={row.wallet}>
                     <button
                       type="button"
                       onClick={() => onSelectTrader(row.wallet)}
-                      className="flex w-full items-center gap-1 py-1 text-left"
+                      className="flex w-full items-center gap-1.25 py-1.25 text-left"
                     >
-                      <span className="w-3 text-label font-semibold text-muted tabular-nums">{`${i + 1}`}</span>
+                      <span className="w-[22px] text-[13px] font-bold text-muted tabular-nums">{`${i + 1}`}</span>
                       <Avatar text={row.wallet.slice(0, 2)} background={addressGradient(row.wallet)} size={36} />
                       <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-0.5 text-body font-medium">
-                          {row.wallet === me ? "you" : shortAddress(row.wallet)}
+                        <span className="flex items-center gap-1 text-[14px] font-semibold text-text">
+                          {row.wallet === me ? "You" : shortAddress(row.wallet)}
                           {isFollowing(row.wallet) && (
-                            <span className="rounded-full bg-accent/20 px-0.5 text-label text-accent">following</span>
+                            <span className="rounded-full bg-accent/18 px-1 py-[1px] text-[11px] font-semibold text-accent">Following</span>
                           )}
                         </span>
-                        <span className="block text-label text-muted tabular-nums">
+                        <span className="block text-[12px] text-muted tabular-nums">
                           {`${row.openPositions} open · ${row.avgLeverage.toFixed(1)}x avg lev`}
                         </span>
                       </span>
                       <span className="text-right tabular-nums">
-                        <span className={`block text-body font-semibold ${row.roiPct >= 0 ? "text-long" : "text-short"}`}>
+                        <span className={`block text-[14px] font-bold ${row.roiPct >= 0 ? "text-long" : "text-short"}`}>
                           {`${row.roiPct >= 0 ? "+" : ""}${row.roiPct.toFixed(1)}%`}
                         </span>
-                        <span className="block text-label text-muted">{signedUsd(row.livePnlUsd)}</span>
+                        <span className="block text-[12px] text-muted">{signedUsd(row.livePnlUsd)}</span>
                       </span>
                     </button>
                   </li>
                 ))}
               </ul>
             )}
-          </>
+          </div>
         )}
       </ScrollArea>
     </Sheet>

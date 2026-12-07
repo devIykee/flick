@@ -71,9 +71,9 @@ export function TakesTab({
   return (
     <div className="flex flex-col gap-2">
       {myPositionLabel ? (
-        <div className="rounded-card border border-border bg-bg/60 p-1.5">
-          <div className="flex items-center justify-between pb-1 text-label text-muted">
-            <span>{`verified holder · ${myPositionLabel}`}</span>
+        <div className="inset-group p-1.5">
+          <div className="flex items-center justify-between pb-1 text-[11px] font-semibold tracking-[0.03em] text-muted uppercase">
+            <span>{`Verified holder · ${myPositionLabel}`}</span>
             <span className="tabular-nums">{`${draft.length}/${MAX_TAKE_LEN}`}</span>
           </div>
           <div className="flex items-center gap-1">
@@ -85,34 +85,34 @@ export function TakesTab({
               onKeyDown={(e) => {
                 if (e.key === "Enter") void submit();
               }}
-              placeholder="share your thesis (stored on-chain)…"
-              className="h-5 min-w-0 flex-1 rounded-full border border-border bg-surface px-1.5 text-body text-text placeholder:text-muted focus:border-accent focus:outline-none"
+              placeholder="Share your thesis (stored on-chain)…"
+              className="h-[40px] min-w-0 flex-1 rounded-full bg-fill px-1.75 text-[14px] text-text placeholder:text-muted focus:ring-1 focus:ring-accent focus:outline-none"
             />
             <Pressable
               disabled={posting || !sanitizeTakeText(draft)}
               aria-label="post take"
               onClick={() => void submit()}
-              className="flex size-5 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent disabled:opacity-40"
+              className="flex size-[40px] shrink-0 items-center justify-center rounded-full bg-accent text-on-accent disabled:opacity-40"
             >
-              <Send size={16} strokeWidth={1.75} />
+              <Send size={16} strokeWidth={2} />
             </Pressable>
           </div>
         </div>
       ) : (
-        <p className="rounded-card border border-border/70 px-1.5 py-1 text-label text-muted">
-          skin-in-the-game takes: swipe a position in this market to post an on-chain thesis.
+        <p className="inset-group px-2 py-1.5 text-[13px] text-muted">
+          Skin-in-the-game takes: hold an active position in this market to post an on-chain thesis.
         </p>
       )}
 
       {takes.length === 0 ? (
-        <p className="py-2 text-body text-muted">no takes yet. holders can post their thesis on-chain.</p>
+        <p className="px-0.5 py-2 text-[14px] text-muted">No takes yet. Holders can post their thesis on-chain.</p>
       ) : (
         <ul className="flex flex-col gap-1.5">
           {takes.map((t) => {
             const pos = t.position;
             const isUp = pos ? pos.side === "long" || pos.side === "yes" : null;
             return (
-              <li key={t.signature} className="rounded-card border border-border/70 bg-bg/40 p-1.5">
+              <li key={t.signature} className="inset-group p-1.75">
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
@@ -121,21 +121,21 @@ export function TakesTab({
                   >
                     <Avatar text={t.author.slice(0, 2)} background={addressGradient(t.author)} size={32} />
                     <span className="min-w-0 flex-1">
-                      <span className="flex flex-wrap items-center gap-0.5 text-body font-medium">
-                        {t.author === me ? "you" : shortAddress(t.author)}
+                      <span className="flex flex-wrap items-center gap-0.75 text-[14px] font-semibold text-text">
+                        {t.author === me ? "You" : shortAddress(t.author)}
                         {pos && isUp !== null ? (
                           <SideBadge up={isUp}>{pos.label}</SideBadge>
                         ) : (
-                          <span className="rounded-full bg-border px-0.5 text-label text-muted">exited</span>
+                          <span className="rounded-full bg-fill px-1 py-[2px] text-[11px] font-medium text-muted">Exited</span>
                         )}
                       </span>
                     </span>
                   </button>
-                  <span className="shrink-0 text-label text-muted tabular-nums">{t.time ? ago(t.time) : ""}</span>
+                  <span className="shrink-0 text-[12px] text-muted tabular-nums">{t.time ? ago(t.time) : ""}</span>
                 </div>
-                <p className="mt-1 text-body leading-snug text-text">{t.text}</p>
+                <p className="mt-1 text-[14px] leading-[20px] text-text">{t.text}</p>
                 {pos && isUp !== null && t.author !== me && (
-                  <div className="mt-1 flex items-center gap-1">
+                  <div className="mt-1.25 flex items-center gap-1">
                     <Pressable
                       onClick={() =>
                         onMirrorFade({
@@ -145,9 +145,9 @@ export function TakesTab({
                           entryLabel: pos.label,
                         })
                       }
-                      className="h-3.5 rounded-full border border-border px-1.5 text-label font-medium text-text"
+                      className="h-[30px] rounded-full bg-fill px-1.5 text-[12px] font-semibold text-text"
                     >
-                      mirror
+                      Mirror
                     </Pressable>
                     <Pressable
                       onClick={() =>
@@ -158,9 +158,9 @@ export function TakesTab({
                           entryLabel: pos.label,
                         })
                       }
-                      className="h-3.5 rounded-full border border-border px-1.5 text-label font-medium text-muted"
+                      className="h-[30px] rounded-full bg-fill px-1.5 text-[12px] font-semibold text-muted"
                     >
-                      fade
+                      Fade
                     </Pressable>
                   </div>
                 )}

@@ -5,10 +5,10 @@ import { useMemo, useState } from "react";
 import type { Candle, Timeframe } from "@/app/api/candles/route";
 import { formatUsd } from "@/lib/assets";
 
-const H = 260;
-const PAD_Y = 10;
+const H = 250;
+const PAD_Y = 12;
 /** Right gutter for the price axis and the live price tag, in px. */
-const GUTTER = 72;
+const GUTTER = 82;
 
 /** Axis and tag labels: whole dollars from $1,000 up, so four- and five-digit prices fit the gutter. */
 function axisUsd(v: number): string {
@@ -112,7 +112,9 @@ export function CandleChart({
         {ticks.filter((v) => !live || Math.abs(y(v) - y(live)) > 22).map((v) => (
           <div key={v} className="pointer-events-none absolute inset-x-0 flex items-center" style={{ top: `${yFrac(v) * 100}%` }}>
             <div className="h-px flex-1 bg-border" />
-            <span className="w-[72px] shrink-0 -translate-y-1/2 pr-2 text-right text-label text-muted tabular-nums">{format(v)}</span>
+            <span className="w-[82px] shrink-0 -translate-y-1/2 pr-1.5 text-right text-[11px] font-medium text-muted tabular-nums">
+              {format(v)}
+            </span>
           </div>
         ))}
 
@@ -182,7 +184,7 @@ export function CandleChart({
           <div className="pointer-events-none absolute inset-x-0 flex items-center" style={{ top: `${yFrac(live) * 100}%` }}>
             <div className={`flex-1 border-t border-dashed ${rising ? "border-long" : "border-short"}`} />
             <span
-              className={`w-[72px] shrink-0 -translate-y-1/2 rounded-l-[6px] py-0.5 pr-1 text-right text-label font-semibold text-on-media tabular-nums ${
+              className={`mr-1 w-[76px] shrink-0 -translate-y-1/2 rounded-full py-[2px] px-1 text-center text-[11px] font-semibold text-white tabular-nums ${
                 rising ? "bg-long" : "bg-short"
               }`}
             >

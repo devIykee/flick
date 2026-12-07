@@ -66,6 +66,7 @@ export function Feed({
   const [sizeCard, setSizeCard] = useState<FeedCard | null>(null);
   const [mirrorContext, setMirrorContext] = useState<MirrorContext | null>(null);
   const [traderWallet, setTraderWallet] = useState<string | null>(null);
+  const [positionsInitialView, setPositionsInitialView] = useState<"positions" | "wallet" | "settings">("positions");
   const [pinnedCardId, setPinnedCardId] = useState<string | null>(null);
   const [sharedByLabel, setSharedByLabel] = useState<string | null>(null);
   const ready = cards !== null && Object.keys(prices).length > 0;
@@ -203,7 +204,18 @@ export function Feed({
   return (
     <>
       <motion.main ref={main} className="h-dvh overflow-hidden bg-bg" style={{ scale }}>
-        <TopBar positionCount={positions.length} onPositionsPress={() => setSheet("positions")} />
+        <TopBar
+          positionCount={positions.length}
+          onPositionsPress={() => {
+            setPositionsInitialView("positions");
+            setSheet("positions");
+          }}
+          onWalletPress={() => {
+            setPositionsInitialView("wallet");
+            setSheet("positions");
+          }}
+          onLeaderboardPress={() => setSheet("leaderboard")}
+        />
         <div className="feed-frame mx-auto max-w-feed">
           {ready ? (
             <CardStack
@@ -285,6 +297,7 @@ export function Feed({
       />
       <PositionsSheet
         open={sheet === "positions"}
+        initialView={positionsInitialView}
         onClose={close}
         progress={progress}
         positions={positions}

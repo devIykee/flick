@@ -1,7 +1,7 @@
 "use client";
 
 import type { MotionValue } from "framer-motion";
-import { ExternalLink, Share } from "lucide-react";
+import { ExternalLink, Share, X } from "lucide-react";
 import Image from "next/image";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -208,9 +208,14 @@ export function PredictionSheet({
             <span className="truncate">{card.expiryTs * 1000 > Date.now() ? `ends ${utcDateTime(card.expiryTs)}` : "resolving"}</span>
           </p>
         </div>
-        <Pressable aria-label="share" className="flex size-5 items-center justify-center" onClick={() => void share()}>
-          <Share size={20} strokeWidth={1.5} />
-        </Pressable>
+        <div className="flex shrink-0 items-center gap-1">
+          <Pressable aria-label="share" className="flex size-[34px] items-center justify-center rounded-full bg-fill text-text" onClick={() => void share()}>
+            <Share size={16} strokeWidth={2} />
+          </Pressable>
+          <Pressable aria-label="close" className="flex size-[34px] items-center justify-center rounded-full bg-fill text-muted" onClick={onClose}>
+            <X size={16} strokeWidth={2.2} />
+          </Pressable>
+        </div>
       </div>
 
       <ScrollArea className="relative flex-1">
@@ -390,15 +395,20 @@ export function PredictionSheet({
         </div>
       </ScrollArea>
 
-      <div className="pb-safe relative flex shrink-0 gap-1 border-t border-border px-2 pt-1.5 pb-1.5">
+      <div className="pb-safe relative flex shrink-0 gap-1.25 border-t border-border px-2 pt-1.5 pb-1.5">
         <Pressable
-          className="h-6 flex-1 rounded-full bg-short text-body font-semibold text-on-media"
+          className="h-[50px] flex-1 rounded-full bg-short text-[15px] font-semibold text-white"
+          style={{ boxShadow: "inset 0 1px 0 rgb(255 255 255 / 0.22)" }}
           onClick={() => onTrade(card, "left")}
         >
-          {`no ${Math.round((1 - yes) * 100)}¢ · $${prefs.sizeUsd}`}
+          {`No ${Math.round((1 - yes) * 100)}¢ · $${prefs.sizeUsd}`}
         </Pressable>
-        <Pressable className="h-6 flex-1 rounded-full bg-long text-body font-semibold text-on-media" onClick={() => onTrade(card, "right")}>
-          {`yes ${Math.round(yes * 100)}¢ · $${prefs.sizeUsd}`}
+        <Pressable
+          className="h-[50px] flex-1 rounded-full bg-long text-[15px] font-semibold text-white"
+          style={{ boxShadow: "inset 0 1px 0 rgb(255 255 255 / 0.22)" }}
+          onClick={() => onTrade(card, "right")}
+        >
+          {`Yes ${Math.round(yes * 100)}¢ · $${prefs.sizeUsd}`}
         </Pressable>
       </div>
     </Sheet>

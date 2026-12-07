@@ -1,7 +1,7 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { Fingerprint, LoaderCircle } from "lucide-react";
+import { ArrowLeftRight, Fingerprint, LoaderCircle, ShieldCheck, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useBalances } from "@/components/balance-provider";
@@ -11,24 +11,39 @@ import { SPRING } from "@/lib/physics";
 
 import { Pressable } from "./pressable";
 
-/**
- * First-visit screen (docs/ui.md a): wordmark, one line, and "get devnet funds" for the embedded
- * wallet. On success it hands over to the feed. The button waits for the first balance read so a
- * funded wallet never flashes it. Where passkeys work, the main button creates one instead: the
- * wallet is derived from it (so it survives clearing data and follows the user to other devices)
- * and funded right after the reload. "have a passkey? sign in" restores an existing wallet;
- * "continue without passkey" keeps the browser-only wallet.
- */
-/** Set before "create passkey" reloads the page, so the new wallet gets funded on arrival. */
 const FUND_AFTER_PASSKEY = "flick_fund_after_passkey";
 
+const FEATURES = [
+  {
+    icon: ArrowLeftRight,
+    tint: "#30D158",
+    title: "Swipe or Tap to Trade",
+    body: "Go long or short on Solana perps, or call Yes / No on live prediction markets in one motion.",
+  },
+  {
+    icon: Fingerprint,
+    tint: "#0A84FF",
+    title: "Instant Passkey Wallet",
+    body: "Secured with Face ID or Touch ID and pre-loaded with $500 devnet USDC — no extensions needed.",
+  },
+  {
+    icon: ShieldCheck,
+    tint: "#FF9F0A",
+    title: "Verified On-Chain Calls",
+    body: "Every position, take, and Brier calibration score settles transparently on Solana.",
+  },
+] as const;
+
+/**
+ * Apple-style Welcome screen: clear hierarchy, 3 crisp feature rows with tinted iOS icon tiles,
+ * and a calm bottom CTA stack — communicates the entire product in 3 seconds on one screen.
+ */
 export function Onboarding({ onDone }: { onDone: () => void }) {
   const { isFunding, fundWallet } = useFlickWallet();
   const { loaded: balancesLoaded, refresh: refreshBalances } = useBalances();
   const [failed, setFailed] = useState(false);
   const passkey = usePasskey(0);
 
-  // Creating a passkey reloads into the new wallet; fund it as soon as its balance is known.
   const autoFunded = useRef(false);
   useEffect(() => {
     if (autoFunded.current || !balancesLoaded) return;
@@ -41,7 +56,6 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     if (!pending) return;
     autoFunded.current = true;
     void fund();
-    // fund is stable for this purpose; running once per mount is the point.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [balancesLoaded]);
 
@@ -49,7 +63,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     try {
       window.sessionStorage.setItem(FUND_AFTER_PASSKEY, "1");
     } catch {
-      // Without session storage the user taps "get devnet funds" after the reload instead.
+      // Fallback: user taps button after reload.
     }
     void passkey.create();
   };
@@ -58,7 +72,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     try {
       window.sessionStorage.removeItem(FUND_AFTER_PASSKEY);
     } catch {
-      // Session storage blocked; nothing to clear.
+      // Ignore storage restrictions.
     }
     setFailed(false);
     try {
@@ -77,54 +91,82 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
       exit={{ opacity: 0 }}
       transition={SPRING.fade}
     >
-      <div className="flex flex-1 flex-col items-center justify-center px-4 text-center">
-        <h1 className="text-price font-bold tracking-tight">flick</h1>
-        {/* Same sentence as the spec; the break sits between sentences, not inside one. */}
-        <p className="mt-2 text-body text-muted">
-          <span className="block">swipe right to go long. swipe left to go short.</span>
-          <span className="block">that&apos;s it.</span>
-        </p>
-      </div>
-      <div className="mx-auto w-full max-w-feed px-2 pb-2">
-        <p className="h-2.5 text-center text-body text-muted" aria-live="polite">
-          {failed ? "faucet failed. tap to retry." : ""}
-        </p>
-        {passkey.supported ? (
-          <>
+      <div className="mx-auto flex w-full max-w-feed flex-1 flex-col justify-between px-3 py-4">
+        <div className="mt-3">
+          <div
+            className="mb-2 flex size-[52px] items-center justify-center rounded-[15px] bg-surface-2 text-accent"
+            style={{ boxShadow: "inset 0 1px 0 var(--specular), 0 8px 24px rgb(0 0 0 / 0.35)" }}
+          >
+            <Sparkles size={26} strokeWidth={1.9} aria-hidden />
+          </div>
+          <h1 className="text-[36px] leading-[40px] font-bold tracking-[-0.035em] text-text">
+            Welcome to flick
+          </h1>
+          <p className="mt-1 text-[16px] leading-[22px] text-muted">
+            One card, one call, one flick on Solana.
+          </p>
+
+          <ul className="mt-4 flex flex-col gap-2.5">
+            {FEATURES.map(({ icon: Icon, tint, title, body }) => (
+              <li key={title} className="flex items-start gap-2">
+                <span
+                  className="mt-0.25 flex size-[40px] shrink-0 items-center justify-center rounded-[12px] text-white"
+                  style={{ background: `${tint}22`, color: tint, boxShadow: `inset 0 1px 0 ${tint}33` }}
+                >
+                  <Icon size={20} strokeWidth={2} aria-hidden />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[15px] font-semibold text-text">{title}</p>
+                  <p className="mt-0.25 text-[14px] leading-[19px] text-muted">{body}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <div className="pt-3">
+          <p className="mb-1 h-[20px] text-center text-[13px] font-medium text-short" aria-live="polite">
+            {failed ? "Faucet failed. Tap below to retry." : ""}
+          </p>
+          {passkey.supported ? (
+            <div className="flex flex-col gap-1.25">
+              <Pressable
+                className="flex h-[52px] w-full items-center justify-center gap-1 rounded-full bg-accent text-[15px] font-semibold text-on-accent disabled:opacity-60"
+                style={{ boxShadow: "inset 0 1px 0 rgb(255 255 255 / 0.25)" }}
+                disabled={!balancesLoaded || isFunding || passkey.busy}
+                onClick={createPasskey}
+              >
+                {(isFunding || passkey.busy) && <LoaderCircle size={18} strokeWidth={2} className="animate-spin" aria-hidden />}
+                <Fingerprint size={19} strokeWidth={2} aria-hidden />
+                Continue with Passkey
+              </Pressable>
+              <Pressable
+                className="flex h-[48px] w-full items-center justify-center rounded-full bg-fill text-[15px] font-semibold text-text disabled:opacity-60"
+                disabled={passkey.busy}
+                onClick={() => void passkey.signIn()}
+              >
+                Sign In with Existing Passkey
+              </Pressable>
+              <Pressable
+                className="mt-0.5 h-[36px] w-full text-[13px] font-medium text-muted disabled:opacity-60"
+                disabled={!balancesLoaded || isFunding}
+                onClick={() => void fund()}
+              >
+                Continue without passkey ($500 devnet USDC)
+              </Pressable>
+            </div>
+          ) : (
             <Pressable
-              className="mt-2 flex h-6 w-full items-center justify-center gap-1 rounded-full bg-accent text-body font-semibold text-on-accent disabled:opacity-60"
-              disabled={!balancesLoaded || isFunding || passkey.busy}
-              onClick={createPasskey}
-            >
-              {(isFunding || passkey.busy) && <LoaderCircle size={20} strokeWidth={1.5} className="animate-spin" aria-hidden />}
-              <Fingerprint size={20} strokeWidth={1.5} aria-hidden />
-              create passkey
-            </Pressable>
-            <Pressable
-              className="mt-1 h-6 w-full rounded-full border border-border text-body font-medium disabled:opacity-60"
-              disabled={passkey.busy}
-              onClick={() => void passkey.signIn()}
-            >
-              have a passkey? sign in
-            </Pressable>
-            <Pressable
-              className="mt-1 h-4 w-full text-body text-muted underline disabled:opacity-60"
+              className="flex h-[52px] w-full items-center justify-center gap-1 rounded-full bg-accent text-[15px] font-semibold text-on-accent disabled:opacity-60"
+              style={{ boxShadow: "inset 0 1px 0 rgb(255 255 255 / 0.25)" }}
               disabled={!balancesLoaded || isFunding}
               onClick={() => void fund()}
             >
-              continue without passkey
+              {isFunding && <LoaderCircle size={18} strokeWidth={2} className="animate-spin" aria-hidden />}
+              Get $500 Devnet Funds
             </Pressable>
-          </>
-        ) : (
-          <Pressable
-            className="mt-2 flex h-6 w-full items-center justify-center gap-1 rounded-full bg-accent text-body font-semibold text-on-accent disabled:opacity-60"
-            disabled={!balancesLoaded || isFunding}
-            onClick={() => void fund()}
-          >
-            {isFunding && <LoaderCircle size={20} strokeWidth={1.5} className="animate-spin" aria-hidden />}
-            get devnet funds
-          </Pressable>
-        )}
+          )}
+        </div>
       </div>
     </motion.section>
   );
