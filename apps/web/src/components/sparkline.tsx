@@ -26,9 +26,9 @@ function smoothPath(pts: readonly [number, number][]): string {
 }
 
 /**
- * Apple Stocks-inspired sparkline: smooth Bezier trajectory, soft vertical area gradient fade,
- * semantic colour (emerald up / coral down / ice-blue neutral), optional dashed strike reference
- * line, and a live glowing terminal endpoint dot.
+ * Theme-aware Apple Stocks-inspired sparkline: smooth Bezier trajectory, soft vertical area fade,
+ * semantic theme color (`--color-long` / `--color-short` / `--color-accent`), optional dashed
+ * strike reference line with inline badge, and a live glowing terminal endpoint dot.
  */
 export function Sparkline({
   points,
@@ -58,16 +58,16 @@ export function Sparkline({
   const areaD = `${lineD} L ${last[0].toFixed(2)} ${HEIGHT} L 0 ${HEIGHT} Z`;
   const refY = ref !== null ? mapY(ref) : null;
 
-  const strokeColor = tone === "up" ? "#30D158" : tone === "down" ? "#FF453A" : "#A5C4FF";
+  const toneClass = tone === "up" ? "text-long" : tone === "down" ? "text-short" : "text-accent";
 
   return (
-    <div className="relative h-full w-full" aria-hidden>
+    <div className={`relative h-full w-full ${toneClass}`} aria-hidden>
       <svg className="h-full w-full overflow-visible" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} preserveAspectRatio="none">
         <defs>
           <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={strokeColor} stopOpacity="0.26" />
-            <stop offset="85%" stopColor={strokeColor} stopOpacity="0.03" />
-            <stop offset="100%" stopColor={strokeColor} stopOpacity="0" />
+            <stop offset="0%" stopColor="currentColor" stopOpacity="0.22" />
+            <stop offset="85%" stopColor="currentColor" stopOpacity="0.03" />
+            <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
           </linearGradient>
         </defs>
         {refY !== null && (
@@ -76,7 +76,8 @@ export function Sparkline({
             x2={WIDTH}
             y1={refY}
             y2={refY}
-            stroke="rgb(255 255 255 / 0.32)"
+            stroke="var(--color-muted)"
+            strokeOpacity={0.45}
             strokeWidth={1}
             strokeDasharray="4 4"
             vectorEffect="non-scaling-stroke"
@@ -86,28 +87,26 @@ export function Sparkline({
         <path
           d={lineD}
           fill="none"
-          stroke={strokeColor}
+          stroke="currentColor"
           strokeWidth={2.2}
           strokeLinecap="round"
           strokeLinejoin="round"
           vectorEffect="non-scaling-stroke"
         />
       </svg>
-      {/* Live terminal beacon positioned via percentage so it stays a true circle despite preserveAspectRatio="none". */}
       <span
-        className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full"
+        className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-current"
         style={{
           left: `${(last[0] / WIDTH) * 100}%`,
           top: `${(last[1] / HEIGHT) * 100}%`,
           width: 8,
           height: 8,
-          backgroundColor: strokeColor,
-          boxShadow: `0 0 0 4px ${strokeColor}33`,
+          boxShadow: "0 0 0 4px color-mix(in srgb, currentColor 22%, transparent)",
         }}
       />
       {refY !== null && referenceLabel && (
         <span
-          className="pointer-events-none absolute right-0 -translate-y-1/2 rounded-full bg-black/60 px-1 py-[1px] text-[11px] font-semibold text-white/85 tabular-nums backdrop-blur-sm"
+          className="pointer-events-none absolute right-0 -translate-y-1/2 rounded-full bg-surface-2 px-1 py-[1px] text-[11px] font-semibold text-text tabular-nums ring-1 ring-border"
           style={{ top: `${Math.min(88, Math.max(12, (refY / HEIGHT) * 100))}%` }}
         >
           {referenceLabel}
