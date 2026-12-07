@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import {
   buildExecuteTriggerIx,
   buildResolveWithPythIx,
@@ -19,6 +20,7 @@ import bs58 from "bs58";
 
 import { keeperKeypair, keypairWallet } from "@/lib/keeper";
 import { PERP_MARKETS } from "@/lib/markets";
+import { pushFreshPythPrices } from "@/lib/push-prices";
 import { fetchResolverTerms, RESOLVER_PROGRAM, type ResolverTerms } from "@/lib/resolver";
 import { hermesConfig } from "@/lib/server-env";
 import { getConnection } from "@/lib/solana";
@@ -37,7 +39,16 @@ const PERPS_PROGRAM = new PublicKey(
 
 /** Must match `RESOLUTION_WINDOW_SECS` in `programs/flick_resolver`. */
 const RESOLUTION_WINDOW_SECS = 2;
+/** Cap resolutions per cron tick so spam markets cannot exhaust Vercel maxDuration or keeper SOL. */
+const MAX_RESOLUTIONS_PER_RUN = 5;
 const PM_AMM_PROGRAM = new PublicKey(process.env.NEXT_PUBLIC_PM_AMM_PROGRAM_ID ?? PM_AMM_PROGRAM_ID.toBase58());
+
+function isAuthorized(header: string | null, secret: string | undefined): boolean {
+  if (!secret || !header) return false;
+  const expected = Buffer.from(`Bearer ${secret}`);
+  const actual = Buffer.from(header);
+  return expected.length === actual.length && timingSafeEqual(expected, actual);
+}
 
 /**
  * Settles one expired market: fetches the Pyth update published at its expiry second from Hermes
@@ -85,8 +96,7 @@ async function resolveMarket(keeper: Keypair, terms: ResolverTerms): Promise<str
  * Call it every few minutes from any scheduler with `Authorization: Bearer $CRON_SECRET`.
  */
 export async function GET(req: Request): Promise<Response> {
-  const secret = process.env.CRON_SECRET;
-  if (!secret || req.headers.get("authorization") !== `Bearer ${secret}`) {
+  if (!isAuthorized(req.headers.get("authorization"), process.env.CRON_SECRET)) {
     return Response.json({ error: "unauthorized" }, { status: 401 });
   }
   const keeper = keeperKeypair();
@@ -94,7 +104,7 @@ export async function GET(req: Request): Promise<Response> {
 
   const connection = getConnection();
   const now = Math.floor(Date.now() / 1000);
-  const [orders, prices, terms] = await Promise.all([
+  const [orders, initialPrices, terms] = await Promise.all([
     connection.getProgramAccounts(PERPS_PROGRAM, {
       filters: [
         { dataSize: TRIGGER_ORDER_SIZE },
@@ -104,6 +114,16 @@ export async function GET(req: Request): Promise<Response> {
     fetchPythPricesOnChain(connection),
     fetchResolverTerms().catch(() => new Map<string, ResolverTerms>()),
   ]);
+
+  // If offline trigger orders exist and any Pyth devnet feed is stale (>30s), push fresh
+  // verified updates first so offline TP/SL execution is never starved by devnet feed cadence.
+  let prices = initialPrices;
+  if (orders.length > 0 && Object.values(prices).some((snap) => snap.isPaused)) {
+    const pushRes = await pushFreshPythPrices().catch(() => null);
+    if (pushRes?.body.pushed === true) {
+      prices = await fetchPythPricesOnChain(connection);
+    }
+  }
 
   const markets = new Map(PERP_MARKETS.map((m) => [getMarketPda(m.marketId, PERPS_PROGRAM)[0].toBase58(), m]));
   const positionInfos = await connection.getMultipleAccountsInfo(
@@ -148,7 +168,8 @@ export async function GET(req: Request): Promise<Response> {
 
   const resolved: { market: string; outcome: string }[] = [];
   for (const t of terms.values()) {
-    if (t.resolved || t.expiryTs > now) continue;
+    if (resolved.length >= MAX_RESOLUTIONS_PER_RUN) break;
+    if (t.resolved || t.expiryTs > now || !t.symbol) continue;
     const outcome = await resolveMarket(keeper, t).catch((err: unknown) =>
       err instanceof Error ? err.message.slice(0, 200) : "failed"
     );
