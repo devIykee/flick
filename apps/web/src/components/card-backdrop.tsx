@@ -173,7 +173,8 @@ function TeamBadge({ name, badge }: { name: string; badge: string | null }) {
 /** Framed 16:9 photo window for mirrored Polymarket / Panta cards with bottom-left credit pill. */
 export function ExternalMediaBox({ external }: { external: ExternalInfo }) {
   const logo = VENUE_LOGOS[external.source];
-  const label = external.source === "panta" ? "Powered by Panta" : "via polymarket";
+  // Panta's terms require exactly "Powered by Panta"; other sources are credited by name.
+  const label = external.source === "panta" ? "Powered by Panta" : `via ${external.source}`;
 
   return (
     <div
