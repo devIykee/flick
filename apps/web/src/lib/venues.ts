@@ -87,15 +87,32 @@ interface WorldEvent {
   markets?: { title?: string; yesSubTitle?: string; yesBid?: string | number | null; yesAsk?: string | number | null }[];
 }
 
+/** Logged once per server instance: the response shape World actually returns. */
+let loggedWorldShape = false;
+
 async function worldEvents(): Promise<WorldEvent[]> {
   const key = process.env.WORLD_API_KEY;
   if (!key) return [];
   try {
     const q = new URLSearchParams({ status: "active", withNestedMarkets: "true", sortBy: "volume24h", limit: "200" });
     const res = await fetch(`${WORLD}/events?${q.toString()}`, { headers: { "x-api-key": key }, next: { revalidate: 300 } });
-    if (!res.ok) return [];
-    return ((await res.json()) as { events?: WorldEvent[] }).events ?? [];
-  } catch {
+    // Runtime-log diagnostics (status and field names only, never the key or values).
+    if (!res.ok) {
+      console.warn(`world ${res.status} /events`);
+      return [];
+    }
+    const body = (await res.json()) as { events?: WorldEvent[] } & Record<string, unknown>;
+    const events = body.events ?? [];
+    if (!loggedWorldShape) {
+      loggedWorldShape = true;
+      const m = events.find((e) => (e.markets?.length ?? 0) > 0)?.markets?.[0];
+      console.warn(
+        `world events: ${events.length}; body keys ${Object.keys(body).join(",")}; market keys ${m ? Object.keys(m).join(",") : "none"}`
+      );
+    }
+    return events;
+  } catch (err) {
+    console.warn(`world request failed: ${err instanceof Error ? err.message : "error"}`);
     return [];
   }
 }
