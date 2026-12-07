@@ -48,32 +48,36 @@ Set these in Vercel (Production), then redeploy the web app:
 | --- | --- |
 | `PYTH_API_KEY` | Pyth Hermes key (Bearer). Also enables sparklines and 24h change. |
 | `PYTH_HERMES_URL` | `https://hermes.pyth.network` (optional, that is the default) |
-| `KEEPER_SECRET_KEY` | JSON byte array of a fresh devnet keypair (`solana-keygen new -o keeper.json`). Fund it with ~0.05 SOL; the faucet route funds a new address once. It pays for price pushes (≈0.00003 SOL per three-feed push) and resolutions, and earns 0.10 USDC per executed TP/SL. |
+| `KEEPER_SECRET_KEY` | JSON byte array of a fresh devnet keypair (`solana-keygen new -o keeper.json`). Fund it with SOL; the faucet route funds a new address with `0.10 SOL` + `$500` mock USDC once. It pays for price pushes (≈0.00003 SOL per three-feed push), resolutions, new markets, and `/admin` SPL Memo v2 community approvals, and earns 0.10 USDC per executed TP/SL. |
 | `CRON_SECRET` | any long random string (`openssl rand -hex 32`) |
 | `ADMIN_SECRET` | optional, a different long random string for `/admin`; without it `/admin` accepts `CRON_SECRET` |
-| `FAUCET_AUTHORITY_SECRET_KEY` | already set for the faucet; `/admin` and rolling markets also use it to mint test USDC to the keeper |
+| `FAUCET_AUTHORITY_SECRET_KEY` | already set for the faucet (`0.10 SOL` + `$500` mock USDC); `/admin` and rolling markets also use it to mint test USDC to the keeper |
 | `NEXT_PUBLIC_SOLANA_RPC_URL` | a Helius (or other) devnet RPC URL. Without it the app uses public devnet RPC, which rate-limits (429) |
 | `ROLLING_MARKETS` | optional; `off` stops the keeper creating price markets |
-| `SPORTS_MARKETS` | optional; `off` stops the keeper creating football / NBA markets |
+| `SPORTS_MARKETS` | optional; `off` stops the keeper creating football / NBA / NFL / NHL markets |
 | `SPORTSDB_API_KEY` | optional; TheSportsDB key. Defaults to the public test key `123` (~1 fixture per request) |
-| `WORLD_API_KEY` | optional; World (world.xyz) API key from https://docs.world.xyz/api-access/api-keys.md (2–5 days). Shows World's price beside flick's and counts toward price gaps |
-| `PANTA_API_KEY` | optional; Panta API key (register at panta.market, then mint a key). Mirrors Panta's markets as tradable cards and shows Panta's price beside flick's, with the required "Powered by Panta" credit |
-| `MIRROR_MARKETS` | optional; `off` stops the keeper mirroring Polymarket questions (weather, culture, tech, science, economy, politics, NFL, tennis) and Panta markets |
-| `KEEPER_ADDRESS` | optional; the keeper's public key, used by `/api/feed` to list keeper-owned sports and mirrored markets on deployments without `KEEPER_SECRET_KEY`. Defaults to `5MBpd9…7hvp` |
+| `WORLD_API_KEY` | optional; World (`world.xyz`) API key. Live on production: mirrors World's busiest active events (`6e9` ids), shows World's price beside flick's, and prices sports markets |
+| `PANTA_API_KEY` | optional; Panta API key (register at panta.market, then mint a key). Mirrors Panta's markets (`8e9` ids) as tradable cards and shows Panta's price beside flick's, with `"Powered by Panta"` credit |
+| `MIRROR_MARKETS` | optional; `off` stops the keeper mirroring World, Polymarket (`9e9` ids), and Panta markets |
+| `KEEPER_ADDRESS` | optional; the keeper's public key, used by `/api/feed` to list keeper-owned sports/mirrored markets and read keeper-signed SPL Memo v2 community approvals even without `KEEPER_SECRET_KEY`. Defaults to `5MBpd9…7hvp` |
 
 The app also runs a keeper round in the background while people use it (`/api/feed`, at most once per instance every 4 minutes), so markets keep flowing even before the schedule below is set up. For a steady cadence when nobody has the app open, add the same `CRON_SECRET` as a GitHub Actions repository secret. `.github/workflows/keeper.yml` calls `GET /api/keeper` every 5 minutes (set the repository variable `KEEPER_URL` if the app is not at `flickperps.vercel.app`). Trigger it once by hand from the Actions tab to check.
 
 - **TP/SL:** the keeper executes crossed orders; the app also executes the user's own whenever it is open.
-- **Prediction resolution:** the keeper resolves every expired `flick_resolver` market at its expiry price. By hand:
+- **Prediction resolution:** the keeper resolves every expired `flick_resolver` market at its expiry price, plus finished sports and mirrored World / Polymarket / Panta markets. By hand:
   `PYTH_API_KEY=… KEEPER_KEYPAIR=… pnpm --filter @flick/program-tests exec tsx scripts/resolve-at-expiry.ts <pm-AMM market>`.
 - **Verified 2026-12-06:** a test market (`DyPL1e…xuQC`, SOL above $62 at 21:58:00 UTC) was resolved by `/api/keeper` alone: Pyth 61.48 at the expiry second, NO wins ([`4GncHN…KEsy`](https://explorer.solana.com/tx/4GncHNigBbbNoabDK4evaqv8HfmGcHx1oXGsemvUe3XHKu6xKo72r7popG8XCFChiYDtooF1Z9pz4nvvQ5vEKesy?cluster=devnet): post update → `resolve_with_pyth` → `resolve_market` in one transaction).
 - **Oracle freshness:** `/api/push-prices` keeps the three sponsored Pyth accounts under 30s old while anyone has the app open.
 
 ## 5. Admin panel
 
-Open `/admin`, enter `ADMIN_SECRET` (kept in that tab's session storage only). It shows which secrets are set, the keeper wallet, oracle ages, the perp pool, insurance, open TP/SL orders and every resolver market, and lets you push prices, run the keeper, resolve, add liquidity, mint test USDC to the keeper, and create a market: pick the asset and a UTC expiry at least an hour out, preview the Pyth-derived question and opening odds, then create. Creating needs 0.06 SOL on the keeper (`create_pyth_market` moves 0.05 SOL; about 0.028 stays as rent). Verified on devnet 2026-12-07: `BytUJS…Vbdm` created ([`3WtKoA…viyE`](https://explorer.solana.com/tx/3WtKoAdcJqfyENRfi17TpdZ48FsiaiAoMfEQS7QEkDB1sBMv1g3e5uEvw1c8jy8wu2L5cjK1pZTDDkAB4rj5viyE?cluster=devnet)) and seeded from the panel's API.
+Open `/admin`, enter `ADMIN_SECRET` (kept in that tab's session storage only). It shows which secrets are set, the keeper wallet, oracle ages, the perp pool, insurance, open TP/SL orders, every resolver market, and the **Community Markets Eligibility Review Queue** (user-created custom questions in `5_000_000_000..5_999_999_999`). Operators can:
 
-Sports markets created on devnet by the production keeper (`5MBpd9…7hvp`) on 2026-12-07: `DxFWrRYJ4vfAyX8JEf4tUAuCXjZBdL6r3tiDMz4Jv3L8` "will Venezia beat Sassuolo?" and `7meo2VqmKHemdRdnie8J7xLybhf5wevTVuRX755oJHHH` "will New Orleans Pelicans beat Golden State Warriors?". Creation then stopped at the keeper's SOL reserve (0.0555 < 0.08), as designed. Admin resolve verified the same day: test market `BytUJS…Vbdm` resolved from `/api/admin/action` ([`5cP8KE…3vKX`](https://explorer.solana.com/tx/5cP8KEqTesoqgWF584LmmBVY7KNiCDhwmFDq97ZtFaeBFAN5aJcUTvJ6Eb3LwkTEDxBx1iTpZzaNfpam7DnG3vKX?cluster=devnet)).
+- **Approve / Hide community markets (`approve-market`):** reviews each user-posed question, creator wallet, odds, liquidity, and expiry, then writes a keeper-signed SPL Memo v2 decision (`flick:approve:v1:<marketPda>:1|0`) on-chain. Approved markets join the public feed; hidden markets are blocked everywhere (including direct `?include=` links).
+- **Run keeper / push prices / `+ sports` / `+ world`:** trigger keeper rounds, force-push Pyth updates, or create the next sports or mirrored market on demand.
+- **Create, seed, and resolve resolver markets:** pick an asset and UTC expiry ≥ 1h out, preview Black-Scholes terms, create (`0.06 SOL` on hand, ≈ `0.028` kept as rent), add liquidity, mint test USDC to the keeper, or resolve expired markets. Verified on devnet 2026-12-07: `BytUJS…Vbdm` created ([`3WtKoA…viyE`](https://explorer.solana.com/tx/3WtKoAdcJqfyENRfi17TpdZ48FsiaiAoMfEQS7QEkDB1sBMv1g3e5uEvw1c8jy8wu2L5cjK1pZTDDkAB4rj5viyE?cluster=devnet)), seeded, and resolved ([`5cP8KE…3vKX`](https://explorer.solana.com/tx/5cP8KEqTesoqgWF584LmmBVY7KNiCDhwmFDq97ZtFaeBFAN5aJcUTvJ6Eb3LwkTEDxBx1iTpZzaNfpam7DnG3vKX?cluster=devnet)).
+
+Sports markets created on devnet by the production keeper (`5MBpd9…7hvp`) on 2026-12-07: `DxFWrRYJ4vfAyX8JEf4tUAuCXjZBdL6r3tiDMz4Jv3L8` "will Venezia beat Sassuolo?" and `7meo2VqmKHemdRdnie8J7xLybhf5wevTVuRX755oJHHH` "will New Orleans Pelicans beat Golden State Warriors?". Creation then stopped at the keeper's SOL reserve (0.0555 < 0.08), as designed.
 
 ## 6. New markets (script)
 

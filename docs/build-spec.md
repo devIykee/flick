@@ -81,21 +81,23 @@ Every action shows floating Dynamic Island-style glass pill toasts: pending (spi
 
 ## 3. Core Loop & State Machine
 
-1. **Onboarding (first visit only):**
-   - Wallet is auto-generated silently on mount (`useFlickWallet()`).
-   - If `usdcBalance <= 0` → Apple Welcome screen offers `"Continue with Passkey"` (creates passkey wallet + auto-funds `$500` devnet USDC), `"Sign In with Existing Passkey"`, or `"Continue without passkey"` (instant `$500` devnet USDC).
+1. **Browse first & wallet setup:**
+   - The feed opens immediately for everyone (SWR edge-cached `/api/feed` + `localStorage` saved feed); no welcome gate blocks browsing.
+   - An embedded devnet wallet is auto-generated silently (`useFlickWallet()`). When someone confirms their first trade without a funded/configured wallet, setup offers `"Continue with Passkey"` (WebAuthn PRF + automatic `0.10 SOL` & `$500` mock USDC), `"Sign In with Existing Passkey"`, `"Continue without passkey"`, or `"Not Now, Keep Browsing"`.
    - First card shows 3-step gesture overlay (right = long/yes, left = short/no, up = skip); dismiss permanently on first real swipe or Action Dock tap.
-2. **Swipe or Action Dock commit (non-blocking, zero popups):**
+2. **Swipe or Action Dock commit (Confirm Gate + Instant Mode):**
    - Commit via projected swipe (`projectedX > 35%` screen width), tapping the thumb-zone Action Dock (`Short · Skip · Long` / `No · Skip · Yes`), or keyboard arrows:
      - If `card.isPaused === true` → block horizontal trade (price paused).
+     - By default (`Settings → Trading → trade confirmation → confirm`), the card springs back and `ConfirmSheet` shows side, size, payout/liquidation, and an optional 140-character on-chain take (attached as a signer-only SPL Memo v2 instruction in the trade tx). In **instant** mode, swipes/buttons execute immediately.
      - If `usdcBalance < selectedSize` → show toast `"not enough devnet funds"` with `"get funds"` pill calling `fundWallet()`.
-     - Otherwise advance feed immediately, show pending glass pill toast (`"longing SOL · $10 · 5x"` or `"betting yes · $10"`), fire `executePerpSwipe` or `executePredictionSwipe` silently.
-     - On confirm → green check pill toast + crowd contrast (`"· faded 68% short"` / `"· with 72% crowd"`) + `"view tx"` pill (`devnetExplorerTxUrl(sig)`), auto-dismiss after 3s, increment positions count.
+     - On confirm → fly card out, show pending glass pill toast (`"longing SOL · $10 · 5x"` or `"betting yes · $10"`), execute silently.
+     - On landed → green check pill toast + crowd contrast (`"· faded 68% short"` / `"· with 72% crowd"`) + `"view tx"` pill (`devnetExplorerTxUrl(sig)`), auto-dismiss after 3 s, update positions count.
      - On error → red alert pill toast `"trade failed. tap to retry."`.
-3. **Skip:** Swipe up, tap `Skip` in the Action Dock, press ↑/↓, or trackpad scroll up — no tx, advance to next preloaded card.
-4. **Size & Leverage (`SizeSheet`, 78% height):** Tap the `$10 · 5x ⌄` glass pill on the card (or long-press 400ms) for Apple sliding segmented pickers, 2-up Key Impact cards, and inset grouped details (also accepts Mirror / Fade context from `TraderSheet` and `TakesTab`).
-5. **Chart, Holders & On-Chain Takes (`MarketSheet` / `PredictionSheet`, 92% height):** Tap the `Chart ›` glass pill (or center of card) for candles/history, Holders, Feed, 100% on-chain SPL Memo Takes, and About. Tapping any wallet opens `TraderSheet`.
-6. **Top Bar Liquid Glass Pills:** Live `$USDC` pill opens **Wallet** directly (Apple Titanium balance card, QR, passkey, Solflare export, activity); **Positions** pill opens **Positions** (Portfolio Summary, inset rows with partial close, TP/SL, and Share Call Receipt), with **Settings** and **Leaders** (Leaderboard: Forecasters by Bayesian Brier, Perp Traders by leverage-adjusted ROI) in its bottom-right bar.
+3. **Skip:** Swipe up, tap `Skip` in the Action Dock, press ↑/↓, or trackpad scroll — no tx, advance to next preloaded card.
+4. **Create Market (`CreateMarketSheet`, 86% height):** Tap the circular **`+`** Liquid Glass button in `TopBar` to launch a `$PREDICT` pm-AMM market in **Price Target** mode (trustless Pyth via `flick_resolver::create_pyth_market` + `/api/propose-terms` preview, instant public feed) or **Custom Question** mode (`5_000_000_000+` namespace, 1% creator fee via `creator_usdc`, immediate direct share link + `/admin` SPL Memo eligibility review).
+5. **Size & Leverage (`SizeSheet`, 78% height):** Tap the `$10 · 5x ⌄` pill on the card (or long-press 400 ms) for Apple sliding segmented pickers, 2-up Key Impact cards, and inset grouped details (also accepts Mirror / Fade context from `TraderSheet` and `TakesTab`).
+6. **Market Detail, Holders & On-Chain Takes (`MarketSheet` / `PredictionSheet`, 90% height):** Tap the card body (signified by quiet `›` in the header) for smooth area line charts (optional candles toggle on perps), **Overview** (2×2 key metrics, settlement terms, creator `Resolve YES/NO` on expired Mode B markets), **Takes** (100% on-chain SPL Memo v1/v2 theses), and **Holders** (live PnL + recent decoded activity; tapping any wallet opens `TraderSheet`).
+7. **Top Bar Liquid Glass Navigation:** **`+`** opens `CreateMarketSheet`; live `$USDC` pill opens **Wallet** directly (Apple Titanium balance card, QR, passkey, Solflare export, activity); **Positions** pill opens **Positions** (Portfolio Summary, inset rows with perp partial close / TP-SL, prediction early **Sell** back to pm-AMM & **Claim**, and Share Call Receipt), with **Settings** and **Leaders** (Leaderboard: Forecasters by Bayesian Brier, Perp Traders by leverage-adjusted ROI) in its bottom-right bar.
 
 ---
 

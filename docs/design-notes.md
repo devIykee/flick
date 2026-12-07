@@ -283,21 +283,35 @@ Every social mechanic in `flick` is built to amplify signal and accountability w
 
 ### 4.5 100% On-Chain Skin-in-the-Game Takes & Call Receipts (`lib/social.ts`, `app/api/og/route.tsx`)
 
-- **Zero-DB On-Chain Takes:** Holders with an active position on a perp or prediction market can post a 140-character thesis directly to Solana via SPL Memo v2 (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`) with payload `flick:take:v1:<marketKey>:<text>` and `marketKey` as a read-only account. Because `getSignaturesForAddress(marketKey)` indexes these memos right alongside swaps and opens, takes require zero external database, are verifiable on Solana Explorer, and are automatically tagged with the author's live on-chain position status (or `exited` once closed).
-- **Deep-Linked Call Receipts:** Sharing any market or open position generates `/?card=<id>&title=...&side=...&ref=...` backed by an Edge `1200×630` OpenGraph PNG card (`/api/og`). Opening a shared link pins that exact card to slot 0 of `CardStack` with a subtle referrer chip.
+- **Zero-DB On-Chain Takes:** Holders with an active position on a perp or prediction market can post a 140-character thesis directly to Solana with zero external database. Takes attached to a trade in `ConfirmSheet` ride inside the trade transaction as a signer-only **SPL Memo v2** (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`) instruction; standalone holder takes use **SPL Memo v1** (`Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo`) with `marketKey` read-only (because Memo v2 requires every passed account to sign). `getSignaturesForAddress(marketKey)` indexes both right alongside swaps and opens, stamped with live verified position status (or `exited` once closed).
+- **Deep-Linked Call Receipts:** Sharing any market or open position generates `/?card=<id>&title=...&side=...&ref=...` backed by an Edge `1200×630` OpenGraph PNG card (`/api/og`). Opening a shared link pins that exact card to slot 0 of `CardStack` with a subtle referrer chip (and `?include=<pda>` allows immediate direct-link trading on pending Mode B community markets).
 
 ---
 
-## 5. Apple HIG Visual Craft & Discoverable UX (`apps/web`, 2026-12-07)
+## 5. Apple HIG Visual Craft, Decluttered Cards & Discoverable UX (`apps/web`, 2026-12-07)
 
 Following an audit against Apple Human Interface Guidelines (iOS 18–27 / Liquid Glass, Apple Stocks, Apple Wallet) and Don Norman / NN/g discoverability principles, the interface was upgraded across four core axes:
 
 - **4-Tier Luminance Elevation & Concentric Geometry (`app/globals.css`):** Replaced flat uniform `1px` wireframe borders with Apple dark-mode elevation tiers (`#000000` canvas → `#141416` elevated surface → `#1E1E22` inset grouped containers → `rgba(255,255,255,0.08)` fills) plus directional top-edge specular rim highlights. All nested surfaces follow mathematical concentricity (`30px` card / `34px` sheet → `20px` inset group → `14px` tile → capsules).
-- **Optical SF Pro Typography & Apple Stocks Sparklines (`components/sparkline.tsx`, `components/feed-card.tsx`):** Switched primary UI font to native Apple SF Pro (`-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text"`) with tight `-0.035em` display tracking on hero prices and tabular numerals everywhere. Upgraded jagged monochrome polylines to smooth Catmull-Rom cubic Bezier curves with semantic vertical area gradient fades and live terminal beacons.
-- **Zero Hidden Navigation & Visible Signifiers (Don Norman 2013; NN/g Mobile Usability):**
-  - `TopBar` stays minimal with live **USDC Balance** (direct to Wallet) and **Positions** as 1-tap Liquid Glass pills, while **Leaderboard** sits cleanly in the bottom-right of `PositionsSheet` beside Settings.
-  - A unified **Thumb-Zone Action Dock** (`Short · Skip · Long` / `No · Skip · Yes` with live cents) renders on both mobile and desktop beneath the card alongside 120fps swipe physics, and the card footer exposes explicit `$10 · 5x ⌄` and `Chart ›` glass pills.
-- **Native Sheet Chrome & Dynamic Island Toasts (`components/sheet.tsx`, `components/toast.tsx`, `components/wallet-view.tsx`):** Every sheet displays a standardized `SheetHeader` with a circular frosted `×` close control; tabs and size/leverage pickers use spring-animated `layoutId` Apple Segmented Controls; `WalletView` uses a matte Titanium dark balance card; and toasts render as floating frosted glass pills with semantic status emblems.
+- **Decluttered 5-Layer Theme-Native Cards (`components/feed-card.tsx`, `components/card-backdrop.tsx`):** Every card honors all 5 themes (`night`, `sky`, `butter`, `paper`, `matcha`) with strictly 5 layers: (1) quiet top row (`category` chip + countdown/position), (2) title with quiet `›` signifier, (3) focal visual — framed `16:9` (`18px`-radius) control-free YouTube highlights (`1.75×` overscan, server-verified embeddable via oEmbed) or World/Polymarket/Panta photo window, or smooth Catmull-Rom Bezier Apple Stocks sparkline with vertical area gradient, (4) hero number + 1 calm context line, and (5) sentiment bar + single `$10 · 5x ⌄` size pill.
+- **Calm Apple Stocks Detail Sheets (`components/market-sheet.tsx`, `components/prediction-sheet.tsx`):** Smooth area line chart by default (optional candles toggle on perps), 3 focused tabs (`Overview`, `Takes`, `Holders`), cohesive tinted bottom execution pills, and zero neon glow or gutter clutter.
+- **Zero Hidden Navigation & Safe Execution (`components/top-bar.tsx`, `components/confirm-sheet.tsx`):**
+  - `TopBar` shows Apple Wallet-style circular **`+`** (Create Market), live **USDC Balance** (direct to Wallet), and **Positions** as 1-tap Liquid Glass pills, with **Leaderboard** and **Settings** in the bottom-right of `PositionsSheet`.
+  - A unified **Thumb-Zone Action Dock** (`Short · Skip · Long` / `No · Skip · Yes` with live cents) renders on both mobile and desktop alongside 120fps swipe physics.
+  - **Browse first + Confirmation Gate / Instant Mode:** Visitors browse immediately with zero welcome wall (SWR edge-cached `/api/feed` + saved `localStorage` feed); every trade raises `ConfirmSheet` by default (showing stake at risk, payout/liquidation, and optional on-chain take) with an `instant` toggle in Settings for one-flick execution.
+- **Native Sheet Chrome & Dynamic Island Toasts (`components/sheet.tsx`, `components/toast.tsx`, `components/wallet-view.tsx`):** Standardized `SheetHeader` with circular frosted `×` close controls, spring-animated `layoutId` Apple Segmented Controls, matte Titanium wallet balance card, and floating frosted glass pill toasts.
+
+---
+
+## 6. User-Created Markets & Why `$PREDICT` pm-AMM (`apps/web`, 2026-12-07)
+
+- **Why Dynamic pm-AMM (`L_t = L_0 √(T − t)`) over CLOB, LMSR, CPMM, or Parimutuel (Moallemi & Robinson 2024):**
+  - **Instant liquidity for long-tail & user-created markets:** CLOBs fail on brand-new questions with zero market makers; pm-AMM quotes continuous two-sided YES/NO prices and early **Sell** (`yesToUsdc` / `noToUsdc`) immediately from `$25` seed liquidity.
+  - **Constant expected LVR across expiry:** Static `x·y = k` CPMMs expose LPs to unbounded adverse selection as binary shares converge to `$0`/`$1`. Decaying `L_t` proportionally to `√(T − t)` matches the diffusion scaling of terminal binary volatility, keeping expected LVR constant over time.
+  - **Permissionless LP & native creator economics:** Unlike LMSR (subsidized loss) or parimutuel (locked until expiry, no mid-market exit), pm-AMM splits its 2% swap fee 50/50 between `PROTOCOL_DAO` and `market.authority`'s `creator_usdc` ATA — paying custom market creators **1% of every trade natively on-chain**.
+- **Two-Tier Market Creation with Zero-DB On-Chain Moderation (`components/create-market-sheet.tsx`, `lib/community-markets.ts`):**
+  - **Mode A (Price Target — Trustless Pyth):** Permissionless `flick_resolver::create_pyth_market` + live Black-Scholes `Φ(d₂)` preview (`/api/propose-terms`). Because Pyth settles trustlessly at expiry with zero human key, Mode A markets join the public feed automatically.
+  - **Mode B (Custom Question — Creator-Settled):** Direct `$PREDICT` pm-AMM `initializeMarket` in the disjoint `5_000_000_000..5_999_999_999` namespace. Immediately tradable via direct Call Receipt links (`/?card=prediction-<pda>`) while held from the global public feed until `/admin` reviews eligibility and signs a signer-only SPL Memo v2 approval (`flick:approve:v1:<marketPda>:1|0`). Verifying the keeper signature on-chain keeps moderation 100% database-free and tamper-proof.
 
 
 
