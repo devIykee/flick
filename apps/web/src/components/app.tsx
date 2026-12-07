@@ -16,7 +16,7 @@ import { Onboarding } from "./onboarding";
 export function App() {
   const wallet = useFlickWallet();
   const [onboarded, markOnboarded] = usePersistentFlag("flick_onboarded_v1");
-  const [tutorialDone, markTutorialDone] = usePersistentFlag("flick_tutorial_done_v1");
+  const [tutorialDone, markTutorialDone, replayTutorial] = usePersistentFlag("flick_tutorial_done_v1");
 
   // A first visit with a wallet that already holds USDC has nothing to onboard.
   useEffect(() => {
@@ -27,7 +27,11 @@ export function App() {
 
   return (
     <>
-      <Feed tutorial={tutorialDone === false && !showOnboarding} onTutorialDone={markTutorialDone} />
+      <Feed
+        tutorial={tutorialDone === false && !showOnboarding}
+        onTutorialDone={markTutorialDone}
+        onReplayTutorial={replayTutorial}
+      />
       <AnimatePresence>{showOnboarding && <Onboarding key="onboarding" onDone={markOnboarded} />}</AnimatePresence>
       {/* Server HTML and the first client frame cannot know the flag: show neither screen yet. */}
       {onboarded === null && <div className="fixed inset-0 z-40 bg-bg" aria-hidden />}

@@ -149,6 +149,11 @@ One `Position` PDA per `(market, trader)` now holds the trader's **net** exposur
 - **σ** = annualized stdev of 24 hourly Pyth log-returns (`× √(24·365)`).
 - **Opening probability** = `Φ(d₂)`, `d₂ = (ln(S/K) − σ²τ/2) / (σ√τ)` with zero rates: the risk-neutral probability of finishing above `K` under the same log-normal diffusion pm-AMM assumes (§2.1). Clamped to 5–95%, written to pm-AMM as `initial_price_bps`.
 
+### 2.1f Trade Settings (`apps/web`)
+
+- **Speed is a priority fee.** Solana validators order transactions by fee per compute unit, so "fast" and "turbo" add `SetComputeUnitPrice` of 10k / 100k micro-lamports per CU. At the 1M CU a prediction buy requests, turbo costs at most 0.0001 SOL. Presets follow Jupiter's Fast / Turbo / Ultra pattern rather than a free-form fee field.
+- **Slippage bounds the pm-AMM fill.** The quote on the accrued curve times `1 − slippage` becomes `minOutput`; past it the program rejects the swap instead of filling worse. Default 1%, choices 0.5 / 1 / 2 / 5%.
+
 ### 2.1e Sentiment Without Swap History (`apps/web`)
 
 pm-AMM emits no swap events (its IDL has only `LZeroSuggestion`) and an RPC cannot read past account states, so a YES-price history cannot be rebuilt. Prediction cards therefore draw the asset's own 24h Pyth line, which is what moves the probability, and sentiment counts wallets holding a non-zero YES vs NO balance. Before any flick the bar is a neutral track reading "no flicks yet" rather than an invented split.

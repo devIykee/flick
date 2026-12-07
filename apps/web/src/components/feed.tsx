@@ -38,10 +38,13 @@ const MIN_SOL_FOR_FEES = 0.002;
 export function Feed({
   tutorial,
   onTutorialDone,
+  onReplayTutorial,
 }: {
   /** Show the gesture tutorial on the first card. */
   tutorial: boolean;
   onTutorialDone: () => void;
+  /** Settings → replay tutorial. */
+  onReplayTutorial: () => void;
 }) {
   const feed = useFeed();
   const cards = feed?.cards ?? null;
@@ -169,6 +172,10 @@ export function Feed({
         upgraded={triggerOrders.upgraded}
         onDecrease={trader.decrease}
         onSetTriggers={trader.setTriggers}
+        cards={cards ?? []}
+        prefs={prefs}
+        onPrefs={setPrefs}
+        onReplayTutorial={onReplayTutorial}
       />
     </>
   );

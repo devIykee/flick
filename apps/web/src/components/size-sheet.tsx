@@ -1,27 +1,20 @@
 "use client";
 
-import {
-  computeLiquidationPriceUsd,
-  estimatePredictionMaxPayoutUsd,
-  LEVERAGE_CHIPS,
-  SIZE_CHIPS_USD,
-  type PythPriceSnapshot,
-} from "@flick/sdk";
+import { LEVERAGE_CHIPS, SIZE_CHIPS_USD, type PythPriceSnapshot } from "@flick/sdk";
 import type { MotionValue } from "framer-motion";
 import { useEffect, useState } from "react";
 
 import type { TradePrefs } from "@/hooks/use-trade-prefs";
 import type { FeedCard } from "@/lib/feed-types";
+import { perpOrderDetails, predictionOrderDetails } from "@/lib/trade-details";
 
+import { Details } from "./details";
 import { Pressable } from "./pressable";
+import { ScrollArea } from "./scroll-area";
+import { useSettings } from "./settings-provider";
 import { Sheet } from "./sheet";
 
-const HEIGHT_FRACTION = 0.4;
-
-function usd(v: number): string {
-  const digits = v >= 10_000 ? 0 : 2;
-  return v.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: digits, maximumFractionDigits: digits });
-}
+const HEIGHT_FRACTION = 0.72;
 
 function Chip({ selected, onPress, children }: { selected: boolean; onPress: () => void; children: string }) {
   return (
@@ -38,8 +31,9 @@ function Chip({ selected, onPress, children }: { selected: boolean; onPress: () 
 }
 
 /**
- * Size sheet (docs/ui.md c): size chips, leverage chips on perps, one line from SDK math, done.
- * Edits stay local until "done", so dismissing the sheet discards them.
+ * Size sheet (docs/ui.md c): size chips, leverage chips on perps, then every number behind the
+ * trade at the chosen size (fill, liquidation, fees, funding, open interest; or shares, payout,
+ * the exact resolution rule), then done. Edits stay local until "done", so dismissing discards them.
  */
 export function SizeSheet({
   open,
@@ -64,21 +58,18 @@ export function SizeSheet({
     if (open) setDraft(prefs);
   }, [open, prefs]);
 
+  const { slippageBps } = useSettings().settings;
   const isPerp = card?.kind === "perp";
-  let line = "";
-  if (card?.kind === "perp" && price && price.priceUsd > 0) {
-    const long = computeLiquidationPriceUsd(price.priceUsd, draft.leverage, true);
-    const short = computeLiquidationPriceUsd(price.priceUsd, draft.leverage, false);
-    line = `liquidation ${usd(long)} long · ${usd(short)} short`;
-  } else if (card?.kind === "prediction") {
-    const yes = estimatePredictionMaxPayoutUsd(draft.sizeUsd, "yes", card.probYes);
-    const no = estimatePredictionMaxPayoutUsd(draft.sizeUsd, "no", card.probYes);
-    line = `max payout ${usd(yes)} yes · ${usd(no)} no`;
-  }
+  const rows =
+    card?.kind === "perp"
+      ? perpOrderDetails(card, price, draft.sizeUsd, draft.leverage)
+      : card?.kind === "prediction"
+        ? predictionOrderDetails(card, draft.sizeUsd, slippageBps)
+        : [];
 
   return (
     <Sheet open={open} onClose={onClose} heightFraction={HEIGHT_FRACTION} progress={progress} label="size">
-      <div className="flex flex-1 flex-col px-2 pb-2">
+      <div className="flex min-h-0 flex-1 flex-col px-2 pb-2">
         <div className="flex gap-1">
           {SIZE_CHIPS_USD.map((s) => (
             <Chip key={s} selected={draft.sizeUsd === s} onPress={() => setDraft({ ...draft, sizeUsd: s })}>
@@ -95,9 +86,11 @@ export function SizeSheet({
             ))}
           </div>
         )}
-        <p className="mt-3 h-2.5 text-body text-muted">{line}</p>
+        <ScrollArea className="mt-2 flex-1">
+          <Details rows={rows} />
+        </ScrollArea>
         <Pressable
-          className="mt-auto h-6 w-full rounded-full bg-accent text-body font-semibold text-bg"
+          className="mt-2 h-6 w-full shrink-0 rounded-full bg-accent text-body font-semibold text-bg"
           onClick={() => onDone(draft)}
         >
           done

@@ -14,6 +14,26 @@ interface CardBase {
   sentimentPct: number | null;
 }
 
+/** On-chain `flick_perps` market terms and state, read at feed time. */
+export interface PerpStats {
+  /** Open and close fee, bps of notional. */
+  feeBps: number;
+  /** Liquidation when equity falls below this share of notional, bps. */
+  maintenanceMarginBps: number;
+  maxLeverage: number;
+  /** Minimum collateral per position, USD. */
+  minCollateralUsd: number;
+  longOiUsd: number;
+  shortOiUsd: number;
+  /** Per-side open-interest cap now (volatility-scaled share of pool TVL), USD. */
+  oiCapUsd: number;
+  /** Hourly funding as a fraction, positive when longs pay shorts. */
+  fundingPerHour: number;
+  /** Shared LP pool backing every perp, USD. */
+  poolTvlUsd: number;
+  paused: boolean;
+}
+
 /** A perp market card. The price comes live from Pyth on-chain; only history is in the feed. */
 export interface PerpCard extends CardBase {
   kind: "perp";
@@ -22,6 +42,8 @@ export interface PerpCard extends CardBase {
   marketId: number;
   /** Pyth price 24h ago, the base for the 24h change line. Null when history is unavailable. */
   open24hUsd: number | null;
+  /** Null when the market account could not be read. */
+  stats: PerpStats | null;
 }
 
 /** A binary prediction card backed by a live `$PREDICT` pm-AMM market. */
@@ -37,6 +59,15 @@ export interface PredictionCard extends CardBase {
   probYes: number;
   /** pm-AMM market PDA. */
   marketPda: string;
+  /** YES wins at or above this Pyth price at expiry; null for markets no resolver settles. */
+  strikeUsd: number | null;
+  /** Settled trustlessly by `flick_resolver` from Pyth (else by the market's authority). */
+  resolverBacked: boolean;
+  /** USDC held by the market's vault. Null when unread. */
+  liquidityUsd: number | null;
+  /** Wallets holding each side. Null when unread. */
+  yesHolders: number | null;
+  noHolders: number | null;
 }
 
 /** One card in the feed. */

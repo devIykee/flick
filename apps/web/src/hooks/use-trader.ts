@@ -8,10 +8,11 @@ import {
   PYTH_PRICE_ACCOUNTS,
   USDC_PRECISION,
 } from "@flick/sdk";
-import { PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
-import { useCallback } from "react";
+import { ComputeBudgetProgram, PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
+import { useCallback, useMemo } from "react";
 
 import type { SwipeDirection } from "@/components/swipe-card";
+import { SPEEDS, useSettings } from "@/components/settings-provider";
 import { useToast } from "@/components/toast";
 import { useFlickWallet } from "@/components/WalletProvider";
 import type { FeedCard } from "@/lib/feed-types";
@@ -39,6 +40,20 @@ function isFundsError(err: unknown): boolean {
   return /insufficient (funds|lamports)|custom program error: 0x1\b/i.test(msg);
 }
 
+/**
+ * Adds the user's priority fee (Settings → transaction speed) unless the transaction already
+ * sets a compute-unit price. Validators order by fee per compute unit, so a higher price lands
+ * sooner when blocks are busy.
+ */
+function withPriorityFee(tx: Transaction, microLamports: number): Transaction {
+  if (microLamports <= 0) return tx;
+  const setsPrice = tx.instructions.some(
+    (ix) => ix.programId.equals(ComputeBudgetProgram.programId) && ix.data[0] === 3
+  );
+  if (!setsPrice) tx.instructions.unshift(ComputeBudgetProgram.setComputeUnitPrice({ microLamports }));
+  return tx;
+}
+
 interface Job {
   pending: string;
   done: string;
@@ -55,8 +70,14 @@ interface Job {
  * @param onNeedFunds - Shows the out-of-funds toast.
  */
 export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
-  const wallet = useFlickWallet();
+  const baseWallet = useFlickWallet();
   const toast = useToast();
+  const { speed, slippageBps } = useSettings().settings;
+  // Every trade below signs through this wallet, so the speed setting applies to all of them.
+  const wallet = useMemo(
+    () => ({ ...baseWallet, signAndSend: (tx: Transaction) => baseWallet.signAndSend(withPriorityFee(tx, SPEEDS[speed])) }),
+    [baseWallet, speed]
+  );
 
   const run = useCallback(
     async function runJob(job: Job): Promise<void> {
@@ -96,7 +117,7 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
           : async () => {
               const marketPda = new PublicKey(card.marketPda);
               const side = direction === "right" ? "yes" : "no";
-              const minOutputMicro = await quoteMinOutputMicro(wallet.connection, marketPda, side, sizeUsd);
+              const minOutputMicro = await quoteMinOutputMicro(wallet.connection, marketPda, side, sizeUsd, slippageBps);
               return executePredictionSwipe({
                 connection: wallet.connection,
                 wallet,
@@ -108,7 +129,7 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
             };
       void run({ ...copy, failed: "trade failed. tap to retry.", exec });
     },
-    [run, wallet]
+    [run, wallet, slippageBps]
   );
 
   /** Positions sheet "close" on a perp. */

@@ -3,6 +3,8 @@ import {
   DEFAULT_FLICK_PERPS_PROGRAM_ID,
   DEVNET_USDC_MINT,
   getMarketPda,
+  getMarketRiskPda,
+  getPoolPda,
   PM_AMM_PROGRAM_ID,
   PYTH_FEED_IDS,
 } from "@flick/sdk";
@@ -11,6 +13,7 @@ import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 
 import type { FeedCard, FeedResponse, MarketSymbol, PerpCard, PredictionCard } from "@/lib/feed-types";
 import { PERP_MARKETS } from "@/lib/markets";
+import { decodeMarket, decodePool, decodeRisk, fundingRatePerHour, oiCapBps } from "@/lib/perp-accounts";
 import { probYesFromReserves } from "@/lib/prediction-price";
 import { fetchResolverTerms, type ResolverTerms } from "@/lib/resolver";
 import { fetchHistoricalUsd } from "@/lib/pyth-history";
@@ -25,6 +28,9 @@ const MAX_PREDICTIONS = 6;
 const FEED_IDS: readonly string[] = Object.values(PYTH_FEED_IDS);
 /** SPL token account size; the mint is at offset 0 and the amount (u64 LE) at 64. */
 const TOKEN_ACCOUNT_SIZE = 165;
+/** `MAX_LEVERAGE` and `MIN_COLLATERAL` in `programs/flick_perps/src/math.rs`. */
+const MAX_LEVERAGE = 10;
+const MIN_COLLATERAL_USD = 1;
 
 const PERPS_PROGRAM = new PublicKey(
   process.env.NEXT_PUBLIC_FLICK_PERPS_PROGRAM_ID ?? DEFAULT_FLICK_PERPS_PROGRAM_ID.toBase58()
@@ -40,24 +46,10 @@ async function holderCount(mint: PublicKey): Promise<number> {
   return accounts.filter(({ account }) => account.data.readBigUInt64LE(0) > 0n).length;
 }
 
-/** Share of YES holders among wallets holding either side, or null when nobody holds any. */
-async function yesHolderPct(yesMint: PublicKey, noMint: PublicKey): Promise<number | null> {
-  const [yes, no] = await Promise.all([holderCount(yesMint), holderCount(noMint)]);
-  return yes + no > 0 ? (yes / (yes + no)) * 100 : null;
-}
-
-/**
- * Share of long swipes from a `flick_perps` `Market` account, or null before the first swipe.
- * Layout (programs/flick_perps `Market`): 8 discriminator, u16 id, borsh string symbol,
- * [u8;32] feed, 3×u16, 4×u64, i128, i64, then `long_count` and `short_count` (u64 LE).
- */
-function longSwipePct(data: Buffer | undefined): number | null {
-  if (!data || data.length < 14) return null;
-  const offset = 8 + 2 + 4 + data.readUInt32LE(10) + 32 + 3 * 2 + 4 * 8 + 16 + 8;
-  if (data.length < offset + 16) return null;
-  const long = Number(data.readBigUInt64LE(offset));
-  const short = Number(data.readBigUInt64LE(offset + 8));
-  return long + short > 0 ? (long / (long + short)) * 100 : null;
+/** Wallets holding each side, or nulls when the read fails. */
+async function holders(yesMint: PublicKey, noMint: PublicKey): Promise<{ yes: number | null; no: number | null }> {
+  const [yes, no] = await Promise.all([holderCount(yesMint).catch(() => null), holderCount(noMint).catch(() => null)]);
+  return { yes, no };
 }
 
 /** Hourly USD closes for each feed over the last 24h, oldest first. */
@@ -76,19 +68,45 @@ async function perpCards(now: number): Promise<{ cards: PerpCard[]; history: His
     Promise.all(times.map((t) => fetchHistoricalUsd(FEED_IDS, t, DAY))),
     fetchHistoricalUsd(FEED_IDS, now - (now % 60) - DAY, 60),
     getConnection()
-      .getMultipleAccountsInfo(PERP_MARKETS.map(({ marketId }) => getMarketPda(marketId, PERPS_PROGRAM)[0]))
+      .getMultipleAccountsInfo([
+        getPoolPda(PERPS_PROGRAM)[0],
+        ...PERP_MARKETS.map(({ marketId }) => getMarketPda(marketId, PERPS_PROGRAM)[0]),
+        ...PERP_MARKETS.map(({ marketId }) => getMarketRiskPda(getMarketPda(marketId, PERPS_PROGRAM)[0], PERPS_PROGRAM)[0]),
+      ])
       .catch(() => []),
   ]);
+  const pool = marketInfos[0] ? decodePool(marketInfos[0].data) : null;
+  const n = PERP_MARKETS.length;
 
-  const cards = PERP_MARKETS.map(({ symbol, marketId }, i): PerpCard => ({
-    kind: "perp",
-    id: `perp-${symbol}`,
-    symbol,
-    marketId,
-    sparkline: sparklineFor(history, symbol),
-    open24hUsd: open24h?.[PYTH_FEED_IDS[symbol]] ?? null,
-    sentimentPct: longSwipePct(marketInfos[i]?.data),
-  }));
+  const cards = PERP_MARKETS.map(({ symbol, marketId }, i): PerpCard => {
+    const market = marketInfos[1 + i] ? decodeMarket(marketInfos[1 + i]!.data) : null;
+    const risk = marketInfos[1 + n + i] ? decodeRisk(marketInfos[1 + n + i]!.data) : null;
+    const swipes = market ? market.longCount + market.shortCount : 0;
+    return {
+      kind: "perp",
+      id: `perp-${symbol}`,
+      symbol,
+      marketId,
+      sparkline: sparklineFor(history, symbol),
+      open24hUsd: open24h?.[PYTH_FEED_IDS[symbol]] ?? null,
+      sentimentPct: market && swipes > 0 ? (market.longCount / swipes) * 100 : null,
+      stats:
+        market && pool
+          ? {
+              feeBps: pool.feeBps,
+              maintenanceMarginBps: market.maintenanceMarginBps,
+              maxLeverage: MAX_LEVERAGE,
+              minCollateralUsd: MIN_COLLATERAL_USD,
+              longOiUsd: market.longOiUsd,
+              shortOiUsd: market.shortOiUsd,
+              oiCapUsd: (pool.tvlUsd * oiCapBps(market, risk)) / 10_000,
+              fundingPerHour: fundingRatePerHour(market),
+              poolTvlUsd: pool.tvlUsd,
+              paused: market.paused,
+            }
+          : null,
+    };
+  });
   return { cards, history };
 }
 
@@ -111,7 +129,14 @@ async function predictions(
   ]);
   const allFlickMarkets = markets.filter((m) => m.account.collateralMint.equals(USDC_MINT)).map((m) => m.publicKey.toBase58());
 
-  type Candidate = { m: (typeof markets)[number]; name: string; symbol: MarketSymbol; expiryTs: number; probYes: number };
+  type Candidate = {
+    m: (typeof markets)[number];
+    name: string;
+    symbol: MarketSymbol;
+    expiryTs: number;
+    probYes: number;
+    term: ResolverTerms | undefined;
+  };
   const backed: Candidate[] = [];
   const unbacked = new Map<MarketSymbol, Candidate>();
   for (const m of markets) {
@@ -125,7 +150,7 @@ async function predictions(
     const symbol = term ? term.symbol : symbolInName(name);
     const probYes = probYesFromReserves(a, now);
     if (!symbol || !Number.isFinite(probYes)) continue;
-    const candidate = { m, name, symbol, expiryTs, probYes };
+    const candidate = { m, name, symbol, expiryTs, probYes, term };
     if (term) {
       backed.push(candidate);
       continue;
@@ -142,11 +167,17 @@ async function predictions(
     .sort((a, b) => (RANK.get(a.symbol) ?? 0) - (RANK.get(b.symbol) ?? 0) || a.expiryTs - b.expiryTs)
     .slice(0, MAX_PREDICTIONS);
 
-  const [sentiment, hourly] = await Promise.all([
-    Promise.all(chosen.map(({ m }) => yesHolderPct(m.account.yesMint, m.account.noMint).catch(() => null))),
+  const [held, vaults, hourly] = await Promise.all([
+    Promise.all(chosen.map(({ m }) => holders(m.account.yesMint, m.account.noMint))),
+    getConnection()
+      .getMultipleAccountsInfo(chosen.map(({ m }) => m.account.vault))
+      .catch(() => chosen.map(() => null)),
     history,
   ]);
-  const cards = chosen.map(({ m, name, symbol, expiryTs, probYes }, i): PredictionCard => ({
+  const cards = chosen.map(({ m, name, symbol, expiryTs, probYes, term }, i): PredictionCard => {
+    const { yes, no } = held[i] ?? { yes: null, no: null };
+    const vault = vaults[i];
+    return {
     kind: "prediction",
     id: `prediction-${m.publicKey.toBase58()}`,
     symbol,
@@ -155,8 +186,14 @@ async function predictions(
     probYes,
     marketPda: m.publicKey.toBase58(),
     sparkline: sparklineFor(hourly, symbol),
-    sentimentPct: sentiment[i] ?? null,
-  }));
+    sentimentPct: yes !== null && no !== null && yes + no > 0 ? (yes / (yes + no)) * 100 : null,
+    strikeUsd: term?.strikeUsd ?? null,
+    resolverBacked: term !== undefined,
+    liquidityUsd: vault && vault.data.length >= 72 ? Number(vault.data.readBigUInt64LE(64)) / 1e6 : null,
+    yesHolders: yes,
+    noHolders: no,
+    };
+  });
   return { cards, allFlickMarkets };
 }
 

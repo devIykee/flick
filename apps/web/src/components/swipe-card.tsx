@@ -33,6 +33,8 @@ import {
 } from "@/lib/physics";
 import { VelocityTracker } from "@/lib/velocity-tracker";
 
+import { useSettings } from "./settings-provider";
+
 /** Where a committed card goes: right = long/yes, left = short/no, up = skip. */
 export type SwipeDirection = "right" | "left" | "up";
 
@@ -99,6 +101,7 @@ export function SwipeCard({
   hint: SwipeDirection | null;
 }) {
   const reduceMotion = useReducedMotion() ?? false;
+  const { haptics } = useSettings().settings;
   const el = useRef<HTMLDivElement>(null);
   const width = useRef(390);
   const x = useMotionValue(0);
@@ -144,7 +147,7 @@ export function SwipeCard({
     (direction: SwipeDirection, vx: number, vy: number) => {
       if (committed.current) return;
       committed.current = true;
-      navigator.vibrate?.(12);
+      if (haptics) navigator.vibrate?.(12);
       onCommit(direction);
 
       if (reduceMotion) {
@@ -159,7 +162,7 @@ export function SwipeCard({
         animate(y, targetY, { ...SPRING.exit, velocity: vy }),
       ]).then(onExited);
     },
-    [onCommit, onExited, opacity, reduceMotion, x, y]
+    [haptics, onCommit, onExited, opacity, reduceMotion, x, y]
   );
 
   useImperativeHandle(

@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useFlickWallet } from "@/components/WalletProvider";
-import { fetchOpenPerpPositions, type OpenPositionItem } from "@/lib/flick";
-import { fetchPredictionPositions } from "@/lib/prediction-positions";
+import { fetchOpenPerpPositions } from "@/lib/flick";
+import { fetchPredictionPositions, type PositionItem } from "@/lib/prediction-positions";
 
 const POLL_MS = 10_000;
 
@@ -14,12 +14,12 @@ const POLL_MS = 10_000;
  * Perp PnL here is a snapshot; the sheet recomputes it from live prices every tick.
  */
 export function usePositions(predictionMarkets: readonly string[] | null): {
-  positions: OpenPositionItem[];
+  positions: PositionItem[];
   loaded: boolean;
   refresh: () => void;
 } {
   const { connection, publicKey } = useFlickWallet();
-  const [positions, setPositions] = useState<OpenPositionItem[]>([]);
+  const [positions, setPositions] = useState<PositionItem[]>([]);
   const [loaded, setLoaded] = useState(false);
   const inFlight = useRef(false);
 

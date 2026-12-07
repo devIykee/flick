@@ -223,12 +223,25 @@ Taken with Playwright at `390x844`, `deviceScaleFactor: 2`. Each has a `-grey` t
 
 - Order book, depth chart, candlestick charts, TradingView
 - Limit orders, stop loss, take profit, advanced order types *(take profit / stop loss and partial close were built anyway on 2026-12-06 at the owner's request; see Implementation Notes)*
-- Market creation by users
+- Market creation by users *(operators create markets in `/admin`, below; users still cannot)*
 - Search, filters, categories, watchlists
 - Comments, chat, profiles, follows, leaderboards, feeds of other users
-- Settings page, notifications, referrals, points, XP
+- Settings page, notifications, referrals, points, XP *(a settings view inside the positions sheet was added on 2026-12-07 at the owner's request; see Additions)*
 - Deposit or withdraw screens beyond the one-time devnet faucet in onboarding
 - Home dashboard or portfolio analytics page
+
+## Additions (2026-12-07, owner's request)
+
+The owner asked for less abstraction: every number behind a trade should be one tap away, plus a wallet, settings and an operator panel. They live inside the existing sheets, so the feed itself is unchanged.
+
+- **Size sheet (c), now 72% tall:** the chips, then a details list for the chosen size:
+  - perps: Pyth price and age, fill price each side (price ± confidence), liquidation each side, position size, fees, funding, open interest, cap per side and pool, leverage and collateral limits;
+  - predictions: yes / no price, shares bought, payout if right, fees and slippage, the exact rule (`yes if pyth SOL/USD ≥ $62.00 at mon, dec 7, 6:00pm UTC`), who settles it, liquidity, holders.
+- **Positions sheet (d):** every row expands to its numbers (perps: entry, price, liquidation, size, collateral, PnL %, funding per hour in dollars; predictions: shares, payout, price now and value, rule, resolution time). Partial close and TP/SL stay under perp rows.
+- **Bottom bar of the positions sheet, fixed:** left, the USDC balance with a wallet icon; right, a settings icon. Each swaps the sheet's content for its view, with a back chevron.
+  - **Wallet:** USDC balance, value in positions, total, SOL for fees and why, network, get devnet funds (the screen's accent), address with copy and explorer, export private key behind a warning, last 10 transactions with labels and explorer links.
+  - **Settings:** default size and leverage, transaction speed (normal / fast / turbo priority fee), prediction slippage (0.5–5%), haptics, replay tutorial, network (RPC latency, each price's age), how perps and predictions work, contract addresses.
+- **`/admin` (operators, not linked from the app, `noindex`):** locked by `ADMIN_SECRET`. Server config, keeper wallet, oracle freshness with "push now", pool / fees / insurance / TP/SL orders with "run keeper", perp markets, every resolver market with resolve and add-liquidity, mint test USDC to the keeper, and a new-market form that previews Pyth-derived terms before creating.
 
 ## Quality Checklist
 

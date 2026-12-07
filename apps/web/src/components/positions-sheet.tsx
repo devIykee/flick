@@ -1,17 +1,34 @@
 "use client";
 
-import { computeUnrealizedPnl1e6, USDC_PRECISION, type PythPriceSnapshot } from "@flick/sdk";
+import {
+  computeLiquidationPriceUsd,
+  computeUnrealizedPnl1e6,
+  DEFAULT_MAINTENANCE_MARGIN_BPS,
+  USDC_PRECISION,
+  type PythPriceSnapshot,
+} from "@flick/sdk";
 import NumberFlow from "@number-flow/react";
 import type { MotionValue } from "framer-motion";
-import { useState } from "react";
+import { ChevronLeft, Settings as SettingsIcon, Wallet } from "lucide-react";
+import { useEffect, useState } from "react";
 
+import type { TradePrefs } from "@/hooks/use-trade-prefs";
 import type { TriggerOrder } from "@/hooks/use-trigger-orders";
-
-import type { MarketSymbol } from "@/lib/feed-types";
+import type { FeedCard, MarketSymbol, PredictionCard } from "@/lib/feed-types";
 import type { OpenPositionItem } from "@/lib/flick";
+import type { PositionItem } from "@/lib/prediction-positions";
+import { resolutionRule, utcDateTime, type DetailRow } from "@/lib/trade-details";
 
+import { Details } from "./details";
 import { Pressable } from "./pressable";
+import { ScrollArea } from "./scroll-area";
+import { SettingsView } from "./settings-view";
 import { Sheet } from "./sheet";
+import { WalletView } from "./wallet-view";
+import { useFlickWallet } from "./WalletProvider";
+
+const ICON = { size: 20, strokeWidth: 1.5 } as const;
+type View = "positions" | "wallet" | "settings";
 
 const HEIGHT_FRACTION = 0.7;
 const to1e6 = (usd: number) => BigInt(Math.round(usd * USDC_PRECISION));
@@ -34,6 +51,60 @@ const TP_STEPS = [5, 10, 25] as const;
 const SL_STEPS = [5, 10, 25] as const;
 const usd = (v: number) =>
   v.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: v >= 10_000 ? 0 : 2 });
+
+/** The numbers behind an open perp, recomputed from the live price. */
+function perpRows(p: OpenPositionItem, price: PythPriceSnapshot | undefined, card: FeedCard | undefined): DetailRow[] {
+  const entry = p.entryPriceUsd ?? 0;
+  const lev = p.leverage ?? 1;
+  const isLong = p.side === "long";
+  const mm = card?.kind === "perp" && card.stats ? card.stats.maintenanceMarginBps : DEFAULT_MAINTENANCE_MARGIN_BPS;
+  const collateral = p.sizeUsd / lev;
+  const pnl = livePnlUsd(p, price);
+  const rows: DetailRow[] = [
+    { label: "entry", value: usd(entry) },
+    { label: "pyth price", value: price ? usd(price.priceUsd) : "—" },
+    { label: "liquidation", value: usd(computeLiquidationPriceUsd(entry, lev, isLong, mm)) },
+    { label: "position size", value: `${usd(p.sizeUsd)} · ${lev}x` },
+    { label: "collateral", value: usd(collateral) },
+    {
+      label: "pnl",
+      value: pnl === null ? "—" : `${pnl >= 0 ? "+" : ""}${usd(pnl)} (${((pnl / collateral) * 100).toFixed(1)}%)`,
+    },
+  ];
+  if (card?.kind === "perp" && card.stats) {
+    const f = card.stats.fundingPerHour;
+    const pays = (f > 0) === isLong;
+    rows.push({
+      label: "funding",
+      value: Math.abs(f) < 1e-8 ? "none right now" : `you ${pays ? "pay" : "earn"} ${usd(Math.abs(f) * p.sizeUsd)}/h`,
+    });
+  }
+  return rows;
+}
+
+/** The numbers behind a prediction holding: from its feed card when listed, else from the market itself. */
+function predictionRows(p: PositionItem, card: PredictionCard | undefined): DetailRow[] {
+  const rows: DetailRow[] = [{ label: "shares", value: `${p.sizeUsd.toFixed(2)} ${p.side}` }];
+  if (p.resolved) {
+    rows.push({ label: "outcome", value: p.canClaim ? `won · claim ${usd(p.sizeUsd)}` : "lost" });
+    return rows;
+  }
+  rows.push({ label: "pays if right", value: usd(p.sizeUsd) });
+  const probYes = card?.probYes ?? p.market?.probYes ?? null;
+  if (probYes !== null) {
+    const sidePrice = p.side === "yes" ? probYes : 1 - probYes;
+    rows.push({ label: "price now", value: `${Math.round(sidePrice * 100)}¢ · worth ${usd(p.sizeUsd * sidePrice)}` });
+  }
+  if (card) rows.push({ label: "rule", value: resolutionRule(card) });
+  const expiry = card?.expiryTs ?? p.market?.endTs;
+  if (expiry !== undefined) {
+    rows.push({
+      label: "resolves",
+      value: expiry * 1000 <= Date.now() ? `${utcDateTime(expiry)} · awaiting resolution` : utcDateTime(expiry),
+    });
+  }
+  return rows;
+}
 
 /** Trigger price `pct` away from entry in the profitable (`tp`) or losing (`sl`) direction. */
 function triggerPrice(entry: number, isLong: boolean, kind: "tp" | "sl", pct: number): number {
@@ -111,6 +182,7 @@ function PerpControls({
 function Row({
   p,
   price,
+  card,
   order,
   upgraded,
   onClose,
@@ -118,8 +190,10 @@ function Row({
   onDecrease,
   onSetTriggers,
 }: {
-  p: OpenPositionItem;
+  p: PositionItem;
   price: PythPriceSnapshot | undefined;
+  /** The feed card for this market, when it is still listed. */
+  card: FeedCard | undefined;
   order: TriggerOrder | undefined;
   /** The upgraded program (partial close, TP/SL) is live. */
   upgraded: boolean;
@@ -136,7 +210,6 @@ function Row({
   const sideColor = p.side === "long" || p.side === "yes" ? "text-long border-long" : "text-short border-short";
   const btn = "h-5 shrink-0 rounded-full border border-border px-2 text-body font-medium disabled:text-muted";
 
-  const expandable = isPerp && upgraded;
   const triggers = [
     order?.takeProfitUsd ? `tp ${usd(order.takeProfitUsd)}` : null,
     order?.stopLossUsd ? `sl ${usd(order.stopLossUsd)}` : null,
@@ -147,8 +220,7 @@ function Row({
       <button
         type="button"
         className="min-w-0 flex-1 text-left"
-        disabled={!expandable}
-        aria-expanded={expandable ? open : undefined}
+        aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
         <p className="truncate text-body font-semibold">{p.title}</p>
@@ -174,19 +246,47 @@ function Row({
           claim
         </Pressable>
       ) : (
-        <span className="shrink-0 px-2 text-body text-muted">{p.resolved ? "lost" : "pending"}</span>
+        <span className="shrink-0 px-2 text-body text-muted">
+          {p.resolved ? "lost" : p.market && p.market.endTs * 1000 <= Date.now() ? "resolving" : "open"}
+        </span>
       )}
     </div>
-    {expandable && open && <PerpControls p={p} order={order} onDecrease={onDecrease} onSetTriggers={onSetTriggers} />}
+    {open && (
+      <div className="pb-2">
+        <Details
+          rows={
+            isPerp ? perpRows(p, price, card) : predictionRows(p, card?.kind === "prediction" ? card : undefined)
+          }
+        />
+        {isPerp && upgraded && (
+          <div className="mt-2">
+            <PerpControls p={p} order={order} onDecrease={onDecrease} onSetTriggers={onSetTriggers} />
+          </div>
+        )}
+      </div>
+    )}
     </li>
   );
 }
 
+function SubHeader({ title, onBack }: { title: string; onBack: () => void }) {
+  return (
+    <div className="flex h-5 shrink-0 items-center gap-1 px-1">
+      <Pressable aria-label="back to positions" className="flex size-5 items-center justify-center" onClick={onBack}>
+        <ChevronLeft {...ICON} />
+      </Pressable>
+      <p className="text-body font-semibold">{title}</p>
+    </div>
+  );
+}
+
 /**
- * Positions sheet (docs/ui.md d): one list of on-chain positions. Perp PnL recomputes from the
- * live price every tick; close is disabled while that market's price is paused because the
- * program would reject it. Predictions show "pending" until resolved, then "claim" if won.
- * Once the upgraded program is live, tapping a perp row opens partial close and TP/SL.
+ * Positions sheet (docs/ui.md d): one list of on-chain positions. Tapping a row opens its
+ * numbers (entry, live price, liquidation, collateral, PnL, funding; or shares, value, the
+ * resolution rule) and, for perps on the upgraded program, partial close and TP/SL. Perp PnL
+ * recomputes from the live price every tick; close is disabled while that market's price is
+ * paused because the program would reject it. A bar fixed at the bottom shows the USDC balance
+ * (tap for the wallet) on the left and settings on the right; both open inside the sheet.
  */
 export function PositionsSheet({
   open,
@@ -195,19 +295,25 @@ export function PositionsSheet({
   positions,
   loaded,
   prices,
+  cards,
   onClosePosition,
   onClaim,
   orders,
   upgraded,
   onDecrease,
   onSetTriggers,
+  prefs,
+  onPrefs,
+  onReplayTutorial,
 }: {
   open: boolean;
   onClose: () => void;
   progress: MotionValue<number>;
-  positions: readonly OpenPositionItem[];
+  positions: readonly PositionItem[];
   loaded: boolean;
   prices: Partial<Record<MarketSymbol, PythPriceSnapshot>>;
+  /** Feed cards, for market terms behind each row. */
+  cards: readonly FeedCard[];
   onClosePosition: (p: OpenPositionItem) => void;
   onClaim: (p: OpenPositionItem) => void;
   /** TP/SL orders by perp market id. */
@@ -215,10 +321,46 @@ export function PositionsSheet({
   upgraded: boolean;
   onDecrease: (p: OpenPositionItem, pct: number) => void;
   onSetTriggers: (p: OpenPositionItem, tpUsd: number, slUsd: number) => void;
+  prefs: TradePrefs;
+  onPrefs: (next: TradePrefs) => void;
+  onReplayTutorial: () => void;
 }) {
+  const wallet = useFlickWallet();
+  const [view, setView] = useState<View>("positions");
+  // Every open starts on the list.
+  useEffect(() => {
+    if (open) setView("positions");
+  }, [open]);
+
+  const cardFor = (p: OpenPositionItem) =>
+    cards.find((c) => (p.kind === "perp" ? c.kind === "perp" && c.marketId === p.marketId : c.kind === "prediction" && c.marketPda === p.pmAmmMarketPda));
+
   return (
-    <Sheet open={open} onClose={onClose} heightFraction={HEIGHT_FRACTION} progress={progress} label="positions">
-      {loaded && positions.length === 0 ? (
+    <Sheet open={open} onClose={onClose} heightFraction={HEIGHT_FRACTION} progress={progress} label={view}>
+      {view === "wallet" ? (
+        <>
+          <SubHeader title="wallet" onBack={() => setView("positions")} />
+          <ScrollArea className="flex-1 px-2">
+            <WalletView positions={positions} prices={prices} cards={cards} active={open && view === "wallet"} />
+          </ScrollArea>
+        </>
+      ) : view === "settings" ? (
+        <>
+          <SubHeader title="settings" onBack={() => setView("positions")} />
+          <ScrollArea className="flex-1 px-2">
+            <SettingsView
+              prefs={prefs}
+              onPrefs={onPrefs}
+              prices={prices}
+              active={open && view === "settings"}
+              onReplayTutorial={() => {
+                onReplayTutorial();
+                onClose();
+              }}
+            />
+          </ScrollArea>
+        </>
+      ) : loaded && positions.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-2 pb-6">
           <p className="text-body text-muted">no positions. go flick something.</p>
           <Pressable className="h-6 rounded-full bg-accent px-4 text-body font-semibold text-bg" onClick={onClose}>
@@ -226,28 +368,46 @@ export function PositionsSheet({
           </Pressable>
         </div>
       ) : (
-        <ul
-          className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-2 pb-2"
-          // A list taller than the sheet scrolls; then only the grabber drags the sheet.
-          onPointerDown={(e) => {
-            if (e.currentTarget.scrollHeight > e.currentTarget.clientHeight) e.stopPropagation();
-          }}
-        >
-          {positions.map((p) => (
-            <Row
-              key={p.id}
-              p={p}
-              price={isMarketSymbol(p.title) ? prices[p.title] : undefined}
-              order={p.marketId === undefined ? undefined : orders[p.marketId]}
-              upgraded={upgraded}
-              onClose={() => onClosePosition(p)}
-              onClaim={() => onClaim(p)}
-              onDecrease={(pct) => onDecrease(p, pct)}
-              onSetTriggers={(tp, sl) => onSetTriggers(p, tp, sl)}
-            />
-          ))}
-        </ul>
+        <ScrollArea className="flex-1 px-2 pb-2">
+          <ul>
+            {positions.map((p) => (
+              <Row
+                key={p.id}
+                p={p}
+                price={isMarketSymbol(p.title) ? prices[p.title] : undefined}
+                card={cardFor(p)}
+                order={p.marketId === undefined ? undefined : orders[p.marketId]}
+                upgraded={upgraded}
+                onClose={() => onClosePosition(p)}
+                onClaim={() => onClaim(p)}
+                onDecrease={(pct) => onDecrease(p, pct)}
+                onSetTriggers={(tp, sl) => onSetTriggers(p, tp, sl)}
+              />
+            ))}
+          </ul>
+        </ScrollArea>
       )}
+      <div className="pb-safe flex h-7 shrink-0 items-center justify-between border-t border-border px-2">
+        <Pressable
+          aria-label="wallet"
+          aria-pressed={view === "wallet"}
+          className="-ml-1 flex h-5 items-center gap-1 rounded-full px-1 text-body font-semibold tabular-nums"
+          onClick={() => setView(view === "wallet" ? "positions" : "wallet")}
+        >
+          <Wallet {...ICON} />
+          {wallet.balancesLoaded
+            ? wallet.usdcBalance.toLocaleString("en-US", { style: "currency", currency: "USD" })
+            : "—"}
+        </Pressable>
+        <Pressable
+          aria-label="settings"
+          aria-pressed={view === "settings"}
+          className="-mr-1 flex size-5 items-center justify-center"
+          onClick={() => setView(view === "settings" ? "positions" : "settings")}
+        >
+          <SettingsIcon {...ICON} />
+        </Pressable>
+      </div>
     </Sheet>
   );
 }
