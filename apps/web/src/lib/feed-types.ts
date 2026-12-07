@@ -50,7 +50,7 @@ export interface PerpCard extends CardBase {
 
 /** A real-world event behind a prediction (football, basketball), from TheSportsDB. */
 export interface EventInfo {
-  sport: "football" | "basketball";
+  sport: "football" | "basketball" | "american football" | "hockey";
   league: string;
   home: string;
   away: string;
@@ -68,6 +68,19 @@ export interface EventInfo {
   world: { yes: number; url: string } | null;
 }
 
+/** A real-world question mirrored from another prediction market (Polymarket). */
+export interface ExternalInfo {
+  source: "polymarket";
+  /** weather, culture, tech, science, economy, politics, nfl, tennis. */
+  category: string;
+  /** The full question as the source words it. */
+  question: string;
+  /** The source's YES price now, 0..1. */
+  sourceYes: number | null;
+  image: string | null;
+  url: string;
+}
+
 /** A binary prediction card backed by a live `$PREDICT` pm-AMM market. */
 export interface PredictionCard extends CardBase {
   kind: "prediction";
@@ -75,6 +88,8 @@ export interface PredictionCard extends CardBase {
   symbol: AssetSymbol | null;
   /** The match behind a sports market; null for price markets. */
   event: EventInfo | null;
+  /** The source market behind a mirrored real-world question; null otherwise. */
+  external: ExternalInfo | null;
   /** The market's on-chain name. */
   question: string;
   /** Resolution time, Unix seconds: the resolver's expiry when one exists, else `end_ts`. */

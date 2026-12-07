@@ -12,6 +12,7 @@ import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 
 import { ASSET_SYMBOLS, ASSETS, type AssetSymbol } from "@/lib/assets";
 import { keeperKeypair } from "@/lib/keeper";
+import { lookupExternal, mirrorSourceId, splitMirrorName } from "@/lib/external-markets";
 import { eventMedia, lookupEvent, sportsEventId } from "@/lib/sports";
 import { worldHomeWinOdds } from "@/lib/world";
 import type { EventInfo, FeedCard, FeedResponse, PerpCard, PredictionCard } from "@/lib/feed-types";
@@ -30,6 +31,10 @@ const SPARKLINE_POINTS = 25;
 const MAX_PREDICTIONS = 40;
 /** Sports markets per feed; each costs a few cached TheSportsDB lookups. */
 const MAX_SPORTS = 12;
+/** Mirrored real-world markets per feed. */
+const MAX_MIRRORS = 16;
+/** The production keeper (public key), whose sports and world markets the feed lists. */
+const DEFAULT_KEEPER_ADDRESS = "5MBpd9sxTziAYRGJPEkoK82jAQnZNDyF9zaFzLxi7hvp";
 /** History for every listed asset: perps and prediction underlyings share one Hermes call per hour. */
 const FEED_IDS: readonly string[] = ASSET_SYMBOLS.map((s) => ASSETS[s].feedId);
 /** SPL token account size; the mint is at offset 0 and the amount (u64 LE) at 64. */
@@ -58,6 +63,23 @@ async function holders(yesMint: PublicKey, noMint: PublicKey): Promise<{ yes: nu
   return { yes, no };
 }
 
+/** Last 25 hourly closes and the price 24h ago from Coinbase's public candles, or null. */
+async function coinbaseHourly(symbol: string): Promise<{ closes: number[]; open24h: number | null } | null> {
+  try {
+    const res = await fetch(`https://api.exchange.coinbase.com/products/${symbol}-USD/candles?granularity=3600`, {
+      headers: { "User-Agent": "flick" },
+      next: { revalidate: 300 },
+    });
+    if (!res.ok) return null;
+    // Rows are [time, low, high, open, close, volume], newest first.
+    const rows = ((await res.json()) as number[][]).slice(0, SPARKLINE_POINTS).reverse();
+    const closes = rows.map((r) => r[4]!).filter((v) => v > 0);
+    return closes.length > 1 ? { closes, open24h: rows[0]?.[3] ?? null } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Hourly USD closes for each feed over the last 24h, oldest first. */
 type History = Awaited<ReturnType<typeof fetchHistoricalUsd>>[];
 
@@ -84,6 +106,11 @@ async function perpCards(now: number): Promise<{ cards: PerpCard[]; history: His
   const pool = marketInfos[0] ? decodePool(marketInfos[0].data) : null;
   const n = PERP_MARKETS.length;
 
+  // Without Pyth history (no PYTH_API_KEY), draw the line from Coinbase's public hourly candles
+  // instead of leaving the card without a chart.
+  const fallback = await Promise.all(
+    PERP_MARKETS.map(({ symbol }) => (sparklineFor(history, symbol).length > 1 ? Promise.resolve(null) : coinbaseHourly(symbol)))
+  );
   const cards = PERP_MARKETS.map(({ symbol, marketId }, i): PerpCard => {
     const market = marketInfos[1 + i] ? decodeMarket(marketInfos[1 + i]!.data) : null;
     const risk = marketInfos[1 + n + i] ? decodeRisk(marketInfos[1 + n + i]!.data) : null;
@@ -93,8 +120,8 @@ async function perpCards(now: number): Promise<{ cards: PerpCard[]; history: His
       id: `perp-${symbol}`,
       symbol,
       marketId,
-      sparkline: sparklineFor(history, symbol),
-      open24hUsd: open24h?.[ASSETS[symbol].feedId] ?? null,
+      sparkline: fallback[i]?.closes ?? sparklineFor(history, symbol),
+      open24hUsd: open24h?.[ASSETS[symbol].feedId] ?? fallback[i]?.open24h ?? null,
       sentimentPct: market && swipes > 0 ? (market.longCount / swipes) * 100 : null,
       stats:
         market && pool
@@ -144,7 +171,10 @@ async function predictions(
     term: ResolverTerms | undefined;
   };
   const backed: Candidate[] = [];
-  const keeper = keeperKeypair()?.publicKey ?? null;
+  // The keeper's address is public; the secret is only needed to sign, so production lists
+  // keeper-made sports and world markets even before KEEPER_SECRET_KEY is configured.
+  const keeper = keeperKeypair()?.publicKey ?? new PublicKey(process.env.KEEPER_ADDRESS ?? DEFAULT_KEEPER_ADDRESS);
+  const mirrorCandidatesSeen: { m: (typeof markets)[number]; name: string; expiryTs: number; probYes: number; sourceId: string }[] = [];
   const sportsCandidates: { m: (typeof markets)[number]; name: string; expiryTs: number; probYes: number; idEvent: string }[] = [];
   const unbacked = new Map<AssetSymbol, Candidate>();
   for (const m of markets) {
@@ -156,9 +186,17 @@ async function predictions(
     if (BigInt(a.lZero.toString()) === 0n) continue;
     const name = Buffer.from(a.name).toString("utf8").replace(/\0+$/, "").trim();
     // Sports markets: our keeper's, with an id derived from a TheSportsDB event (lib/sports.ts).
+    const sourceId = mirrorSourceId(BigInt(a.marketId.toString()));
+    if (sourceId !== null) {
+      if (a.authority.equals(keeper)) {
+        const probYes = probYesFromReserves(a, now);
+        if (Number.isFinite(probYes)) mirrorCandidatesSeen.push({ m, name, expiryTs, probYes, sourceId });
+      }
+      continue;
+    }
     const idEvent = sportsEventId(BigInt(a.marketId.toString()));
     if (idEvent !== null) {
-      if (keeper && a.authority.equals(keeper)) {
+      if (a.authority.equals(keeper)) {
         const probYes = probYesFromReserves(a, now);
         if (Number.isFinite(probYes)) sportsCandidates.push({ m, name, expiryTs, probYes, idEvent });
       }
@@ -200,6 +238,7 @@ async function predictions(
     id: `prediction-${m.publicKey.toBase58()}`,
     symbol,
     event: null,
+    external: null,
     question: name,
     expiryTs,
     probYes,
@@ -213,8 +252,55 @@ async function predictions(
     noHolders: no,
     };
   });
-  const sportsCards = await Promise.all(sports.map((c) => sportsCard(c).catch(() => null)));
-  return { cards: [...cards, ...sportsCards.filter((c): c is PredictionCard => c !== null)], allFlickMarkets };
+  const [sportsCards, worldCards] = await Promise.all([
+    Promise.all(sports.map((c) => sportsCard(c).catch(() => null))),
+    Promise.all(mirrorCandidatesSeen.slice(0, MAX_MIRRORS).map((c) => mirrorCard(c).catch(() => null))),
+  ]);
+  return {
+    cards: [...cards, ...[...sportsCards, ...worldCards].filter((c): c is PredictionCard => c !== null)],
+    allFlickMarkets,
+  };
+}
+
+/** A mirrored real-world question as a card: Polymarket's wording, image and live odds. */
+async function mirrorCard(c: {
+  m: { publicKey: PublicKey; account: { yesMint: PublicKey; noMint: PublicKey; vault: PublicKey } };
+  name: string;
+  expiryTs: number;
+  probYes: number;
+  sourceId: string;
+}): Promise<PredictionCard | null> {
+  const { question, category } = splitMirrorName(c.name);
+  const [src, held, vault] = await Promise.all([
+    lookupExternal(c.sourceId, category),
+    holders(c.m.account.yesMint, c.m.account.noMint),
+    getConnection().getAccountInfo(c.m.account.vault).catch(() => null),
+  ]);
+  return {
+    kind: "prediction",
+    id: `prediction-${c.m.publicKey.toBase58()}`,
+    symbol: null,
+    event: null,
+    external: {
+      source: "polymarket",
+      category,
+      question: src?.question ?? question,
+      sourceYes: src && !src.closed ? src.yes : null,
+      image: src?.image ?? null,
+      url: src?.url ?? "https://polymarket.com",
+    },
+    question: src?.question ?? question,
+    expiryTs: c.expiryTs,
+    probYes: c.probYes,
+    marketPda: c.m.publicKey.toBase58(),
+    sparkline: [],
+    sentimentPct: held.yes !== null && held.no !== null && held.yes + held.no > 0 ? (held.yes / (held.yes + held.no)) * 100 : null,
+    strikeUsd: null,
+    resolverBacked: false,
+    liquidityUsd: vault && vault.data.length >= 72 ? Number(vault.data.readBigUInt64LE(64)) / 1e6 : null,
+    yesHolders: held.yes,
+    noHolders: held.no,
+  };
 }
 
 /** A football / basketball market as a card: the fixture, badges, highlights, TV and World odds. */
@@ -248,6 +334,7 @@ async function sportsCard(c: {
     id: `prediction-${c.m.publicKey.toBase58()}`,
     symbol: null,
     event,
+    external: null,
     question: c.name,
     expiryTs: c.expiryTs,
     probYes: c.probYes,

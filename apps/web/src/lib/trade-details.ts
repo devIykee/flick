@@ -90,6 +90,7 @@ export function sharesFor(stakeUsd: number, sidePrice: number): number {
 
 /** The exact settlement rule, in words. */
 export function resolutionRule(card: PredictionCard): string {
+  if (card.external) return `same outcome as polymarket's market · ends ${utcDateTime(card.expiryTs)}`;
   if (card.event) {
     const outcome = card.event.sport === "football" ? `${card.event.away} win or a draw = no` : `${card.event.away} win = no`;
     return `yes if ${card.event.home} win · ${outcome} · final score from TheSportsDB`;
@@ -117,7 +118,9 @@ export function predictionOrderDetails(card: PredictionCard, stakeUsd: number, s
         ? "automatically from pyth · no admin key"
         : card.event
           ? "by flick's keeper from the final score"
-          : "by the market creator",
+          : card.external
+            ? "by flick's keeper when polymarket resolves"
+            : "by the market creator",
     },
   ];
   if (card.liquidityUsd !== null) rows.push({ label: "liquidity", value: usd(card.liquidityUsd) });

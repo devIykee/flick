@@ -6,6 +6,7 @@ import "@/lib/buffer-polyfill";
 import { motion, useMotionValue, useMotionValueEvent, useTransform } from "framer-motion";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { useBalances } from "@/components/balance-provider";
 import { useFlickWallet } from "@/components/WalletProvider";
 import { useFeed } from "@/hooks/use-feed";
 import { useLivePrices } from "@/hooks/use-live-prices";
@@ -16,18 +17,19 @@ import { usePositions } from "@/hooks/use-positions";
 import { useTrader } from "@/hooks/use-trader";
 import { useTriggerOrders } from "@/hooks/use-trigger-orders";
 import { useTradePrefs } from "@/hooks/use-trade-prefs";
-import type { FeedCard } from "@/lib/feed-types";
+import type { FeedCard, PerpCard } from "@/lib/feed-types";
 import { PERP_MARKETS } from "@/lib/markets";
 import { FEED_SCALE_UNDER_SHEET } from "@/lib/physics";
 
 import { CardStack } from "./card-stack";
+import { MarketSheet } from "./market-sheet";
 import { PositionsSheet } from "./positions-sheet";
 import { SizeSheet } from "./size-sheet";
 import { SkeletonCard } from "./skeleton-card";
 import { useToast } from "./toast";
 import { TopBar } from "./top-bar";
 
-type OpenSheet = "size" | "positions" | null;
+type OpenSheet = "size" | "positions" | "market" | null;
 
 /** SOL kept back for fees; below it a trade cannot be paid for even with USDC. */
 const MIN_SOL_FOR_FEES = 0.002;
@@ -60,23 +62,25 @@ export function Feed({
   const [sizeCard, setSizeCard] = useState<FeedCard | null>(null);
   const ready = cards !== null && Object.keys(prices).length > 0;
   const wallet = useFlickWallet();
+  const balances = useBalances();
   const toast = useToast();
   // Unknown balances do not block: the trade itself would fail and say so.
   const tradeBlocked =
-    wallet.balancesLoaded && (wallet.usdcBalance < prefs.sizeUsd || wallet.solBalance < MIN_SOL_FOR_FEES);
+    balances.loaded && (balances.usdc < prefs.sizeUsd || balances.sol < MIN_SOL_FOR_FEES);
 
   const needFunds = useCallback(() => {
     const getFunds = async () => {
       const pending = toast.show({ tone: "neutral", text: "getting devnet funds", spinner: true });
       try {
         await wallet.fundWallet();
+        await balances.refresh();
         toast.hide(pending);
       } catch {
         toast.show({ tone: "short", text: "faucet failed. tap to retry.", onPress: () => void getFunds() });
       }
     };
     toast.show({ tone: "neutral", text: "not enough devnet funds", action: { label: "get funds", onPress: () => void getFunds() } });
-  }, [toast, wallet]);
+  }, [toast, wallet, balances]);
 
   const { positions, loaded: positionsLoaded, refresh: refreshPositions } = usePositions(feed?.predictionMarkets ?? null);
   const triggerOrders = useTriggerOrders();
@@ -121,6 +125,12 @@ export function Feed({
     if (main.current) main.current.style.borderRadius = p > 0.001 ? "24px 24px 0 0" : "0";
   });
 
+  const [marketCard, setMarketCard] = useState<PerpCard | null>(null);
+  const openMarket = useCallback((card: FeedCard) => {
+    if (card.kind !== "perp") return;
+    setMarketCard(card);
+    setSheet("market");
+  }, []);
   const openSize = useCallback((card: FeedCard) => {
     setSizeCard(card);
     setSheet("size");
@@ -137,11 +147,11 @@ export function Feed({
               cards={cards}
               prices={prices}
               spot={spot}
-              phoenix={phoenix}
               positions={positions}
               sizeUsd={prefs.sizeUsd}
               leverage={prefs.leverage}
               onOpenSize={openSize}
+              onOpenMarket={openMarket}
               onSwipe={onSwipe}
               interactive={sheet === null}
               tradeBlocked={tradeBlocked}
@@ -154,6 +164,20 @@ export function Feed({
           )}
         </div>
       </motion.main>
+      <MarketSheet
+        open={sheet === "market"}
+        onClose={close}
+        progress={progress}
+        card={marketCard}
+        price={marketCard ? prices[marketCard.symbol] : undefined}
+        phoenixMark={marketCard ? phoenix[marketCard.symbol] : undefined}
+        prefs={prefs}
+        onTrade={(card, direction) => {
+          if (tradeBlocked) return needFunds();
+          trader.trade(card, direction, prefs.sizeUsd, prefs.leverage);
+          close();
+        }}
+      />
       <SizeSheet
         open={sheet === "size"}
         onClose={close}

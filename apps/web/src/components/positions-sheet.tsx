@@ -25,7 +25,7 @@ import { ScrollArea } from "./scroll-area";
 import { SettingsView } from "./settings-view";
 import { Sheet } from "./sheet";
 import { WalletView } from "./wallet-view";
-import { useFlickWallet } from "./WalletProvider";
+import { useBalances } from "./balance-provider";
 
 const ICON = { size: 20, strokeWidth: 1.5 } as const;
 type View = "positions" | "wallet" | "settings";
@@ -325,7 +325,7 @@ export function PositionsSheet({
   onPrefs: (next: TradePrefs) => void;
   onReplayTutorial: () => void;
 }) {
-  const wallet = useFlickWallet();
+  const balances = useBalances();
   const [view, setView] = useState<View>("positions");
   // Every open starts on the list.
   useEffect(() => {
@@ -395,8 +395,8 @@ export function PositionsSheet({
           onClick={() => setView(view === "wallet" ? "positions" : "wallet")}
         >
           <Wallet {...ICON} />
-          {wallet.balancesLoaded
-            ? wallet.usdcBalance.toLocaleString("en-US", { style: "currency", currency: "USD" })
+          {balances.loaded
+            ? balances.usdc.toLocaleString("en-US", { style: "currency", currency: "USD" })
             : "—"}
         </Pressable>
         <Pressable

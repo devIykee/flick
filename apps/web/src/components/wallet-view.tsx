@@ -6,6 +6,7 @@ import { Copy, ExternalLink, Fingerprint, KeyRound, RefreshCw } from "lucide-rea
 import { useState } from "react";
 
 import { useActivity } from "@/hooks/use-activity";
+import { useBalances } from "./balance-provider";
 import { usePasskey } from "@/hooks/use-passkey";
 import type { FeedCard, MarketSymbol } from "@/lib/feed-types";
 import { devnetExplorerTxUrl } from "@/lib/flick";
@@ -67,6 +68,7 @@ export function WalletView({
   active: boolean;
 }) {
   const wallet = useFlickWallet();
+  const balances = useBalances();
   const toast = useToast();
   const activity = useActivity(active);
   const passkey = usePasskey(positions.length);
@@ -87,6 +89,7 @@ export function WalletView({
     const pending = toast.show({ tone: "neutral", text: "getting devnet funds", spinner: true });
     try {
       await wallet.fundWallet();
+      await balances.refresh();
       toast.hide(pending);
       toast.show({ tone: "long", text: "devnet funds added", autoDismissMs: 2500 });
       void activity.reload();
@@ -100,15 +103,15 @@ export function WalletView({
       <div>
         <p className="text-label font-medium text-muted uppercase">usdc balance</p>
         <p className="text-price font-bold tracking-tight tabular-nums">
-          {wallet.balancesLoaded ? usd(wallet.usdcBalance) : "—"}
+          {balances.loaded ? usd(balances.usdc) : "—"}
         </p>
         <Details
           rows={[
             { label: "in positions", value: usd(inPositions) },
-            { label: "total", value: wallet.balancesLoaded ? usd(wallet.usdcBalance + inPositions) : "—" },
+            { label: "total", value: balances.loaded ? usd(balances.usdc + inPositions) : "—" },
             {
               label: "sol for fees",
-              value: wallet.balancesLoaded ? `${wallet.solBalance.toFixed(4)} SOL` : "—",
+              value: balances.loaded ? `${balances.sol.toFixed(4)} SOL` : "—",
             },
             { label: "why sol", value: "network fees and account deposits, refunded when a position closes" },
             { label: "network", value: "solana devnet · test funds, no real value" },

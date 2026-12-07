@@ -4,6 +4,7 @@ import { motion } from "framer-motion";
 import { LoaderCircle } from "lucide-react";
 import { useState } from "react";
 
+import { useBalances } from "@/components/balance-provider";
 import { useFlickWallet } from "@/components/WalletProvider";
 import { usePasskey } from "@/hooks/use-passkey";
 import { SPRING } from "@/lib/physics";
@@ -17,7 +18,8 @@ import { Pressable } from "./pressable";
  * instead and gets the same wallet back.
  */
 export function Onboarding({ onDone }: { onDone: () => void }) {
-  const { balancesLoaded, isFunding, fundWallet } = useFlickWallet();
+  const { isFunding, fundWallet } = useFlickWallet();
+  const { loaded: balancesLoaded, refresh: refreshBalances } = useBalances();
   const [failed, setFailed] = useState(false);
   const passkey = usePasskey(0);
 
@@ -25,6 +27,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     setFailed(false);
     try {
       await fundWallet();
+      await refreshBalances();
       onDone();
     } catch {
       setFailed(true);

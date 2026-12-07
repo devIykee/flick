@@ -122,7 +122,7 @@ export function FeedCard({
   since,
   position,
   active = false,
-  phoenixMark,
+  onChartPress,
   sizeUsd,
   leverage,
   onSizePress,
@@ -138,8 +138,8 @@ export function FeedCard({
   position?: PositionItem;
   /** Top card: plays its highlights. */
   active?: boolean;
-  /** Phoenix's live mainnet mark price for this perp. */
-  phoenixMark?: number;
+  /** Tap on a perp's chart: opens the full market view. */
+  onChartPress?: () => void;
   sizeUsd: number;
   leverage: number;
   /** Opens the size sheet. */
@@ -226,7 +226,24 @@ export function FeedCard({
             <NumberFlow value={change24h} format={CHANGE} locales="en-US" prefix="24h " />
           )}
         </div>
-        <div className="mt-3">
+        <div
+          className="mt-3"
+          // A tap (not a drag) on a perp's chart opens the market view. The card captures the
+          // pointer, so the release is read on window; any real movement stays a swipe.
+          onPointerDown={(e) => {
+            if (!isPerp || !onChartPress) return;
+            const x0 = e.clientX;
+            const y0 = e.clientY;
+            const t0 = performance.now();
+            window.addEventListener(
+              "pointerup",
+              (up) => {
+                if (Math.hypot(up.clientX - x0, up.clientY - y0) < 8 && performance.now() - t0 < 350) onChartPress();
+              },
+              { once: true }
+            );
+          }}
+        >
           <Sparkline points={range.length > 0 ? range : card.sparkline} reference={strike} />
         </div>
         <div className="mt-1 h-2.5 text-body text-muted tabular-nums">
@@ -238,23 +255,7 @@ export function FeedCard({
             `yes ${Math.round(yes * 100)}¢ · no ${Math.round((1 - yes) * 100)}¢ · pays $1`
           )}
         </div>
-        <p className="mt-0.5 h-2.5 truncate text-body text-muted">
-          {sinceText ??
-            (isPerp && phoenixMark ? (
-              <a
-                href="https://phoenix.trade"
-                target="_blank"
-                rel="noreferrer"
-                // Links inside the card must not start a card drag.
-                onPointerDown={(e) => e.stopPropagation()}
-                className="tabular-nums"
-              >
-                {`phoenix mainnet ${formatUsd(phoenixMark)} ↗`}
-              </a>
-            ) : (
-              ""
-            ))}
-        </p>
+        <p className="mt-0.5 h-2.5 truncate text-body text-muted">{sinceText ?? ""}</p>
       </div>
       )}
 
