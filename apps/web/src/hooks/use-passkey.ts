@@ -6,10 +6,13 @@ import { useBalances } from "@/components/balance-provider";
 import { useToast } from "@/components/toast";
 import { useFlickWallet } from "@/components/WalletProvider";
 import {
+  adoptImportedWallet,
   adoptWallet,
   createPasskeyWallet,
   currentPasskeyLink,
+  parsePrivateKey,
   passkeysAvailable,
+  PasskeyNeedsVerifyError,
   PasskeyUnsupportedError,
   walletFromPasskey,
   type PasskeyLink,
@@ -17,9 +20,9 @@ import {
 import { sweepWallet } from "@/lib/wallet-sweep";
 
 /**
- * Passkey sign-in for the embedded wallet. Both flows bring the current browser wallet's funds
- * along (unless it has open positions, which cannot move), then switch the app to the
- * passkey-derived wallet.
+ * Passkey sign-in & private-key recovery for the embedded wallet. Both flows bring the current
+ * browser wallet's funds along (unless it has open positions, which cannot move), then switch the
+ * app to the restored or newly created wallet.
  *
  * @param openPositions - Positions held by the current wallet; switching is refused while any are open.
  */
@@ -30,6 +33,8 @@ export function usePasskey(openPositions: number) {
   const [link, setLink] = useState<PasskeyLink | null>(null);
   const [supported, setSupported] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [pendingCredentialId, setPendingCredentialId] = useState<string | null>(null);
 
   useEffect(() => {
     setLink(currentPasskeyLink());
@@ -38,47 +43,115 @@ export function usePasskey(openPositions: number) {
 
   const linked = link !== null && wallet.publicKey?.toBase58() === link.address;
 
+  const ensureCanSwitch = useCallback((): boolean => {
+    // Audit #9: open positions block the switch even with no free balance, or they would be
+    // orphaned under a wallet this device no longer holds.
+    if (!linked && openPositions > 0) {
+      const msg = "Close your open positions first — they can't move to another wallet.";
+      setError(msg);
+      toast.show({ tone: "short", text: msg, autoDismissMs: 4500 });
+      return false;
+    }
+    // Verify storage is writable before sweeping funds so private browsing can never orphan them.
+    try {
+      window.localStorage.setItem("__flick_probe__", "1");
+      window.localStorage.removeItem("__flick_probe__");
+      return true;
+    } catch {
+      const msg = "This browser blocks storage. Turn off private browsing to save a wallet.";
+      setError(msg);
+      toast.show({ tone: "short", text: msg, autoDismissMs: 4500 });
+      return false;
+    }
+  }, [linked, openPositions, toast]);
+
   const run = useCallback(
-    async (mode: "create" | "sign-in") => {
-      // Audit #9: open positions block the switch even with no free balance, or they would be
-      // orphaned under a wallet this device no longer holds.
-      if (!linked && openPositions > 0) {
-        toast.show({ tone: "short", text: "close your positions first. they can't move to another wallet.", autoDismissMs: 4000 });
-        return;
-      }
-      // Verify storage is writable before sweeping funds so private browsing can never orphan them.
-      try {
-        window.localStorage.setItem("__flick_probe__", "1");
-        window.localStorage.removeItem("__flick_probe__");
-      } catch {
-        toast.show({ tone: "short", text: "this browser blocks storage. turn off private browsing.", autoDismissMs: 4000 });
-        return;
-      }
+    async (mode: "create" | "sign-in", verifyCredId?: string) => {
+      if (!ensureCanSwitch()) return;
       const hasFunds = balances.usdc > 0 || balances.sol > 0.001;
       setBusy(true);
+      setError(null);
       try {
-        const { keypair, credentialId } = mode === "create" ? await createPasskeyWallet() : await walletFromPasskey();
+        const { keypair, credentialId } =
+          mode === "create" && !verifyCredId
+            ? await createPasskeyWallet()
+            : await walletFromPasskey(verifyCredId);
+        setPendingCredentialId(null);
         if (!linked && hasFunds && wallet.publicKey && !wallet.publicKey.equals(keypair.publicKey)) {
-          const pending = toast.show({ tone: "neutral", text: "moving your funds to the passkey wallet", spinner: true });
+          const pending = toast.show({ tone: "neutral", text: "Moving your funds to the passkey wallet", spinner: true });
           await sweepWallet(wallet, keypair.publicKey);
           toast.hide(pending);
         }
-        if (!adoptWallet(keypair, credentialId)) {
-          toast.show({ tone: "short", text: "this browser blocks storage. turn off private browsing.", autoDismissMs: 4000 });
+        const ok = adoptWallet(keypair, credentialId, mode === "sign-in");
+        if (!ok) {
+          const msg = "This browser blocks storage. Turn off private browsing.";
+          setError(msg);
+          toast.show({ tone: "short", text: msg, autoDismissMs: 4500 });
         }
       } catch (err) {
+        if (err instanceof PasskeyNeedsVerifyError) {
+          setPendingCredentialId(err.credentialId);
+          setError(err.message);
+          toast.show({ tone: "neutral", text: err.message, autoDismissMs: 5000 });
+          return;
+        }
+        // Clear pending auto-fund flag if creation failed so reopening doesn't auto-fund the wrong wallet.
+        if (mode === "create") {
+          try {
+            window.sessionStorage.removeItem("flick_fund_after_passkey");
+          } catch {
+            // Ignore.
+          }
+        }
         const unsupported = err instanceof PasskeyUnsupportedError;
         const cancelled = err instanceof DOMException && (err.name === "NotAllowedError" || err.name === "AbortError");
+        const msg = unsupported
+          ? err.message
+          : cancelled
+            ? mode === "sign-in"
+              ? "No passkey found for this site (or prompt was dismissed). Try 'Continue without passkey' or import your private key."
+              : "Passkey prompt was dismissed or blocked. Try again, or use 'Continue without passkey'."
+            : "Passkey sign-in failed on this browser. Use 'Continue without passkey' or import your private key.";
+        setError(msg);
         toast.show({
           tone: cancelled ? "neutral" : "short",
-          text: unsupported ? err.message : cancelled ? "passkey cancelled" : "passkey failed. try again.",
-          autoDismissMs: 4000,
+          text: msg,
+          autoDismissMs: 5000,
         });
       } finally {
         setBusy(false);
       }
     },
-    [linked, openPositions, toast, wallet, balances.usdc, balances.sol]
+    [ensureCanSwitch, linked, toast, wallet, balances.usdc, balances.sol]
+  );
+
+  const importKey = useCallback(
+    async (raw: string) => {
+      if (!ensureCanSwitch()) return;
+      setBusy(true);
+      setError(null);
+      try {
+        const keypair = parsePrivateKey(raw);
+        const hasFunds = balances.usdc > 0 || balances.sol > 0.001;
+        if (!linked && hasFunds && wallet.publicKey && !wallet.publicKey.equals(keypair.publicKey)) {
+          const pending = toast.show({ tone: "neutral", text: "Moving your funds to the imported wallet", spinner: true });
+          await sweepWallet(wallet, keypair.publicKey);
+          toast.hide(pending);
+        }
+        if (!adoptImportedWallet(keypair)) {
+          const msg = "This browser blocks storage. Turn off private browsing.";
+          setError(msg);
+          toast.show({ tone: "short", text: msg, autoDismissMs: 4500 });
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Could not import private key.";
+        setError(msg);
+        toast.show({ tone: "short", text: msg, autoDismissMs: 4500 });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [ensureCanSwitch, linked, toast, wallet, balances.usdc, balances.sol]
   );
 
   /** Forget this device's wallet; the passkey brings it back. */
@@ -93,5 +166,17 @@ export function usePasskey(openPositions: number) {
     window.location.reload();
   }, []);
 
-  return { supported, linked, busy, create: () => run("create"), signIn: () => run("sign-in"), signOut };
+  return {
+    supported,
+    linked,
+    busy,
+    error,
+    pendingCredentialId,
+    clearError: () => setError(null),
+    create: () => run("create"),
+    finishCreate: () => (pendingCredentialId ? run("create", pendingCredentialId) : run("create")),
+    signIn: () => run("sign-in"),
+    importKey,
+    signOut,
+  };
 }

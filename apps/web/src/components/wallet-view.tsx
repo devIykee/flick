@@ -77,6 +77,7 @@ export function WalletView({
   const activity = useActivity(active);
   const passkey = usePasskey(positions.length);
   const [revealKey, setRevealKey] = useState(false);
+  const [importDraft, setImportDraft] = useState("");
   const [showAll, setShowAll] = useState(false);
   const [editingHandle, setEditingHandle] = useState(false);
   const [handleDraft, setHandleDraft] = useState("");
@@ -330,6 +331,27 @@ export function WalletView({
               Done
             </Pressable>
           </div>
+          <div className="mt-2 border-t border-border pt-1.5">
+            <p className="text-[12px] font-semibold text-text">Or restore another account</p>
+            <div className="mt-1 flex gap-1">
+              <input
+                type="password"
+                value={importDraft}
+                onChange={(e) => setImportDraft(e.target.value)}
+                placeholder="Paste base58 private key…"
+                autoComplete="off"
+                spellCheck={false}
+                className="h-[36px] min-w-0 flex-1 rounded-full border border-border bg-bg px-1.5 text-[13px] text-text placeholder:text-muted/70 focus:border-accent focus:outline-none"
+              />
+              <Pressable
+                className="h-[36px] shrink-0 rounded-full bg-accent px-1.75 text-[12px] font-semibold text-on-accent disabled:opacity-50"
+                disabled={passkey.busy || !importDraft.trim()}
+                onClick={() => void passkey.importKey(importDraft)}
+              >
+                Import
+              </Pressable>
+            </div>
+          </div>
         </div>
       ) : (
         <div className="flex gap-1">
@@ -339,22 +361,34 @@ export function WalletView({
           </Pressable>
           <Pressable
             className={action}
-            aria-label={passkey.linked ? "sign out of this device" : "secure with passkey"}
+            aria-label={passkey.linked ? "sign out of this device" : passkey.pendingCredentialId ? "finish passkey setup" : "secure with passkey"}
             disabled={!passkey.supported || passkey.busy}
-            onClick={() => (passkey.linked ? passkey.signOut() : void passkey.create())}
+            onClick={() =>
+              passkey.linked
+                ? passkey.signOut()
+                : passkey.pendingCredentialId
+                  ? void passkey.finishCreate()
+                  : void passkey.create()
+            }
           >
             <Fingerprint size={16} strokeWidth={1.8} />
-            {passkey.linked ? "Sign Out" : "Passkey"}
+            {passkey.linked ? "Sign Out" : passkey.pendingCredentialId ? "Finish" : "Passkey"}
           </Pressable>
-          <Pressable className={action} aria-label="export private key" onClick={() => setRevealKey(true)}>
+          <Pressable className={action} aria-label="export or import private key" onClick={() => setRevealKey(true)}>
             <KeyRound size={16} strokeWidth={1.8} />
-            Export
+            Keys
           </Pressable>
           <Pressable className={action} onClick={() => void activity.reload()}>
             <RefreshCw size={16} strokeWidth={1.8} />
             Refresh
           </Pressable>
         </div>
+      )}
+
+      {passkey.error && (
+        <p className="rounded-[12px] border border-short/30 bg-short/10 px-1.5 py-1 text-[12px] leading-[17px] font-medium text-short">
+          {passkey.error}
+        </p>
       )}
 
       {/* Receive Address & Framed QR */}

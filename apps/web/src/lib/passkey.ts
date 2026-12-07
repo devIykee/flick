@@ -1,6 +1,7 @@
 "use client";
 
 import { Keypair } from "@solana/web3.js";
+import bs58 from "bs58";
 
 /**
  * Passkey-derived wallet (WebAuthn PRF extension, W3C WebAuthn Level 3 §10.1.4).
@@ -20,6 +21,7 @@ const HKDF_INFO = new TextEncoder().encode("flick/solana-ed25519-seed");
 const WALLET_STORAGE_KEY = "flick_devnet_wallet_v1";
 /** Which passkey (if any) the stored wallet came from. */
 const PASSKEY_STORAGE_KEY = "flick_passkey_v1";
+const ONBOARDED_STORAGE_KEY = "flick_onboarded_v1";
 
 /** Stored marker: the current wallet is derived from this passkey. */
 export interface PasskeyLink {
@@ -29,7 +31,20 @@ export interface PasskeyLink {
 
 export class PasskeyUnsupportedError extends Error {
   constructor() {
-    super("this browser can't derive a wallet from a passkey. use safari 18 / ios 18, chrome 116+, or android.");
+    super("This device's passkey manager doesn't support wallet derivation (WebAuthn PRF). Use 'Continue without passkey' below, or import a private key.");
+  }
+}
+
+/**
+ * Thrown when `credentials.create()` succeeded on Android/iOS without inline PRF output and the
+ * browser blocked the chained `credentials.get()` prompt because user activation was consumed.
+ * A single fresh tap calling `walletFromPasskey(credentialId)` completes setup.
+ */
+export class PasskeyNeedsVerifyError extends Error {
+  readonly credentialId: string;
+  constructor(credentialId: string) {
+    super("Passkey created! Tap 'Finish Passkey Setup' below to unlock your wallet.");
+    this.credentialId = credentialId;
   }
 }
 
@@ -94,8 +109,10 @@ export async function walletFromPasskey(credentialId?: string): Promise<{ keypai
 }
 
 /**
- * Creates a new passkey for this site and returns the wallet it derives. Some platforms (iOS)
- * only report PRF support at creation, so the secret comes from an immediate sign-in with it.
+ * Creates a new passkey for this site and returns the wallet it derives. Some platforms (iOS and
+ * Android Chrome with Google Password Manager) only report PRF support at creation and require a
+ * follow-up `credentials.get()` call — if the browser blocks the chained prompt, we throw
+ * `PasskeyNeedsVerifyError(id)` so the user can finish with one fresh tap.
  */
 export async function createPasskeyWallet(): Promise<{ keypair: Keypair; credentialId: string }> {
   if (!passkeysAvailable()) throw new PasskeyUnsupportedError();
@@ -118,7 +135,43 @@ export async function createPasskeyWallet(): Promise<{ keypair: Keypair; credent
   if (prf) return { keypair: Keypair.fromSeed(await seedFromPrf(prf)), credentialId: id };
   const ext = cred.getClientExtensionResults() as { prf?: { enabled?: boolean } };
   if (ext.prf?.enabled === false) throw new PasskeyUnsupportedError();
-  return walletFromPasskey(id);
+  try {
+    return await walletFromPasskey(id);
+  } catch (err) {
+    if (err instanceof PasskeyUnsupportedError) throw err;
+    // Android Chrome / Safari often block a second WebAuthn prompt in the same tap gesture.
+    throw new PasskeyNeedsVerifyError(id);
+  }
+}
+
+/** Parses a Solana private key exported from Flick, Solflare, or Phantom (base58 or JSON byte array). */
+export function parsePrivateKey(raw: string): Keypair {
+  const trimmed = raw.trim();
+  if (!trimmed) throw new Error("Paste your private key first.");
+  if (trimmed.startsWith("[")) {
+    let arr: unknown;
+    try {
+      arr = JSON.parse(trimmed);
+    } catch {
+      throw new Error("Invalid JSON private key.");
+    }
+    if (!Array.isArray(arr) || !arr.every((n) => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 255)) {
+      throw new Error("Invalid private key byte array.");
+    }
+    const bytes = Uint8Array.from(arr as number[]);
+    if (bytes.length === 64) return Keypair.fromSecretKey(bytes);
+    if (bytes.length === 32) return Keypair.fromSeed(bytes);
+    throw new Error("Private key must be 32 or 64 bytes.");
+  }
+  let bytes: Uint8Array;
+  try {
+    bytes = bs58.decode(trimmed);
+  } catch {
+    throw new Error("Invalid base58 private key.");
+  }
+  if (bytes.length === 64) return Keypair.fromSecretKey(bytes);
+  if (bytes.length === 32) return Keypair.fromSeed(bytes);
+  throw new Error("Invalid private key length.");
 }
 
 /** The passkey the current wallet was derived from, or null for a browser-only wallet. */
@@ -135,11 +188,25 @@ export function currentPasskeyLink(): PasskeyLink | null {
  * Makes `keypair` the app's wallet and reloads, so the wallet provider starts from it. Returns
  * false when storage is blocked (private browsing): the wallet cannot be switched then.
  */
-export function adoptWallet(keypair: Keypair, credentialId: string): boolean {
+export function adoptWallet(keypair: Keypair, credentialId: string, markOnboarded = false): boolean {
   try {
     window.localStorage.setItem(WALLET_STORAGE_KEY, JSON.stringify(Array.from(keypair.secretKey)));
     const link: PasskeyLink = { credentialId, address: keypair.publicKey.toBase58() };
     window.localStorage.setItem(PASSKEY_STORAGE_KEY, JSON.stringify(link));
+    if (markOnboarded) window.localStorage.setItem(ONBOARDED_STORAGE_KEY, "1");
+  } catch {
+    return false;
+  }
+  window.location.reload();
+  return true;
+}
+
+/** Restores a previous account from an exported private key and reloads directly into the app. */
+export function adoptImportedWallet(keypair: Keypair): boolean {
+  try {
+    window.localStorage.setItem(WALLET_STORAGE_KEY, JSON.stringify(Array.from(keypair.secretKey)));
+    window.localStorage.removeItem(PASSKEY_STORAGE_KEY);
+    window.localStorage.setItem(ONBOARDED_STORAGE_KEY, "1");
   } catch {
     return false;
   }

@@ -160,7 +160,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 </span>
               ) : null}
 
-              <span className="min-w-0 flex-1 truncate px-0.5">{spec.text}</span>
+              <span className="line-clamp-2 min-w-0 flex-1 px-0.5 leading-[18px]">{spec.text}</span>
 
               {spec.action && (
                 <button
