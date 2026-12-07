@@ -22,6 +22,7 @@ import { PERP_MARKETS } from "@/lib/markets";
 import { FEED_SCALE_UNDER_SHEET } from "@/lib/physics";
 
 import { CardStack } from "./card-stack";
+import { useSettings } from "./settings-provider";
 import { ConfirmSheet, type PendingTrade } from "./confirm-sheet";
 import { LeaderboardSheet } from "./leaderboard-sheet";
 import { MarketSheet } from "./market-sheet";
@@ -139,10 +140,23 @@ export function Feed({
   // Every trade (swipe, key, button, trading view, size sheet) waits here for confirmation.
   const [pending, setPending] = useState<PendingTrade | null>(null);
   const stackCommit = useRef<{ commit: (direction: "left" | "right") => void } | null>(null);
-  const requestTrade = useCallback((trade: PendingTrade) => {
-    setPending(trade);
-    setSheet("confirm");
-  }, []);
+  const { confirmTrades } = useSettings().settings;
+  const requestTrade = useCallback(
+    (trade: PendingTrade) => {
+      // Instant mode (settings): a set-up, funded wallet trades straight away. Without a wallet
+      // the sheet still shows, because it is where wallet setup starts.
+      if (!confirmTrades && walletReady) {
+        if (balances.loaded && (balances.usdc < trade.sizeUsd || balances.sol < MIN_SOL_FOR_FEES)) return needFunds();
+        trader.trade(trade.card, trade.direction, trade.sizeUsd, trade.leverage);
+        setSheet(null);
+        if (trade.fromStack) stackCommit.current?.commit(trade.direction);
+        return;
+      }
+      setPending(trade);
+      setSheet("confirm");
+    },
+    [confirmTrades, walletReady, balances, needFunds, trader]
+  );
   const confirmTrade = useCallback(
     (take: string) => {
       if (!pending) return;
