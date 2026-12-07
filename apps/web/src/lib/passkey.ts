@@ -73,7 +73,16 @@ export async function walletFromPasskey(credentialId?: string): Promise<{ keypai
       rpId: window.location.hostname,
       userVerification: "required",
       allowCredentials: credentialId
-        ? [{ type: "public-key", id: Uint8Array.from(atob(credentialId.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)) }]
+        ? [
+            {
+              type: "public-key",
+              id: (() => {
+                const b64 = credentialId.replace(/-/g, "+").replace(/_/g, "/");
+                const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+                return Uint8Array.from(atob(padded), (c) => c.charCodeAt(0));
+              })(),
+            },
+          ]
         : [],
       extensions: { prf: { eval: { first: PRF_SALT } } } as AuthenticationExtensionsClientInputs,
     },

@@ -38,11 +38,19 @@ export function usePasskey(openPositions: number) {
 
   const run = useCallback(
     async (mode: "create" | "sign-in") => {
-      const hasFunds = wallet.usdcBalance > 0 || wallet.solBalance > 0.001;
-      if (!linked && hasFunds && openPositions > 0) {
+      if (!linked && openPositions > 0) {
         toast.show({ tone: "short", text: "close your positions first. they can't move to another wallet.", autoDismissMs: 4000 });
         return;
       }
+      // Verify storage is writable before sweeping funds so private browsing can never orphan them.
+      try {
+        window.localStorage.setItem("__flick_probe__", "1");
+        window.localStorage.removeItem("__flick_probe__");
+      } catch {
+        toast.show({ tone: "short", text: "this browser blocks storage. turn off private browsing.", autoDismissMs: 4000 });
+        return;
+      }
+      const hasFunds = wallet.usdcBalance > 0 || wallet.solBalance > 0.001;
       setBusy(true);
       try {
         const { keypair, credentialId } = mode === "create" ? await createPasskeyWallet() : await walletFromPasskey();

@@ -319,6 +319,7 @@ export async function resolveSportsMarkets(keeper: Keypair): Promise<{ market: s
   );
   const out: { market: string; outcome: string }[] = [];
   for (const m of mine) {
+    if (out.length >= MAX_RESOLUTIONS_PER_RUN) break;
     const idEvent = sportsEventId(BigInt(m.account.marketId.toString()))!;
     const ev = await lookupEvent(idEvent);
     if (!ev?.finished || ev.homeScore === null || ev.awayScore === null) {

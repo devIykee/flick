@@ -129,8 +129,10 @@ export async function lookupEvent(idEvent: string): Promise<(Fixture & { finishe
   if (!e) return null;
   const f = toFixture(e);
   if (!f) return null;
-  const homeScore = e.intHomeScore === null || e.intHomeScore === "" ? null : Number(e.intHomeScore);
-  const awayScore = e.intAwayScore === null || e.intAwayScore === "" ? null : Number(e.intAwayScore);
+  const homeRaw = e.intHomeScore === null || e.intHomeScore === "" ? null : Number(e.intHomeScore);
+  const awayRaw = e.intAwayScore === null || e.intAwayScore === "" ? null : Number(e.intAwayScore);
+  const homeScore = homeRaw !== null && Number.isInteger(homeRaw) && homeRaw >= 0 ? homeRaw : null;
+  const awayScore = awayRaw !== null && Number.isInteger(awayRaw) && awayRaw >= 0 ? awayRaw : null;
   const finished = ["FT", "AET", "PEN", "Match Finished"].includes(e.strStatus ?? "") && homeScore !== null && awayScore !== null;
   return { ...f, finished, homeScore, awayScore, status: e.strStatus };
 }
@@ -141,6 +143,9 @@ function youtubeId(url: string | null): string | null {
   const m = /(?:v=|youtu\.be\/|embed\/)([\w-]{11})/.exec(url);
   return m?.[1] ?? null;
 }
+
+const httpsUrl = (url: string | null | undefined): string | null =>
+  typeof url === "string" && url.startsWith("https://") ? url : null;
 
 /** Badges, the latest official highlights for either team, and who shows the match where. */
 export async function eventMedia(f: Fixture): Promise<EventMedia> {
@@ -153,8 +158,8 @@ export async function eventMedia(f: Fixture): Promise<EventMedia> {
   ]);
   const withVideo = [...(homeLast?.results ?? []), ...(awayLast?.results ?? [])].find((e) => youtubeId(e.strVideo));
   return {
-    homeBadge: home?.teams?.[0]?.strBadge ?? null,
-    awayBadge: away?.teams?.[0]?.strBadge ?? null,
+    homeBadge: httpsUrl(home?.teams?.[0]?.strBadge),
+    awayBadge: httpsUrl(away?.teams?.[0]?.strBadge),
     highlightsVideoId: youtubeId(withVideo?.strVideo ?? null),
     highlightsTitle: withVideo?.strEvent ?? null,
     tv: (tv?.tvevent ?? []).slice(0, 6).map((t) => ({ channel: t.strChannel, country: t.strCountry })),
