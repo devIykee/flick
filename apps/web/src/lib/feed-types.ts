@@ -69,9 +69,9 @@ export interface EventInfo {
   world: { yes: number; url: string } | null;
 }
 
-/** A real-world question mirrored from another prediction market (Polymarket). */
+/** A real-world question mirrored from another prediction market (Polymarket or Panta). */
 export interface ExternalInfo {
-  source: "polymarket";
+  source: "polymarket" | "panta";
   /** weather, culture, tech, science, economy, politics, nfl, tennis. */
   category: string;
   /** The full question as the source words it. */

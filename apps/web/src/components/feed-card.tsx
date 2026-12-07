@@ -42,7 +42,8 @@ function ExternalMedia({ external }: { external: ExternalInfo }) {
       {external.image && <Image src={external.image} alt="" fill sizes="400px" className="object-cover opacity-80" unoptimized />}
       <div className="absolute inset-0 bg-scrim/35" aria-hidden />
       <span className="absolute bottom-1 left-1 rounded-full bg-scrim/60 px-1 text-label font-medium text-on-media">
-        {`via ${external.source}`}
+        {/* Panta's terms require exactly "Powered by Panta" next to its data. */}
+        {external.source === "panta" ? "Powered by Panta" : `via ${external.source}`}
       </span>
     </div>
   );

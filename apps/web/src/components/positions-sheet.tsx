@@ -18,6 +18,7 @@ import type { FeedCard, MarketSymbol, PredictionCard } from "@/lib/feed-types";
 import type { OpenPositionItem } from "@/lib/flick";
 import type { PositionItem } from "@/lib/prediction-positions";
 import { resolutionRule, utcDateTime, type DetailRow } from "@/lib/trade-details";
+import { ASSET_COLORS, addressGradient } from "@/lib/colors";
 
 import { Details } from "./details";
 import { Pressable } from "./pressable";
@@ -217,6 +218,13 @@ function Row({
   return (
     <li>
     <div className="flex items-center gap-2 py-1.5">
+      <span
+        aria-hidden
+        className="flex size-5 shrink-0 items-center justify-center rounded-full text-label font-bold text-white uppercase"
+        style={{ background: (p.kind === "perp" && ASSET_COLORS[p.title]) || addressGradient(p.title), textShadow: "0 1px 2px rgb(0 0 0 / 0.35)" }}
+      >
+        {p.title.replace(/^will /i, "").slice(0, 1)}
+      </span>
       <button
         type="button"
         className="min-w-0 flex-1 text-left"

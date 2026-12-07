@@ -12,7 +12,7 @@ import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 
 import { ASSET_SYMBOLS, ASSETS, type AssetSymbol } from "@/lib/assets";
 import { keeperKeypair } from "@/lib/keeper";
-import { lookupExternal, mirrorSourceId, splitMirrorName } from "@/lib/external-markets";
+import { type ExternalSource, lookupExternal, mirrorSource, splitMirrorName } from "@/lib/external-markets";
 import { eventMedia, lookupEvent, sportsEventId } from "@/lib/sports";
 import { bestGap, pantaQuote, polymarketHomeWin, worldQuote, type VenueQuote } from "@/lib/venues";
 import type { EventInfo, FeedCard, FeedResponse, PerpCard, PredictionCard } from "@/lib/feed-types";
@@ -174,7 +174,7 @@ async function predictions(
   // The keeper's address is public; the secret is only needed to sign, so production lists
   // keeper-made sports and world markets even before KEEPER_SECRET_KEY is configured.
   const keeper = keeperKeypair()?.publicKey ?? new PublicKey(process.env.KEEPER_ADDRESS ?? DEFAULT_KEEPER_ADDRESS);
-  const mirrorCandidatesSeen: { m: (typeof markets)[number]; name: string; expiryTs: number; probYes: number; sourceId: string }[] = [];
+  const mirrorCandidatesSeen: { m: (typeof markets)[number]; name: string; expiryTs: number; probYes: number; from: { source: ExternalSource; key: string } }[] = [];
   const sportsCandidates: { m: (typeof markets)[number]; name: string; expiryTs: number; probYes: number; idEvent: string }[] = [];
   const unbacked = new Map<AssetSymbol, Candidate>();
   for (const m of markets) {
@@ -186,11 +186,11 @@ async function predictions(
     if (BigInt(a.lZero.toString()) === 0n) continue;
     const name = Buffer.from(a.name).toString("utf8").replace(/\0+$/, "").trim();
     // Sports markets: our keeper's, with an id derived from a TheSportsDB event (lib/sports.ts).
-    const sourceId = mirrorSourceId(BigInt(a.marketId.toString()));
-    if (sourceId !== null) {
+    const from = mirrorSource(BigInt(a.marketId.toString()));
+    if (from !== null) {
       if (a.authority.equals(keeper)) {
         const probYes = probYesFromReserves(a, now);
-        if (Number.isFinite(probYes)) mirrorCandidatesSeen.push({ m, name, expiryTs, probYes, sourceId });
+        if (Number.isFinite(probYes)) mirrorCandidatesSeen.push({ m, name, expiryTs, probYes, from });
       }
       continue;
     }
@@ -272,24 +272,25 @@ async function predictions(
   };
 }
 
-/** A mirrored real-world question as a card: Polymarket's wording, image and live odds. */
+/** A mirrored real-world question as a card: the source's wording, image and live odds. */
 async function mirrorCard(c: {
   m: { publicKey: PublicKey; account: { yesMint: PublicKey; noMint: PublicKey; vault: PublicKey } };
   name: string;
   expiryTs: number;
   probYes: number;
-  sourceId: string;
+  from: { source: ExternalSource; key: string };
 }): Promise<PredictionCard | null> {
   const { question, category } = splitMirrorName(c.name);
   const [src, world, panta, held, vault] = await Promise.all([
-    lookupExternal(c.sourceId, category),
+    lookupExternal(c.from.source, c.from.key, category),
     worldQuote(question),
-    pantaQuote(question),
+    // A Panta mirror already carries Panta's price.
+    c.from.source === "panta" ? Promise.resolve(null) : pantaQuote(question),
     holders(c.m.account.yesMint, c.m.account.noMint),
     getConnection().getAccountInfo(c.m.account.vault).catch(() => null),
   ]);
   const mirrorVenues = [
-    src && !src.closed ? ({ venue: "polymarket", yes: src.yes, url: src.url } as VenueQuote) : null,
+    src && !src.closed && Number.isFinite(src.yes) ? ({ venue: c.from.source, yes: src.yes, url: src.url } as VenueQuote) : null,
     world,
     panta,
   ].filter((q): q is VenueQuote => q !== null);
@@ -301,12 +302,12 @@ async function mirrorCard(c: {
     venues: mirrorVenues,
     gap: bestGap([{ venue: "flick", yes: c.probYes, url: "" }, ...mirrorVenues]),
     external: {
-      source: "polymarket",
+      source: c.from.source,
       category,
       question: src?.question ?? question,
       sourceYes: src && !src.closed ? src.yes : null,
       image: src?.image ?? null,
-      url: src?.url ?? "https://polymarket.com",
+      url: src?.url ?? (c.from.source === "panta" ? "https://panta.market" : "https://polymarket.com"),
     },
     question: src?.question ?? question,
     expiryTs: c.expiryTs,

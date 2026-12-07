@@ -90,7 +90,7 @@ export function sharesFor(stakeUsd: number, sidePrice: number): number {
 
 /** The exact settlement rule, in words. */
 export function resolutionRule(card: PredictionCard): string {
-  if (card.external) return `same outcome as polymarket's market · ends ${utcDateTime(card.expiryTs)}`;
+  if (card.external) return `same outcome as ${card.external.source}'s market · ends ${utcDateTime(card.expiryTs)}`;
   if (card.event) {
     const outcome = card.event.sport === "football" ? `${card.event.away} win or a draw = no` : `${card.event.away} win = no`;
     return `yes if ${card.event.home} win · ${outcome} · final score from TheSportsDB`;
@@ -119,7 +119,7 @@ export function predictionOrderDetails(card: PredictionCard, stakeUsd: number, s
         : card.event
           ? "by flick's keeper from the final score"
           : card.external
-            ? "by flick's keeper when polymarket resolves"
+            ? `by flick's keeper when ${card.external.source} resolves`
             : "by the market creator",
     },
   ];
@@ -133,7 +133,7 @@ export function predictionOrderDetails(card: PredictionCard, stakeUsd: number, s
       value: `yes on ${g.buyYesOn} ${Math.round(g.yesPrice * 100)}¢ + no on ${g.buyNoOn} ${Math.round(g.noPrice * 100)}¢ pays $1 either way: ${Math.round(g.edge * 100)}¢ before fees and spreads`,
     });
   }
-  if (card.venues.some((v) => v.venue === "panta")) rows.push({ label: "data", value: "Powered by Panta" });
+  if (card.external?.source === "panta" || card.venues.some((v) => v.venue === "panta")) rows.push({ label: "data", value: "Powered by Panta" });
   if (card.liquidityUsd !== null) rows.push({ label: "liquidity", value: usd(card.liquidityUsd) });
   if (card.yesHolders !== null && card.noHolders !== null) {
     rows.push({ label: "holders", value: `${card.yesHolders} yes · ${card.noHolders} no` });

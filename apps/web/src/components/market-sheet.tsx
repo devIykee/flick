@@ -10,6 +10,7 @@ import { TIMEFRAMES, type Candle, type Timeframe } from "@/app/api/candles/route
 import type { MarketActivity } from "@/app/api/market/route";
 import type { TradePrefs } from "@/hooks/use-trade-prefs";
 import { ASSETS, formatUsd } from "@/lib/assets";
+import { ASSET_COLORS, ASSET_SOLID, addressGradient } from "@/lib/colors";
 import type { PerpCard } from "@/lib/feed-types";
 import { priceFormat } from "@/lib/format";
 import { ago, fundingLabel, usd, usdCompact } from "@/lib/trade-details";
@@ -31,10 +32,13 @@ const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 const explorer = (kind: "tx" | "address", id: string) => `https://explorer.solana.com/${kind}/${id}?cluster=devnet`;
 const signed = (v: number) => `${v >= 0 ? "+" : "−"}${usd(Math.abs(v))}`;
 
-/** A neutral circle with the first characters of an address or ticker; no colour, no images. */
-function Monogram({ text, size = "size-5" }: { text: string; size?: string }) {
+/** A round avatar: an asset's brand colour, or a gradient unique to a wallet address. */
+function Monogram({ text, background, size = "size-5" }: { text: string; background: string; size?: string }) {
   return (
-    <span className={`flex ${size} shrink-0 items-center justify-center rounded-full border border-border bg-surface text-label font-semibold uppercase`}>
+    <span
+      className={`flex ${size} shrink-0 items-center justify-center rounded-full text-label font-bold text-white uppercase`}
+      style={{ background, textShadow: "0 1px 2px rgb(0 0 0 / 0.35)" }}
+    >
       {text}
     </span>
   );
@@ -43,7 +47,7 @@ function Monogram({ text, size = "size-5" }: { text: string; size?: string }) {
 /** "5x long" with the side's colour and its word, so it reads without colour too. */
 function SideBadge({ isLong, leverage }: { isLong: boolean; leverage: number }) {
   return (
-    <span className={`rounded-full border border-border px-0.5 text-label font-medium ${isLong ? "text-long" : "text-short"}`}>
+    <span className={`rounded-full px-0.5 text-label font-semibold ${isLong ? "bg-long/15 text-long" : "bg-short/15 text-short"}`}>
       {`${leverage}x ${isLong ? "long" : "short"}`}
     </span>
   );
@@ -161,12 +165,18 @@ export function MarketSheet({
     <Sheet open={open} onClose={onClose} heightFraction={HEIGHT_FRACTION} progress={progress} label="market">
       {card && (
         <>
-          <div className="flex shrink-0 items-center gap-1 px-2 pb-1">
-            <Monogram text={card.symbol.slice(0, 1)} size="size-6" />
+          {/* The asset's colour as a soft glow behind the header: lively here, never on the feed. */}
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-x-0 top-0 h-[260px] rounded-t-[inherit]"
+            style={{ background: `radial-gradient(120% 100% at 0% 0%, ${ASSET_SOLID[card.symbol] ?? "#8E8E93"}38 0%, transparent 70%)` }}
+          />
+          <div className="relative flex shrink-0 items-center gap-1 px-2 pb-1">
+            <Monogram text={card.symbol.slice(0, 1)} background={ASSET_COLORS[card.symbol] ?? "#8E8E93"} size="size-6" />
             <div className="min-w-0 flex-1">
               <p className="flex items-center gap-0.5 text-title font-bold">
                 {card.symbol}
-                {s && <span className="rounded-full border border-border px-0.5 text-label font-medium text-accent">{`${s.maxLeverage}x`}</span>}
+                {s && <span className="rounded-full bg-accent/20 px-0.5 text-label font-semibold text-accent">{`${s.maxLeverage}x`}</span>}
               </p>
               <p className="text-body text-muted">{`${ASSETS[card.symbol].name} perp`}</p>
             </div>
@@ -175,7 +185,7 @@ export function MarketSheet({
             </Pressable>
           </div>
 
-          <ScrollArea className="flex-1">
+          <ScrollArea className="relative flex-1">
             <div className="flex flex-col gap-2 pb-2">
               <div className="flex items-start justify-between gap-2 px-2">
                 <div>
@@ -253,7 +263,7 @@ export function MarketSheet({
                         return (
                           <li key={h.owner}>
                             <a href={explorer("address", h.owner)} target="_blank" rel="noreferrer" className="flex items-center gap-1 py-1">
-                              <Monogram text={h.owner.slice(0, 2)} />
+                              <Monogram text={h.owner.slice(0, 2)} background={addressGradient(h.owner)} />
                               <span className="min-w-0 flex-1">
                                 <span className="flex items-center gap-0.5 text-body font-medium">
                                   {h.owner === me ? "you" : short(h.owner)}
@@ -282,7 +292,7 @@ export function MarketSheet({
                       {activity.trades.map((t) => (
                         <li key={t.signature}>
                           <a href={explorer("tx", t.signature)} target="_blank" rel="noreferrer" className="flex items-center gap-1 py-1">
-                            <Monogram text={t.trader.slice(0, 2)} />
+                            <Monogram text={t.trader.slice(0, 2)} background={addressGradient(t.trader)} />
                             <span className="min-w-0 flex-1">
                               <span className="flex flex-wrap items-center gap-0.5 text-body">
                                 <span className="font-medium">{t.trader === me ? "you" : short(t.trader)}</span>
@@ -340,7 +350,7 @@ export function MarketSheet({
             </div>
           </ScrollArea>
 
-          <div className="pb-safe flex shrink-0 gap-1 border-t border-border px-2 pt-1.5 pb-1.5">
+          <div className="pb-safe relative flex shrink-0 gap-1 border-t border-border px-2 pt-1.5 pb-1.5">
             <Pressable
               className="h-6 flex-1 rounded-full bg-short text-body font-semibold text-on-media disabled:opacity-50"
               disabled={!price || price.isPaused}

@@ -1,5 +1,7 @@
 import "server-only";
 
+import { pantaCatalog, pantaPrice } from "./external-markets";
+
 /**
  * Odds for the same question on other prediction venues, and the price gaps between them.
  *
@@ -16,7 +18,6 @@ import "server-only";
 
 const GAMMA = "https://gamma-api.polymarket.com";
 const WORLD = "https://api.world.xyz/api/v1";
-const PANTA = "https://live-api.panta.market/api/v1";
 
 export type Venue = "flick" | "polymarket" | "world" | "panta";
 
@@ -117,52 +118,16 @@ export async function worldQuote(question: string): Promise<VenueQuote | null> {
   return best && best.yes > 0 && best.yes < 1 ? { venue: "world", yes: best.yes, url: "https://world.xyz" } : null;
 }
 
-interface PantaMarket {
-  marketId: string;
-  title: string;
-  status?: string;
-  yesPrice?: string | null;
-  primaryYesPrice?: string | null;
-}
-
-async function pantaList(): Promise<PantaMarket[]> {
-  const key = process.env.PANTA_API_KEY;
-  if (!key) return [];
-  const categories = ["sports", "crypto", "politics", "entertainment", "finance", "science", "world"];
-  const lists = await Promise.all(
-    categories.map(async (c) => {
-      try {
-        const res = await fetch(`${PANTA}/markets/?category=${c}&status=primary&limit=50`, {
-          headers: { "X-Api-Key": key },
-          next: { revalidate: 300 },
-        });
-        return res.ok ? (((await res.json()) as { items?: PantaMarket[] }).items ?? []) : [];
-      } catch {
-        return [];
-      }
-    })
-  );
-  return lists.flat();
-}
-
-/** Panta's price for the question: best text match, then its detail (list rows carry no live price). */
+/** Panta's price for the question: best title match in its catalog, priced from the detail. */
 export async function pantaQuote(question: string): Promise<VenueQuote | null> {
-  const key = process.env.PANTA_API_KEY;
-  if (!key) return null;
-  const match = (await pantaList())
+  if (!process.env.PANTA_API_KEY) return null;
+  const match = (await pantaCatalog())
     .map((m) => ({ m, score: overlap(question, m.title) }))
     .filter((x) => x.score >= 0.7)
     .sort((a, b) => b.score - a.score)[0];
   if (!match) return null;
-  try {
-    const res = await fetch(`${PANTA}/markets/${match.m.marketId}/`, { headers: { "X-Api-Key": key }, next: { revalidate: 60 } });
-    if (!res.ok) return null;
-    const d = (await res.json()) as PantaMarket;
-    const yes = Number(d.yesPrice ?? d.primaryYesPrice);
-    return Number.isFinite(yes) && yes > 0 && yes < 1 ? { venue: "panta", yes, url: "https://panta.market" } : null;
-  } catch {
-    return null;
-  }
+  const yes = await pantaPrice(match.m.marketId);
+  return yes === null ? null : { venue: "panta", yes, url: "https://panta.market" };
 }
 
 /**

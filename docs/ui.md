@@ -22,6 +22,8 @@ It should feel like a native iPhone app, not a website. If a judge opens it in S
 - Short / No: `#EF4444`
 - Accent (primary button or link): `#A2BFFE` (pastel blue; replaced lime `#A3E635` on 2026-12-06 at the owner's request)
 
+> **Owner's override (2026-12-07):** these colours bind the **feed** only. Like TikTok, the main screen has the fewest distractions, and the screens behind it may be lively. Market view, positions, wallet and settings may use asset brand colours, address gradients, tinted badges and iOS-style icon tiles (`apps/web/src/lib/colors.ts`). Long / short keep their colours everywhere, and white text on any added fill stays at or above 4.5:1 (3:1 for bold labels).
+
 ## Materials
 
 - Top bar and bottom sheets use an iOS-style material: `background: rgba(20, 20, 22, 0.72)` with `backdrop-filter: blur(24px) saturate(180%)`.
@@ -268,7 +270,14 @@ The owner asked for less abstraction: every number behind a trade should be one 
   - **about:** the market's numbers and Phoenix's price and link.
 
   Short / long stay at the bottom. Addresses appear as neutral monograms; there are no avatars or invented usernames. "Following" from fomo is left out because flick has no social graph. The candle colours are long / short, and rising candles are hollow so direction survives greyscale (WCAG 1.4.1).
-- **World cards and venues:** mirrored questions (weather, culture, tech, science, economy, politics, NFL, tennis) show the source's image with "via polymarket", the category chip, and the rule. Sports cards list other venues' prices on one line and a price-gap chip when one exists.
+- **Colour behind the feed (owner's request):**
+  - **Market view:** the asset's brand colour as a monogram and a soft glow behind the header, a tinted leverage badge, tinted "5x long" / "5x short" badges, and a gradient avatar per wallet in holders and feed.
+  - **Positions:** each row gets the same monogram.
+  - **Wallet:** an indigo-to-violet balance card, and coloured icon circles on the four actions.
+  - **Settings:** an iOS-style coloured tile behind each group's icon.
+
+  The feed's cards are unchanged.
+- **World cards and venues:** mirrored questions (weather, culture, tech, science, economy, politics, NFL, tennis, and Panta's categories) show the source's image with "via polymarket" or "Powered by Panta", the category chip, and the rule. Sports cards list other venues' prices on one line and a price-gap chip when one exists.
 - **Passkey (wallet view and onboarding):** "secure with passkey" derives a wallet from a passkey (WebAuthn PRF) and moves the funds into it; "have a passkey? sign in" on onboarding restores the same wallet on any device. See design-notes §3.1.
 - **Cards:** chips for "moving" and "closing soon"; your position or a live countdown top right; predictions show `SOL $61.34 · needs +1.0% to $62.00`, a dashed strike line on the sparkline and `yes 49¢ · no 51¢ · pays $1`; perps show the 24h range; both show "+0.8% since you looked 4m ago" on repeats. Fixed line heights, no new colours.
 - **Order:** ranked and diversified rounds instead of a loop (design-notes §3.2); more markets on PYTH, DOGE, XRP and HYPE; the feed refreshes every minute.

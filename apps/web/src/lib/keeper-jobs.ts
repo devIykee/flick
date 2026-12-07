@@ -24,7 +24,7 @@ import { ASSET_SYMBOLS, type AssetSymbol } from "./assets";
 import { keypairWallet } from "./keeper";
 import { addLiquidity, createMarket, mintUsdc, proposeTerms } from "./market-admin";
 import { pushPrices } from "./price-push";
-import { lookupExternal, MIRROR_MARKET_ID_BASE, mirrorCandidates, mirrorName, mirrorSourceId } from "./external-markets";
+import { lookupExternal, mirrorCandidates, mirrorMarketId, mirrorName, mirrorSource } from "./external-markets";
 import { lookupEvent, SPORTS_MARKET_ID_BASE, sportsEventId, sportsQuestion, upcomingFixtures } from "./sports";
 import { PERP_MARKETS } from "./markets";
 import { fetchResolverTerms, RESOLVER_PROGRAM, type ResolverTerms } from "./resolver";
@@ -341,17 +341,15 @@ export async function resolveSportsMarkets(keeper: Keypair): Promise<{ market: s
 
 const MIRROR_LIQUIDITY_USD = 100;
 
-/** pm-AMM market PDA for a mirrored Polymarket market. */
-export function mirrorMarketPda(sourceId: string): PublicKey {
-  return PublicKey.findProgramAddressSync(
-    [Buffer.from("market"), u64le(BigInt(MIRROR_MARKET_ID_BASE) + BigInt(sourceId))],
-    PM_AMM_PROGRAM
-  )[0];
+/** pm-AMM market PDA for a mirrored market id (`mirrorMarketId`). */
+export function mirrorMarketPda(marketId: bigint): PublicKey {
+  return PublicKey.findProgramAddressSync([Buffer.from("market"), u64le(marketId)], PM_AMM_PROGRAM)[0];
 }
 
 /**
- * Mirrors the first not-yet-mirrored Polymarket candidate (`lib/external-markets.ts`) as a pm-AMM
- * market: same question and end date, opening at Polymarket's price, the keeper as authority.
+ * Mirrors the first not-yet-mirrored Polymarket or Panta candidate (`lib/external-markets.ts`) as
+ * a pm-AMM market: same question and end date, opening at the source's price, the keeper as
+ * authority.
  * Categories rotate so weather, culture, tech, science, economy and politics all appear. One per
  * call, under the shared SOL reserve. `MIRROR_MARKETS=off` disables it.
  */
@@ -361,7 +359,7 @@ export async function ensureMirrorMarkets(keeper: Keypair): Promise<{ created: s
   const now = Math.floor(Date.now() / 1000);
   const candidates = await mirrorCandidates(now);
   if (candidates.length === 0) return { created: null, reason: "no candidates" };
-  const infos = await connection.getMultipleAccountsInfo(candidates.map((c) => mirrorMarketPda(c.id)));
+  const infos = await connection.getMultipleAccountsInfo(candidates.map((c) => mirrorMarketPda(mirrorMarketId(c))));
   // Prefer a category that has no live mirror yet, so the feed gets breadth before depth.
   const live = new Set(candidates.filter((_, i) => infos[i]).map((c) => c.category));
   const missing = candidates.filter((_, i) => !infos[i]);
@@ -383,7 +381,7 @@ export async function ensureMirrorMarkets(keeper: Keypair): Promise<{ created: s
   const pm = await createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM, DEVNET_USDC_MINT);
   const create = await pm.ix.initializeMarket({
     authority: keeper.publicKey,
-    marketId: BigInt(MIRROR_MARKET_ID_BASE) + BigInt(next.id),
+    marketId: mirrorMarketId(next),
     endTs: next.endTs,
     name: mirrorName(next),
     initialPriceBps: Math.min(9_900, Math.max(100, Math.round(next.yes * 10_000))),
@@ -394,12 +392,12 @@ export async function ensureMirrorMarkets(keeper: Keypair): Promise<{ created: s
     [keeper],
     { commitment: "confirmed" }
   );
-  const market = mirrorMarketPda(next.id);
+  const market = mirrorMarketPda(mirrorMarketId(next));
   await addLiquidity(keeper, market, MIRROR_LIQUIDITY_USD);
-  return { created: market.toBase58(), reason: `${next.category}: ${next.question}` };
+  return { created: market.toBase58(), reason: `${next.source} ${next.category}: ${next.question}` };
 }
 
-/** Settles expired mirrored markets once Polymarket has resolved them (same side as Polymarket). */
+/** Settles expired mirrored markets once their source has resolved them (same side as the source). */
 export async function resolveMirrorMarkets(keeper: Keypair): Promise<{ market: string; outcome: string }[]> {
   const connection = getConnection();
   const now = Math.floor(Date.now() / 1000);
@@ -409,14 +407,14 @@ export async function resolveMirrorMarkets(keeper: Keypair): Promise<{ market: s
       m.account.authority.equals(keeper.publicKey) &&
       !m.account.resolved &&
       Number(m.account.endTs.toString()) <= now &&
-      mirrorSourceId(BigInt(m.account.marketId.toString())) !== null
+      mirrorSource(BigInt(m.account.marketId.toString())) !== null
   );
   const out: { market: string; outcome: string }[] = [];
   for (const m of mine.slice(0, 5)) {
-    const id = mirrorSourceId(BigInt(m.account.marketId.toString()))!;
-    const src = await lookupExternal(id, "world");
+    const from = mirrorSource(BigInt(m.account.marketId.toString()))!;
+    const src = await lookupExternal(from.source, from.key, "world");
     if (!src?.winner) {
-      out.push({ market: m.publicKey.toBase58(), outcome: "waiting for polymarket to resolve" });
+      out.push({ market: m.publicKey.toBase58(), outcome: `waiting for ${from.source} to resolve` });
       continue;
     }
     try {

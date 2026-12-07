@@ -12,6 +12,7 @@ import type { FeedCard, MarketSymbol } from "@/lib/feed-types";
 import { devnetExplorerTxUrl } from "@/lib/flick";
 import type { PositionItem } from "@/lib/prediction-positions";
 import { ago, usd } from "@/lib/trade-details";
+import { TILE } from "@/lib/colors";
 
 import { Details } from "./details";
 import { Pressable } from "./pressable";
@@ -19,7 +20,6 @@ import { useToast } from "./toast";
 import { QrCode } from "./qr-code";
 import { useFlickWallet } from "./WalletProvider";
 
-const ICON = { size: 20, strokeWidth: 1.5 } as const;
 const to1e6 = (v: number) => BigInt(Math.round(v * USDC_PRECISION));
 const explorerAddress = (a: string) => `https://explorer.solana.com/address/${a}?cluster=devnet`;
 
@@ -101,7 +101,7 @@ export function WalletView({
   };
 
   const [showAll, setShowAll] = useState(false);
-  const action = "flex h-7 flex-1 flex-col items-center justify-center gap-0.5 rounded-card border border-border text-label font-medium disabled:text-muted";
+  const action = "flex h-8 flex-1 flex-col items-center justify-center gap-0.5 rounded-card border border-border text-label font-medium disabled:text-muted";
 
   return (
     <div className="flex flex-col gap-2 pb-2">
@@ -124,10 +124,14 @@ export function WalletView({
         </div>
       </div>
 
-      <div>
-        <p className="text-label font-medium text-muted uppercase">usdc balance</p>
+      <div
+        className="rounded-card px-2 py-1.5 text-white"
+        // A fixed indigo-to-violet card: white text stays above 4.5:1 on every theme.
+        style={{ background: "linear-gradient(135deg, #3B5BDB 0%, #7048E8 100%)" }}
+      >
+        <p className="text-label font-medium uppercase opacity-80">usdc balance</p>
         <p className="text-title font-bold tabular-nums">{balances.loaded ? usd(balances.usdc) : "—"}</p>
-        <p className="text-body text-muted tabular-nums">
+        <p className="text-body tabular-nums opacity-90">
           {balances.loaded
             ? `in positions ${usd(inPositions)} · total ${usd(balances.usdc + inPositions)} · ${balances.sol.toFixed(4)} SOL for fees`
             : "reading balances…"}
@@ -153,7 +157,9 @@ export function WalletView({
       ) : (
         <div className="flex gap-1">
           <Pressable className={action} disabled={wallet.isFunding} onClick={() => void getFunds()}>
-            <Droplet {...ICON} />
+            <span className="flex size-4 items-center justify-center rounded-full text-white" style={{ background: TILE.blue }}>
+              <Droplet size={18} strokeWidth={2} />
+            </span>
             {wallet.isFunding ? "funding…" : "get funds"}
           </Pressable>
           <Pressable
@@ -162,15 +168,21 @@ export function WalletView({
             disabled={!passkey.supported || passkey.busy}
             onClick={() => (passkey.linked ? passkey.signOut() : void passkey.create())}
           >
-            <Fingerprint {...ICON} className={passkey.linked ? "text-long" : undefined} />
+            <span className="flex size-4 items-center justify-center rounded-full text-white" style={{ background: passkey.linked ? TILE.green : TILE.purple }}>
+              <Fingerprint size={18} strokeWidth={2} />
+            </span>
             {passkey.linked ? "sign out" : "passkey"}
           </Pressable>
           <Pressable className={action} aria-label="export private key" onClick={() => setRevealKey(true)}>
-            <KeyRound {...ICON} />
+            <span className="flex size-4 items-center justify-center rounded-full text-white" style={{ background: TILE.orange }}>
+              <KeyRound size={18} strokeWidth={2} />
+            </span>
             export
           </Pressable>
           <Pressable className={action} onClick={() => void activity.reload()}>
-            <RefreshCw {...ICON} />
+            <span className="flex size-4 items-center justify-center rounded-full text-white" style={{ background: TILE.gray }}>
+              <RefreshCw size={18} strokeWidth={2} />
+            </span>
             refresh
           </Pressable>
         </div>

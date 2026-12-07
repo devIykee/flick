@@ -16,6 +16,7 @@ import type { TradePrefs } from "@/hooks/use-trade-prefs";
 import type { MarketSymbol } from "@/lib/feed-types";
 import { THEMES, type ThemeName } from "@/lib/themes";
 import { ago } from "@/lib/trade-details";
+import { TILE } from "@/lib/colors";
 
 import { Details } from "./details";
 import { Pressable } from "./pressable";
@@ -90,6 +91,15 @@ const PAGES: { id: Page; label: string; Icon: typeof Palette }[] = [
   { id: "learn", label: "learn", Icon: BookOpen },
   { id: "about", label: "about & data", Icon: Info },
 ];
+
+/** iOS-style coloured tile behind each group's icon. */
+const PAGE_TILE: Record<Page, string> = {
+  appearance: TILE.pink,
+  trading: TILE.blue,
+  network: TILE.green,
+  learn: TILE.orange,
+  about: TILE.gray,
+};
 
 /** Header title for a settings screen. */
 export function settingsTitle(page: SettingsPage): string {
@@ -336,7 +346,9 @@ export function SettingsView({
             return (
               <li key={id}>
                 <Pressable className="flex w-full items-center gap-1.5 px-1.5 py-1.5 text-left" onClick={() => onPage(id)}>
-                  <Icon {...ICON} className="shrink-0 text-muted" />
+                  <span className="flex size-4 shrink-0 items-center justify-center rounded-[8px] text-white" style={{ background: PAGE_TILE[id] }}>
+                    <Icon size={18} strokeWidth={2} />
+                  </span>
                   <span className="min-w-0 flex-1">
                     <span className="block text-body font-medium">{label}</span>
                     <span className="block truncate text-body text-muted">{summary[id]}</span>
