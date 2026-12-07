@@ -268,10 +268,6 @@ export function Feed({
         <TopBar
           positionCount={positions.length}
           onCreatePress={() => setSheet("create")}
-          onPositionsPress={() => {
-            setPositionsInitialView("positions");
-            setSheet("positions");
-          }}
           onWalletPress={() => {
             setPositionsInitialView("wallet");
             setSheet("positions");
