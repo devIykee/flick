@@ -99,7 +99,11 @@ Each item is a way the new instructions could be abused, and what stops it. Inte
 | Key export | Shoulder-surfing or accidental sharing | Behind an explicit reveal with a warning; copies to the clipboard, never rendered |
 | Highlight video | Tracking through the embed; hijacking gestures | `youtube-nocookie.com` player, muted, top card only, `pointer-events: none` |
 | Theme boot script | Script injection | Static string built at compile time from a constant map; reads only `localStorage.flick_settings_v1.theme` and checks it against that map |
-| Third-party data (TheSportsDB, World, Phoenix, Hermes) | A bad upstream value | Shown as reference only, except TheSportsDB scores for sports settlement (above); Pyth markets never depend on them |
+| Mirrored Polymarket markets | A wrong or manipulated Polymarket result settling flick's market | Settled only once Polymarket reports the market closed with a 1 / 0 outcome; disclosed in the size sheet (rule "same outcome as polymarket's market", settled "by flick's keeper when polymarket resolves"); ids are derived from the Polymarket id and only keeper-owned markets in that range are listed. Devnet test USDC only |
+| `/api/candles` (no auth) | Using flick as a free market-data proxy | Fixed products (SOL, BTC, ETH) and timeframes, no user input in the upstream URL, 15 s shared cache |
+| Venue quotes (`lib/venues.ts`) | A key leaking to the browser | `WORLD_API_KEY` and `PANTA_API_KEY` are read only in server code (`/api/feed`); neither is `NEXT_PUBLIC` |
+| RPC errors shown as balances or failures | A rate-limited read showing $0 or a "failed" close that actually landed | Balance reads keep the last good value on error; confirmation polls for 45 s and reports "not confirmed yet" with the signature instead of failure |
+| Third-party data (TheSportsDB, World, Phoenix, Hermes, Polymarket, Panta, Coinbase) | A bad upstream value | Shown as reference only, except TheSportsDB scores for sports settlement (above); Pyth markets never depend on them |
 
 ## Remaining Known Limitations (Honest Disclosures)
 

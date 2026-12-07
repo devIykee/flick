@@ -56,7 +56,10 @@ Set these in Vercel (Production), then redeploy the web app:
 | `ROLLING_MARKETS` | optional; `off` stops the keeper creating price markets |
 | `SPORTS_MARKETS` | optional; `off` stops the keeper creating football / NBA markets |
 | `SPORTSDB_API_KEY` | optional; TheSportsDB key. Defaults to the public test key `123` (~1 fixture per request) |
-| `WORLD_API_KEY` | optional; World (world.xyz) API key from https://docs.world.xyz/api-access/api-keys.md (2–5 days). Shows World's odds on sports cards |
+| `WORLD_API_KEY` | optional; World (world.xyz) API key from https://docs.world.xyz/api-access/api-keys.md (2–5 days). Shows World's price beside flick's and counts toward price gaps |
+| `PANTA_API_KEY` | optional; Panta API key (register at panta.market, then mint a key). Shows Panta's price beside flick's, with the required "Powered by Panta" credit |
+| `MIRROR_MARKETS` | optional; `off` stops the keeper mirroring Polymarket questions (weather, culture, tech, science, economy, politics, NFL, tennis) |
+| `KEEPER_ADDRESS` | optional; the keeper's public key, used by `/api/feed` to list keeper-owned sports and mirrored markets on deployments without `KEEPER_SECRET_KEY`. Defaults to `5MBpd9…7hvp` |
 
 Then add the same `CRON_SECRET` as a GitHub Actions repository secret. `.github/workflows/keeper.yml` calls `GET /api/keeper` every 5 minutes (set the repository variable `KEEPER_URL` if the app is not at `flick-lovat.vercel.app`). Trigger it once by hand from the Actions tab to check.
 

@@ -9,7 +9,7 @@ import {
   SIZE_CHIPS_USD,
   type PythPriceSnapshot,
 } from "@flick/sdk";
-import { ExternalLink } from "lucide-react";
+import { Activity, BookOpen, ChevronRight, ExternalLink, Info, Palette, SlidersHorizontal } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import type { TradePrefs } from "@/hooks/use-trade-prefs";
@@ -78,6 +78,29 @@ function maxPriorityFeeSol(speed: Speed): number {
   return (SPEEDS[speed] * PREDICTION_CU) / 1e6 / 1e9;
 }
 
+type Page = "appearance" | "trading" | "network" | "learn" | "about";
+/** Which settings screen shows: the grouped list or one group's page. */
+export type SettingsPage = Page | "root";
+
+/** One level of named groups (broad and shallow: Kiger 1984; Larson & Czerwinski 1998). */
+const PAGES: { id: Page; label: string; Icon: typeof Palette }[] = [
+  { id: "appearance", label: "appearance", Icon: Palette },
+  { id: "trading", label: "trading", Icon: SlidersHorizontal },
+  { id: "network", label: "network & status", Icon: Activity },
+  { id: "learn", label: "learn", Icon: BookOpen },
+  { id: "about", label: "about & data", Icon: Info },
+];
+
+/** Header title for a settings screen. */
+export function settingsTitle(page: SettingsPage): string {
+  return page === "root" ? "settings" : (PAGES.find((x) => x.id === page)?.label ?? "settings");
+}
+/** How the rows are grouped on the root page: preferences, then reference. */
+const GROUPS: Page[][] = [
+  ["appearance", "trading"],
+  ["network", "learn", "about"],
+];
+
 const PROGRAMS: { label: string; address: string }[] = [
   { label: "perps program", address: DEFAULT_FLICK_PERPS_PROGRAM_ID.toBase58() },
   { label: "resolver program", address: DEFAULT_FLICK_RESOLVER_PROGRAM_ID.toBase58() },
@@ -86,6 +109,11 @@ const PROGRAMS: { label: string; address: string }[] = [
 ];
 
 /**
+ * Settings as a short grouped list (each row names a group and shows its current values) that
+ * opens one page per group: appearance, trading, network & status, learn, about & data. One level
+ * deep, five groups: broad, shallow menus are found fastest (Kiger 1984; Larson & Czerwinski,
+ * CHI 1998), and the summaries are progressive disclosure (Nielsen).
+ *
  * User settings: theme, default size and leverage, transaction speed (priority fee), prediction
  * slippage, haptics, the tutorial, live network and oracle status, and how each product works.
  */
@@ -94,6 +122,8 @@ export function SettingsView({
   onPrefs,
   prices,
   active,
+  page,
+  onPage,
   onReplayTutorial,
 }: {
   prefs: TradePrefs;
@@ -101,6 +131,9 @@ export function SettingsView({
   prices: Partial<Record<MarketSymbol, PythPriceSnapshot>>;
   /** Measure RPC latency only while the view is on screen. */
   active: boolean;
+  /** The screen showing; the sheet owns it so its one header can title it and step back. */
+  page: SettingsPage;
+  onPage: (page: SettingsPage) => void;
   onReplayTutorial: () => void;
 }) {
   const { settings, update } = useSettings();
@@ -120,128 +153,201 @@ export function SettingsView({
     };
   }, [active, connection]);
 
-  return (
-    <div className="flex flex-col gap-3 pb-2">
-      <Section title="theme">
-        <div className="flex gap-0.5">
-          {(Object.keys(THEMES) as ThemeName[]).map((name) => (
-            <ThemeSwatch key={name} name={name} selected={settings.theme === name} onPress={() => update({ theme: name })} />
-          ))}
-        </div>
-        <Hint>night is the default. light themes read easier in daylight; every theme keeps text at 4.5:1 contrast or better.</Hint>
-      </Section>
+  const summary: Record<Page, string> = {
+    appearance: `${THEMES[settings.theme].label} · haptics ${settings.haptics ? "on" : "off"}`,
+    trading: `$${prefs.sizeUsd} · ${prefs.leverage}x · ${settings.speed} · ${settings.slippageBps / 100}% slippage`,
+    network: latencyMs === null ? "solana devnet" : `solana devnet · ${latencyMs} ms`,
+    learn: "how perps and predictions work",
+    about: "contracts, data sources, docs",
+  };
 
-      <Section title="default size">
-        <div className="flex gap-1">
-          {SIZE_CHIPS_USD.map((s) => (
-            <Chip key={s} selected={prefs.sizeUsd === s} onPress={() => onPrefs({ ...prefs, sizeUsd: s })}>
-              {`$${s}`}
+  if (page !== "root") {
+    return (
+      <div className="flex flex-col gap-3 pb-2">
+        {page === "appearance" && (
+          <>
+        <Section title="theme">
+          <div className="flex gap-0.5">
+            {(Object.keys(THEMES) as ThemeName[]).map((name) => (
+              <ThemeSwatch key={name} name={name} selected={settings.theme === name} onPress={() => update({ theme: name })} />
+            ))}
+          </div>
+          <Hint>night is the default. light themes read easier in daylight; every theme keeps text at 4.5:1 contrast or better.</Hint>
+        </Section>
+        <Section title="haptics">
+          <div className="flex gap-1">
+            <Chip selected={settings.haptics} onPress={() => update({ haptics: true })}>
+              haptics on
             </Chip>
-          ))}
-        </div>
-        <Hint>every swipe uses this. on perps it is your collateral; on predictions, your stake.</Hint>
-      </Section>
-
-      <Section title="default leverage">
-        <div className="flex gap-1">
-          {LEVERAGE_CHIPS.map((l) => (
-            <Chip key={l} selected={prefs.leverage === l} onPress={() => onPrefs({ ...prefs, leverage: l })}>
-              {`${l}x`}
+            <Chip selected={!settings.haptics} onPress={() => update({ haptics: false })}>
+              haptics off
             </Chip>
+          </div>
+        </Section>
+          </>
+        )}
+        {page === "trading" && (
+          <>
+        <Section title="default size">
+          <div className="flex gap-1">
+            {SIZE_CHIPS_USD.map((s) => (
+              <Chip key={s} selected={prefs.sizeUsd === s} onPress={() => onPrefs({ ...prefs, sizeUsd: s })}>
+                {`$${s}`}
+              </Chip>
+            ))}
+          </div>
+          <Hint>every swipe uses this. on perps it is your collateral; on predictions, your stake.</Hint>
+        </Section>
+        <Section title="default leverage">
+          <div className="flex gap-1">
+            {LEVERAGE_CHIPS.map((l) => (
+              <Chip key={l} selected={prefs.leverage === l} onPress={() => onPrefs({ ...prefs, leverage: l })}>
+                {`${l}x`}
+              </Chip>
+            ))}
+          </div>
+          <Hint>perps only. higher leverage moves your liquidation price closer.</Hint>
+        </Section>
+        <Section title="transaction speed">
+          <div className="flex gap-1">
+            {(Object.keys(SPEEDS) as Speed[]).map((s) => (
+              <Chip key={s} selected={settings.speed === s} onPress={() => update({ speed: s })}>
+                {s}
+              </Chip>
+            ))}
+          </div>
+          <Hint>
+            {settings.speed === "normal"
+              ? "no priority fee. fine unless the network is busy."
+              : `adds a priority fee of up to ${maxPriorityFeeSol(settings.speed).toFixed(5)} SOL per trade so it lands sooner.`}
+          </Hint>
+        </Section>
+        <Section title="prediction slippage">
+          <div className="flex gap-1">
+            {SLIPPAGE_CHOICES_BPS.map((b) => (
+              <Chip key={b} selected={settings.slippageBps === b} onPress={() => update({ slippageBps: b })}>
+                {`${b / 100}%`}
+              </Chip>
+            ))}
+          </div>
+          <Hint>if the price moves more than this before your buy lands, it is rejected instead of filling worse.</Hint>
+        </Section>
+          </>
+        )}
+        {page === "network" && (
+          <>
+        <Section title="network">
+          <Details
+            rows={[
+              { label: "cluster", value: "solana devnet" },
+              { label: "rpc latency", value: latencyMs === null ? "—" : `${latencyMs} ms` },
+              ...(Object.entries(prices) as [MarketSymbol, PythPriceSnapshot][]).map(([symbol, p]) => ({
+                label: `${symbol} price`,
+                value: p.isPaused ? `paused (${p.pauseReason ?? "stale"}) · ${ago(p.publishTime)}` : `live · ${ago(p.publishTime)}`,
+              })),
+            ]}
+          />
+          <Hint>trades need a pyth price under 30s old with a confidence band under 1%. otherwise the card says price paused.</Hint>
+        </Section>
+          </>
+        )}
+        {page === "learn" && (
+          <>
+        <Section title="how perps work">
+          <Hint>
+            swipe right to bet the price goes up, left for down. your size is collateral; leverage multiplies the
+            position. you pay 0.10% of the position to open and to close, and funding each hour to the other side
+            when your side is crowded. if losses take equity below 5% of the position, anyone can liquidate it.
+            fills are at the pyth price moved against you by its confidence band.
+          </Hint>
+        </Section>
+        <Section title="how predictions work">
+          <Hint>
+            the percentage is the price of yes. each share pays $1 if it is right and $0 if not, so buying yes at 49¢
+            roughly doubles your money if yes wins. pm-AMM takes 2%. at expiry the resolver reads pyth&apos;s price
+            at that exact second; no person decides. winners claim in positions.
+          </Hint>
+        </Section>
+        <Section title="tutorial">
+          <Pressable className="h-4 w-full rounded-full border border-border text-label font-medium uppercase" onClick={onReplayTutorial}>
+            replay tutorial
+          </Pressable>
+          <Hint>shows the swipe gestures again on the next card.</Hint>
+        </Section>
+          </>
+        )}
+        {page === "about" && (
+          <>
+        <Section title="contracts">
+          {PROGRAMS.map(({ label, address }) => (
+            <a
+              key={label}
+              href={`https://explorer.solana.com/address/${address}?cluster=devnet`}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center justify-between gap-2 py-0.5 text-body"
+            >
+              <span className="text-muted">{label}</span>
+              <span className="flex min-w-0 items-center gap-1">
+                <span className="truncate tabular-nums">{`${address.slice(0, 4)}…${address.slice(-4)}`}</span>
+                <ExternalLink {...ICON} />
+              </span>
+            </a>
           ))}
-        </div>
-        <Hint>perps only. higher leverage moves your liquidation price closer.</Hint>
-      </Section>
+          <Hint>prices by pyth network. predictions run on pm-AMM. everything is open source.</Hint>
+        </Section>
+        <Section title="data sources">
+          <Details
+            rows={[
+              { label: "prices", value: "pyth network (on-chain and hermes)" },
+              { label: "predictions", value: "$PREDICT pm-AMM on solana devnet" },
+              { label: "world odds", value: "polymarket · world.xyz · panta" },
+              { label: "sports", value: "thesportsdb (fixtures, scores, highlights)" },
+              { label: "charts", value: "pyth history · coinbase candles" },
+              { label: "perps reference", value: "phoenix (mainnet)" },
+            ]}
+          />
+          <Hint>Powered by Panta where panta odds appear.</Hint>
+        </Section>
 
-      <Section title="transaction speed">
-        <div className="flex gap-1">
-          {(Object.keys(SPEEDS) as Speed[]).map((s) => (
-            <Chip key={s} selected={settings.speed === s} onPress={() => update({ speed: s })}>
-              {s}
-            </Chip>
-          ))}
-        </div>
-        <Hint>
-          {settings.speed === "normal"
-            ? "no priority fee. fine unless the network is busy."
-            : `adds a priority fee of up to ${maxPriorityFeeSol(settings.speed).toFixed(5)} SOL per trade so it lands sooner.`}
-        </Hint>
-      </Section>
-
-      <Section title="prediction slippage">
-        <div className="flex gap-1">
-          {SLIPPAGE_CHOICES_BPS.map((b) => (
-            <Chip key={b} selected={settings.slippageBps === b} onPress={() => update({ slippageBps: b })}>
-              {`${b / 100}%`}
-            </Chip>
-          ))}
-        </div>
-        <Hint>if the price moves more than this before your buy lands, it is rejected instead of filling worse.</Hint>
-      </Section>
-
-      <Section title="app">
-        <div className="flex gap-1">
-          <Chip selected={settings.haptics} onPress={() => update({ haptics: true })}>
-            haptics on
-          </Chip>
-          <Chip selected={!settings.haptics} onPress={() => update({ haptics: false })}>
-            haptics off
-          </Chip>
-        </div>
-        <Pressable className="h-4 w-full rounded-full border border-border text-label font-medium uppercase" onClick={onReplayTutorial}>
-          replay tutorial
-        </Pressable>
-      </Section>
-
-      <Section title="network">
-        <Details
-          rows={[
-            { label: "cluster", value: "solana devnet" },
-            { label: "rpc latency", value: latencyMs === null ? "—" : `${latencyMs} ms` },
-            ...(Object.entries(prices) as [MarketSymbol, PythPriceSnapshot][]).map(([symbol, p]) => ({
-              label: `${symbol} price`,
-              value: p.isPaused ? `paused (${p.pauseReason ?? "stale"}) · ${ago(p.publishTime)}` : `live · ${ago(p.publishTime)}`,
-            })),
-          ]}
-        />
-        <Hint>trades need a pyth price under 30s old with a confidence band under 1%. otherwise the card says price paused.</Hint>
-      </Section>
-
-      <Section title="how perps work">
-        <Hint>
-          swipe right to bet the price goes up, left for down. your size is collateral; leverage multiplies the
-          position. you pay 0.10% of the position to open and to close, and funding each hour to the other side
-          when your side is crowded. if losses take equity below 5% of the position, anyone can liquidate it.
-          fills are at the pyth price moved against you by its confidence band.
-        </Hint>
-      </Section>
-
-      <Section title="how predictions work">
-        <Hint>
-          the percentage is the price of yes. each share pays $1 if it is right and $0 if not, so buying yes at 49¢
-          roughly doubles your money if yes wins. pm-AMM takes 2%. at expiry the resolver reads pyth&apos;s price
-          at that exact second; no person decides. winners claim in positions.
-        </Hint>
-      </Section>
-
-      <Section title="contracts">
-        {PROGRAMS.map(({ label, address }) => (
+        <Section title="docs">
           <a
-            key={label}
-            href={`https://explorer.solana.com/address/${address}?cluster=devnet`}
+            href="https://github.com/devIykee/flick/tree/main/docs"
             target="_blank"
             rel="noreferrer"
             className="flex items-center justify-between gap-2 py-0.5 text-body"
           >
-            <span className="text-muted">{label}</span>
-            <span className="flex min-w-0 items-center gap-1">
-              <span className="truncate tabular-nums">{`${address.slice(0, 4)}…${address.slice(-4)}`}</span>
-              <ExternalLink {...ICON} />
-            </span>
+            <span>architecture, design notes, security</span>
+            <ExternalLink {...ICON} />
           </a>
-        ))}
-        <Hint>prices by pyth network. predictions run on pm-AMM. everything is open source.</Hint>
-      </Section>
+        </Section>
+          </>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-2 pb-2">
+      {GROUPS.map((group, g) => (
+        <ul key={g} className="divide-y divide-border overflow-hidden rounded-card border border-border">
+          {group.map((id) => {
+            const { label, Icon } = PAGES.find((x) => x.id === id)!;
+            return (
+              <li key={id}>
+                <Pressable className="flex w-full items-center gap-1.5 px-1.5 py-1.5 text-left" onClick={() => onPage(id)}>
+                  <Icon {...ICON} className="shrink-0 text-muted" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-body font-medium">{label}</span>
+                    <span className="block truncate text-body text-muted">{summary[id]}</span>
+                  </span>
+                  <ChevronRight {...ICON} className="shrink-0 text-muted" />
+                </Pressable>
+              </li>
+            );
+          })}
+        </ul>
+      ))}
     </div>
   );
 }

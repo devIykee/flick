@@ -72,8 +72,20 @@ export function CandleChart({ candles, live }: { candles: readonly Candle[]; liv
             const bottom = y(Math.min(open, close));
             return (
               <g key={i} className={up ? "text-long" : "text-short"} opacity={hover === null || hover === i ? 1 : 0.45}>
-                <line x1={x} x2={x} y1={y(high)} y2={y(low)} stroke="currentColor" strokeWidth={1} vectorEffect="non-scaling-stroke" />
-                <rect x={x - 3.2} y={top} width={6.4} height={Math.max(1, bottom - top)} fill="currentColor" />
+                {/* Rising candles are hollow and falling ones filled, so direction reads without
+                    colour (WCAG 1.4.1). The wick stops at the body so a hollow body stays empty. */}
+                <line x1={x} x2={x} y1={y(high)} y2={top} stroke="currentColor" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+                <line x1={x} x2={x} y1={bottom} y2={y(low)} stroke="currentColor" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+                <rect
+                  x={x - 3.2}
+                  y={top}
+                  width={6.4}
+                  height={Math.max(1, bottom - top)}
+                  fill={up ? "none" : "currentColor"}
+                  stroke="currentColor"
+                  strokeWidth={1.25}
+                  vectorEffect="non-scaling-stroke"
+                />
               </g>
             );
           })}

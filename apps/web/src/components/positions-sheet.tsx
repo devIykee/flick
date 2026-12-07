@@ -22,7 +22,7 @@ import { resolutionRule, utcDateTime, type DetailRow } from "@/lib/trade-details
 import { Details } from "./details";
 import { Pressable } from "./pressable";
 import { ScrollArea } from "./scroll-area";
-import { SettingsView } from "./settings-view";
+import { SettingsView, settingsTitle, type SettingsPage } from "./settings-view";
 import { Sheet } from "./sheet";
 import { WalletView } from "./wallet-view";
 import { useBalances } from "./balance-provider";
@@ -269,10 +269,10 @@ function Row({
   );
 }
 
-function SubHeader({ title, onBack }: { title: string; onBack: () => void }) {
+function SubHeader({ title, onBack, backLabel = "back to positions" }: { title: string; onBack: () => void; backLabel?: string }) {
   return (
     <div className="flex h-5 shrink-0 items-center gap-1 px-1">
-      <Pressable aria-label="back to positions" className="flex size-5 items-center justify-center" onClick={onBack}>
+      <Pressable aria-label={backLabel} className="flex size-5 items-center justify-center" onClick={onBack}>
         <ChevronLeft {...ICON} />
       </Pressable>
       <p className="text-body font-semibold">{title}</p>
@@ -327,6 +327,11 @@ export function PositionsSheet({
 }) {
   const balances = useBalances();
   const [view, setView] = useState<View>("positions");
+  // Every open of settings starts at its grouped list.
+  const [settingsPage, setSettingsPage] = useState<SettingsPage>("root");
+  useEffect(() => {
+    if (view !== "settings") setSettingsPage("root");
+  }, [view]);
   // Every open starts on the list.
   useEffect(() => {
     if (open) setView("positions");
@@ -346,13 +351,19 @@ export function PositionsSheet({
         </>
       ) : view === "settings" ? (
         <>
-          <SubHeader title="settings" onBack={() => setView("positions")} />
+          <SubHeader
+            title={settingsTitle(settingsPage)}
+            backLabel={settingsPage === "root" ? "back to positions" : "back to settings"}
+            onBack={() => (settingsPage === "root" ? setView("positions") : setSettingsPage("root"))}
+          />
           <ScrollArea className="flex-1 px-2">
             <SettingsView
               prefs={prefs}
               onPrefs={onPrefs}
               prices={prices}
               active={open && view === "settings"}
+              page={settingsPage}
+              onPage={setSettingsPage}
               onReplayTutorial={() => {
                 onReplayTutorial();
                 onClose();

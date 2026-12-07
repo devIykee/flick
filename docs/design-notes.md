@@ -219,3 +219,21 @@ pm-AMM emits no swap events (its IDL has only `LZeroSuggestion`) and an RPC cann
 - **Settlement.** No sports oracle exists on Solana devnet, so the keeper is the pm-AMM authority and settles from TheSportsDB's final score: YES on a home win, NO on a draw or away win, nothing until a final score exists (postponed matches stay open). The card and size sheet say "by flick's keeper from the final score". The program cannot stop a dishonest keeper; requiring World's Chainlink-resolved result to agree is the planned mitigation once a World key exists.
 - **Video.** The top card plays the latest official highlights of either team, muted and looped, through YouTube's embed. Only one video decodes at a time, the thumbnail sits underneath, and the iframe ignores touches so swipes are unaffected.
 - **Partners** (full table in [partners.md](partners.md)): pm-AMM is the trading core; World and Phoenix are reference prices from mainnet venues (World's odds on sports cards, Phoenix's mark on perp cards); Solflare is where users can take the wallet.
+
+### 3.7 Settings Layout — Kiger (1984); Larson & Czerwinski (CHI 1998); Nielsen (progressive disclosure)
+
+- **Broad and shallow.** Kiger (*Int. J. Man-Machine Studies* 20, 1984) found menus with more choices per level and fewer levels were faster and less error-prone than deep ones; Larson & Czerwinski (CHI 1998) found the same for web link structures, with a cost for depth that outweighs the cost of breadth up to about a dozen items. flick's settings are one level deep with five entries.
+- **Grouping by task.** The five entries sit in two groups: things a trader changes (appearance, trading) and things they read (network & status, learn, about & data), so the list scans as two chunks rather than five.
+- **Progressive disclosure.** Each row shows its current values, so most visits end at the list; the page behind a row holds the controls (Nielsen Norman Group, "Progressive Disclosure", 2006).
+- **One way back.** The sheet's header titles the page and its chevron steps back one level, so there is never more than one back control on screen.
+
+### 3.8 Prices on Other Venues
+
+- **Same question, several prices.** Each venue's price is the mid of its own book or curve. `bestGap` compares the cheapest YES with the cheapest NO across venues: if together they cost at least $0.97 for a guaranteed $1, the gap is shown. The 3¢ threshold sits above the 2% fee on flick's pm-AMM and Panta's similar fee, but spreads and slippage can still erase it, and flick is on devnet; so the card says "gap", not "arbitrage".
+- **Matching.** Questions are matched by word overlap after lower-casing, stripping accents and dropping filler words ("will", "beat", "the"). The score is the share of the shorter question's words the other contains; World and Panta matches need 0.7 and the best one is used, Polymarket sports matches need every word of "will HOME win" plus the kickoff date, so unrelated markets are ignored.
+
+### 3.9 Candles — Few (2006); WCAG 2.2 SC 1.4.1
+
+- The market view uses candles because traders read open, high, low and close at a glance there; the card keeps the sparkline, which is enough to judge direction while swiping (Few, *Information Dashboard Design*, 2006, on matching chart density to the decision).
+- Rising candles are hollow and falling ones filled, the standard charting convention, so direction does not rely on colour alone (WCAG 2.2 SC 1.4.1); the greyscale screenshot checks it.
+
