@@ -40,8 +40,11 @@ export type SwipeDirection = "right" | "left" | "up";
 
 /** Imperative handle for buttons and arrow keys. */
 export interface SwipeCardHandle {
-  /** Commit as if flung; ignored for a blocked direction. */
-  fling(direction: SwipeDirection): void;
+  /**
+   * Commit as if flung. Left/right on a gated card only report the intent (the card stays) unless
+   * `confirmed`, which the feed passes once the trade is confirmed.
+   */
+  fling(direction: SwipeDirection, confirmed?: boolean): void;
 }
 
 const FLING_VELOCITY = 1600;
@@ -94,9 +97,12 @@ export function SwipeCard({
   /** Exit animation finished; the parent can unmount the card. */
   onExited: () => void;
   onLongPress?: () => void;
-  /** Left/right would trade but can't (not enough funds): the card returns and this fires. */
+  /**
+   * Left/right go through a confirmation (and, without funds, the funds prompt) first: the card
+   * springs back and this fires with the direction; the feed flies the card out once confirmed.
+   */
   tradeBlocked: boolean;
-  onTradeBlocked: () => void;
+  onTradeBlocked: (direction: "left" | "right") => void;
   /** Tutorial: nudge the card this way to preview its tint and stamp. Null = rest. */
   hint: SwipeDirection | null;
 }) {
@@ -173,9 +179,9 @@ export function SwipeCard({
   useImperativeHandle(
     ref,
     () => ({
-      fling(direction) {
+      fling(direction, confirmed = false) {
         if (direction !== "up" && !horizontalEnabled) return;
-        if (direction !== "up" && tradeBlocked) return onTradeBlocked();
+        if (direction !== "up" && tradeBlocked && !confirmed) return onTradeBlocked(direction);
         const v = FLING_VELOCITY;
         commit(direction, direction === "right" ? v : direction === "left" ? -v : 0, direction === "up" ? -v : 0);
       },
@@ -263,7 +269,7 @@ export function SwipeCard({
     const t = threshold();
     if (horizontalEnabled && Math.abs(px) > t && Math.abs(px) >= -py) {
       if (tradeBlocked) {
-        onTradeBlocked();
+        onTradeBlocked(px > 0 ? "right" : "left");
         return settle(vx, vy);
       }
       return commit(px > 0 ? "right" : "left", vx, vy);

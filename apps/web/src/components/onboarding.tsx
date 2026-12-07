@@ -11,7 +11,7 @@ import { SPRING } from "@/lib/physics";
 
 import { Pressable } from "./pressable";
 
-const FUND_AFTER_PASSKEY = "flick_fund_after_passkey";
+export const FUND_AFTER_PASSKEY = "flick_fund_after_passkey";
 
 const FEATURES = [
   {
@@ -35,10 +35,11 @@ const FEATURES = [
 ] as const;
 
 /**
- * Apple-style Welcome screen: clear hierarchy, 3 crisp feature rows with tinted iOS icon tiles,
- * and a calm bottom CTA stack — communicates the entire product in 3 seconds on one screen.
+ * Wallet setup, shown only when someone tries to trade without a wallet (browsing never needs
+ * one): clear hierarchy, 3 feature rows with tinted iOS icon tiles, and a calm bottom CTA stack.
+ * "Not now" returns to the feed; the trade that asked for a wallet waits for it.
  */
-export function Onboarding({ onDone }: { onDone: () => void }) {
+export function Onboarding({ onDone, onClose }: { onDone: () => void; /** "not now": back to browsing. */ onClose: () => void }) {
   const { isFunding, fundWallet } = useFlickWallet();
   const { loaded: balancesLoaded, refresh: refreshBalances } = useBalances();
   const [failed, setFailed] = useState(false);
@@ -100,10 +101,10 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
             <Sparkles size={26} strokeWidth={1.9} aria-hidden />
           </div>
           <h1 className="text-[36px] leading-[40px] font-bold tracking-[-0.035em] text-text">
-            Welcome to flick
+            Set Up Your Wallet
           </h1>
           <p className="mt-1 text-[16px] leading-[22px] text-muted">
-            One card, one call, one flick on Solana.
+            You need a wallet to trade. It takes one tap and comes with $500 of devnet USDC.
           </p>
 
           <ul className="mt-4 flex flex-col gap-2.5">
@@ -166,6 +167,9 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
               Get $500 Devnet Funds
             </Pressable>
           )}
+          <Pressable className="mt-0.5 h-[36px] w-full text-[13px] font-medium text-muted" onClick={onClose}>
+            Not Now, Keep Browsing
+          </Pressable>
         </div>
       </div>
     </motion.section>

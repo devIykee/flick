@@ -251,6 +251,10 @@ Taken with Playwright at `390x844`, `deviceScaleFactor: 2`. Each has a `-grey` t
 
 ## Additions (2026-12-07, owner's request)
 
+- **Confirmation gate (owner's request):** swiping stays the fastest way to trade, but nothing is signed until a deliberate tap. A left/right swipe brings the card back to centre and raises a short sheet. It shows the market's logo and title, the trade in one line ("yes · $10 at 48¢", "long SOL · $10 × 5x"), what it can pay or lose, an optional take ("add your take (optional)", posted on-chain with the trade), and **cancel** / **confirm yes**. Confirming flies the card out the way it was swiped. The same sheet guards the trading views and the size sheet.
+- **Browse first (owner's request):** no welcome screen. Anyone can swipe through and open markets; the first confirm without a wallet becomes "set up wallet to trade", which opens setup (passkey, sign in, or continue without), with "Not Now, Keep Browsing".
+- **Positions:** each row shows the market's real logo (coin, home team badge or source image).
+
 The owner asked for less abstraction: every number behind a trade should be one tap away, plus a wallet, settings and an operator panel. They live inside the existing sheets, so the feed itself is unchanged.
 
 - **Size sheet (c), now 72% tall:** the chips, then a details list for the chosen size:

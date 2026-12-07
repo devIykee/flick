@@ -14,7 +14,7 @@ import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { type ParsedTransactionWithMeta, PublicKey } from "@solana/web3.js";
 import bs58 from "bs58";
 
-import { MEMO_PROGRAM_ID, parseTakeMemo } from "./social";
+import { isMemoProgram, parseTakeMemo } from "./social";
 import { getConnection } from "./solana";
 
 /** One open position on a perp market, read from its `Position` account. */
@@ -78,7 +78,7 @@ function decodeMemoTake(
   const author = tx.transaction.message.accountKeys.find((k) => k.signer)?.pubkey.toBase58();
   if (!author) return null;
   for (const ix of tx.transaction.message.instructions) {
-    if (!ix.programId.equals(MEMO_PROGRAM_ID)) continue;
+    if (!isMemoProgram(ix.programId)) continue;
     let raw: string | null = null;
     if ("parsed" in ix && typeof ix.parsed === "string") {
       raw = ix.parsed;
