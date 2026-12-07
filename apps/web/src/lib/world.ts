@@ -55,8 +55,9 @@ async function activeSportsEvents(): Promise<WorldEvent[]> {
  */
 export async function worldHomeWinOdds(home: string, away: string): Promise<{ yes: number; url: string } | null> {
   const events = await activeSportsEvents();
-  const h = norm(home);
-  const a = norm(away);
+  const h = norm(home).trim();
+  const a = norm(away).trim();
+  if (h.length < 2 || a.length < 2) return null;
   const event = events.find((e) => {
     const t = norm(`${e.title} ${e.subtitle ?? ""}`);
     return t.includes(h) && t.includes(a);

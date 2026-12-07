@@ -93,14 +93,19 @@ export async function proposeTerms(symbol: AssetSymbol, expiryTs: number, strike
   const r = px.slice(1).map((p, i) => Math.log(p / px[i]!));
   const mean = r.reduce((a, b) => a + b, 0) / r.length;
   const variance = r.reduce((a, b) => a + (b - mean) ** 2, 0) / (r.length - 1);
-  const sigma = Math.sqrt(variance * 24 * 365);
+  const rawSigma = Math.sqrt(variance * 24 * 365);
+  // Equities & gold are flat over weekends (variance = 0), which would produce 0/0 = NaN in d2.
+  const sigma = Number.isFinite(rawSigma) && rawSigma > 1e-6 ? rawSigma : 0.25;
   const step = ASSETS[symbol].strikeStep;
   // Rounded through micro-dollars so float steps (0.01, 0.05) give clean strikes.
   const strike =
-    strikeUsd && strikeUsd > 0 ? strikeUsd : Math.round(Math.round(spot / step) * step * USDC_PRECISION) / USDC_PRECISION;
+    strikeUsd !== undefined && Number.isFinite(strikeUsd) && strikeUsd > 0
+      ? strikeUsd
+      : Math.round(Math.round(spot / step) * step * USDC_PRECISION) / USDC_PRECISION;
   const years = (expiryTs - now) / (365 * 86_400);
   const d2 = (Math.log(spot / strike) - (sigma * sigma * years) / 2) / (sigma * Math.sqrt(years));
-  const openingProb = Math.min(0.95, Math.max(0.05, normCdf(d2)));
+  const prob = Number.isFinite(d2) ? normCdf(d2) : 0.5;
+  const openingProb = Math.min(0.95, Math.max(0.05, prob));
   return { symbol, spotUsd: spot, strikeUsd: strike, sigma, openingProb, expiryTs, question: questionFor(symbol, strike, expiryTs) };
 }
 

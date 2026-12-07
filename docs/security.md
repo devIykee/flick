@@ -3,7 +3,7 @@
 ## Audit Status
 
 - **External Audit:** None yet. Neither `flick_perps` nor `flick_resolver` has undergone a third-party audit; both are Solana devnet deployments using test collateral (`8Z4XUCWgWRiqVwSERyTa6fjoWo3bTvb7nwm2oDZcNiBj`).
-- **Internal Adversarial Audits:** 8 internal security passes completed during the hackathon (22 findings identified, fixed, tested and deployed on devnet — full log below), plus threat reviews of the program upgrade and of the web / operator surfaces added on 2026-12-07.
+- **Internal Adversarial Audits:** 9 internal security passes completed during the hackathon (23 findings identified, fixed, tested and deployed on devnet — full log below), plus threat reviews of the program upgrade and of the web / operator surfaces added on 2026-12-07.
 - **Underlying `$PREDICT` pm-AMM (`GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`):** MIT-licensed open-source program validated by 216+ Rust/TS/Python reference tests (52/52 Rust math unit tests re-verified locally), no third-party external audit.
 
 ---
@@ -32,7 +32,7 @@ Both `flick_perps` and `flick_resolver` enforce **7 layered checks** on every or
 
 ---
 
-## Adversarial Audit Log (Passes #1–#8 — All Fixed & Verified Live)
+## Adversarial Audit Log (Passes #1–#9 — All Fixed & Verified Live)
 
 | # | Pass | Severity | Component | Vulnerability | Fix & Verification |
 | --- | :---: | :---: | --- | --- | --- |
@@ -58,6 +58,7 @@ Both `flick_perps` and `flick_resolver` enforce **7 layered checks** on every or
 | 20 | #6 | **Critical** | `flick_perps` | **Sandwich front-running + Pyth confidence-band LVR + dust position spam:** Skew-priced execution let attackers sandwich trader swipes; midpoint pricing exposed up to 1% conf LVR; `collateral = 1` allowed dust spam. | Moved execution to `pyth.price ± pyth.conf` adverse confidence-band pricing (zero sandwiching, zero conf LVR), kept OI-skewed `P_perp` for Ackerer funding, enforced `MIN_COLLATERAL = $1`, and isolated faucet mint authority to `734ArK...vGRH` (`e674a3e`, `24094a5`). |
 | 21 | #7 | **High** | `flick_perps` | **Same-second flip stale `TriggerOrder` hijack, underwater same-side add, & partial-close dust:** Flipping within the same `unix_timestamp` second preserved `opened_at`, letting an old opposite-side trigger close the new position; same-side adds didn't check `combined_equity > mm`; partial closes could leave `< $1` dust. | Strictly advanced `opened_at = now.max(prev + 1)` on flip, enforced `combined_equity > mm` on same-side add, and enforced `collateral >= MIN_COLLATERAL` on partial-close remainder (`c4659f0`; deployed live on devnet `3YqjNx...AoE1D`). |
 | 22 | #8 | **High** | `/api/push-prices` / `/api/keeper` / `flick_perps` | **Concurrent `Response` stream reuse crash, offline TP/SL starvation on stale devnet Pyth feeds, unbounded resolution griefing, & undeployed `close_trailing_trigger`:** Returning a shared `Promise<Response>` crashed concurrent callers (`Body has already been used`); `/api/keeper` skipped all TP/SL orders when devnet Pyth was stale while users were offline; `/api/keeper` looped over arbitrary `ResolverConfig` feeds without cap; `flick_perps` `close_trailing_trigger` (`f598188`) was not yet deployed on devnet. | Extracted the shared plain-data `pushPrices()` helper (`apps/web/src/lib/price-push.ts`), refreshed stale Pyth prices before offline TP/SL execution and capped resolutions to listed feeds (`MAX_RESOLUTIONS_PER_RUN = 5`, both in `apps/web/src/lib/keeper-jobs.ts`), hardened `CRON_SECRET` / `ADMIN_SECRET` with `timingSafeEqual` (`apps/web/src/lib/admin-auth.ts`), and redeployed `flick_perps` live on devnet (`34osju...MAHQR7`). |
+| 23 | #9 | **Critical** | `use-passkey.ts` / `passkey.ts` / `market-admin.ts` / `sports.ts` / `keeper-jobs.ts` / `/api/admin/action` / `world.ts` | **Passkey switch orphaning open positions & pre-sweep storage loss, weekend `sigma=0` Black-Scholes `NaN` crash, `NaN` sports score false-`NO` resolution, unpadded `atob` base64url, unbounded sports keeper loop, & admin input validation:** Switching to a passkey bypassed the `openPositions > 0` guard when `hasFunds === false` and swept funds before verifying `localStorage` writability; flat weekend equity/gold feeds produced `0/0 = NaN` crashing rolling market creation; non-numeric TheSportsDB scores resolved markets as `NO` (`NaN > NaN === false`); unpadded base64url failed strict `atob`. | Enforced `openPositions === 0` unconditionally and probed `localStorage` before `sweepWallet`; floored `sigma` & guarded `NaN` in `proposeTerms`; required non-negative integer scores & `https://` badges in `sports.ts`; padded base64url in `passkey.ts`; capped `resolveSportsMarkets` to `MAX_RESOLUTIONS_PER_RUN`; added finite/pubkey checks + `no-store` to `/api/admin/action`; guarded empty team names in `world.ts`. |
 
 > **Superseded for `flick_resolver` by the 2026-12-06 upgrade (`3bXkCL...B433T`):** finding #19's canonical-PDA pin is replaced by the stricter rule `publish_time ∈ [expiry_ts, expiry_ts + 2s]`. That rejects both pre-expiry and replayed stale updates regardless of the account address. `flick_perps` keeps the canonical-PDA pin.
 
@@ -102,7 +103,7 @@ Each item is a way the new instructions could be abused, and what stops it. Inte
 
 ## Remaining Known Limitations (Honest Disclosures)
 
-Items 1–4 and 6 below were fixed on 2026-12-06 and are **live on Solana devnet** (`flick_perps` `3YqjNx...AoE1D`, `Insurance`+`MarketRisk` `3peqYx...dLvZu`, `flick_resolver` `3bXkCL...B433T`). Each fix is covered by Rust unit tests and LiteSVM integration tests on the built `.so` (`packages/program-tests`).
+Items 1–4 and 6 below were fixed on 2026-12-06 and are **live on Solana devnet** (`flick_perps` `34osju...MAHQR7`, `Insurance`+`MarketRisk` `3peqYx...dLvZu`, `flick_resolver` `3bXkCL...B433T`). Each fix is covered by Rust unit tests and LiteSVM integration tests on the built `.so` (`packages/program-tests`).
 
 1. **~~Single active position per `(market, trader)`~~ — fixed.** A same-side swipe adds to the position at a notional-weighted entry `(n₁+n₂)/(n₁/p₁+n₂/p₂)` and funding snapshot (exact, since funding owed is linear in size; both rounded against the trader); an opposite-side swipe settles the old position and opens the new side. This is the per-market netting most perp venues use. The PDA layout is unchanged, so no migration.
 2. **~~Static LVR OI caps~~ — fixed.** `MarketRisk` keeps a time-weighted EWMA of per-second return variance (RiskMetrics 1996, adapted to irregular on-chain sampling) and scales the cap by `clamp(target_var / var, 25%, 100%)`. Pool LVR grows with σ² (Milionis, Moallemi, Roughgarden & Zhang 2022, arXiv:2208.06046), so the cap scales with inverse variance, the rule of Moreira & Muir (2017, *Journal of Finance* 72(4)).

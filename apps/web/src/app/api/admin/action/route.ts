@@ -26,7 +26,7 @@ const MAX_LIQUIDITY_USD = 10_000;
 const MAX_MINT_USD = 50_000;
 
 function bad(message: string, status = 400): Response {
-  return Response.json({ ok: false, error: message }, { status });
+  return Response.json({ ok: false, error: message }, { status, headers: { "Cache-Control": "no-store" } });
 }
 
 /** The error with its program logs (admin-only, so the full detail helps). */
@@ -51,6 +51,7 @@ export async function POST(req: Request): Promise<Response> {
     return bad("invalid JSON");
   }
 
+  const noStore = { headers: { "Cache-Control": "no-store" } };
   try {
     switch (body.action) {
       case "run-keeper": {
@@ -58,44 +59,59 @@ export async function POST(req: Request): Promise<Response> {
         const resolved = await resolveExpiredMarkets(keeper);
         const sportsResolved = await resolveSportsMarkets(keeper);
         const mirrorResolved = await resolveMirrorMarkets(keeper);
-        return Response.json({ ok: true, ...triggers, resolved, sportsResolved, mirrorResolved });
+        return Response.json({ ok: true, ...triggers, resolved, sportsResolved, mirrorResolved }, noStore);
       }
       case "push-prices": {
         const { status, body: result } = await pushPrices(true);
-        return Response.json({ ok: status === 200, ...result }, { status });
+        return Response.json({ ok: status === 200, ...result }, { status, ...noStore });
       }
       case "resolve": {
         const terms = (await fetchResolverTerms()).get(body.market);
         if (!terms) return bad("not a flick_resolver market");
         if (terms.resolved) return bad("already resolved");
         if (terms.expiryTs > Date.now() / 1000) return bad("not expired yet");
-        return Response.json({ ok: true, outcome: await resolveMarket(keeper, terms) });
+        return Response.json({ ok: true, outcome: await resolveMarket(keeper, terms) }, noStore);
       }
       case "propose-market":
       case "create-market": {
         if (!SYMBOLS.has(body.symbol)) return bad("unknown asset");
         if (!Number.isFinite(body.expiryTs)) return bad("bad expiry");
+        if (body.strikeUsd !== undefined && (!Number.isFinite(body.strikeUsd) || body.strikeUsd <= 0)) {
+          return bad("bad strike");
+        }
         const terms = await proposeTerms(body.symbol, Math.floor(body.expiryTs), body.strikeUsd);
-        if (body.action === "propose-market") return Response.json({ ok: true, terms });
-        if (!(body.liquidityUsd > 0 && body.liquidityUsd <= MAX_LIQUIDITY_USD)) return bad(`liquidity must be 1–${MAX_LIQUIDITY_USD}`);
-        return Response.json({ ok: true, terms, ...(await createMarket(keeper, terms, body.liquidityUsd)) });
+        if (body.action === "propose-market") return Response.json({ ok: true, terms }, noStore);
+        if (!Number.isFinite(body.liquidityUsd) || !(body.liquidityUsd > 0 && body.liquidityUsd <= MAX_LIQUIDITY_USD)) {
+          return bad(`liquidity must be 1–${MAX_LIQUIDITY_USD}`);
+        }
+        return Response.json({ ok: true, terms, ...(await createMarket(keeper, terms, body.liquidityUsd)) }, noStore);
       }
       case "add-liquidity": {
-        if (!(body.liquidityUsd > 0 && body.liquidityUsd <= MAX_LIQUIDITY_USD)) return bad(`liquidity must be 1–${MAX_LIQUIDITY_USD}`);
-        return Response.json({ ok: true, signature: await addLiquidity(keeper, new PublicKey(body.market), body.liquidityUsd) });
+        if (!Number.isFinite(body.liquidityUsd) || !(body.liquidityUsd > 0 && body.liquidityUsd <= MAX_LIQUIDITY_USD)) {
+          return bad(`liquidity must be 1–${MAX_LIQUIDITY_USD}`);
+        }
+        let marketKey: PublicKey;
+        try {
+          marketKey = new PublicKey(body.market);
+        } catch {
+          return bad("invalid market address");
+        }
+        return Response.json({ ok: true, signature: await addLiquidity(keeper, marketKey, body.liquidityUsd) }, noStore);
       }
       case "fund-keeper": {
-        if (!(body.usdc > 0 && body.usdc <= MAX_MINT_USD)) return bad(`amount must be 1–${MAX_MINT_USD}`);
-        return Response.json({ ok: true, signature: await mintUsdc(keeper.publicKey, body.usdc) });
+        if (!Number.isFinite(body.usdc) || !(body.usdc > 0 && body.usdc <= MAX_MINT_USD)) {
+          return bad(`amount must be 1–${MAX_MINT_USD}`);
+        }
+        return Response.json({ ok: true, signature: await mintUsdc(keeper.publicKey, body.usdc) }, noStore);
       }
       case "mirror-next":
-        return Response.json({ ok: true, ...(await ensureMirrorMarkets(keeper)) });
+        return Response.json({ ok: true, ...(await ensureMirrorMarkets(keeper)) }, noStore);
       case "sports-next":
-        return Response.json({ ok: true, ...(await ensureSportsMarkets(keeper)) });
+        return Response.json({ ok: true, ...(await ensureSportsMarkets(keeper)) }, noStore);
       default:
         return bad("unknown action");
     }
   } catch (err) {
-    return Response.json({ ok: false, error: errorText(err) }, { status: 500 });
+    return Response.json({ ok: false, error: errorText(err) }, { status: 500, ...noStore });
   }
 }
