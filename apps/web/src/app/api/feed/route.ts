@@ -36,7 +36,7 @@ const MAX_PREDICTIONS = 40;
 /** Sports markets per feed; each costs a few cached TheSportsDB lookups. */
 const MAX_SPORTS = 12;
 /** Mirrored real-world markets per feed. */
-const MAX_MIRRORS = 16;
+const MAX_MIRRORS = 40;
 /** The production keeper (public key), whose sports and world markets the feed lists. */
 const DEFAULT_KEEPER_ADDRESS = "5MBpd9sxTziAYRGJPEkoK82jAQnZNDyF9zaFzLxi7hvp";
 /** History for every listed asset: perps and prediction underlyings share one Hermes call per hour. */
@@ -287,7 +287,8 @@ async function mirrorCard(c: {
   const { question, category } = splitMirrorName(c.name);
   const [src, world, panta, held, vault] = await Promise.all([
     lookupExternal(c.from.source, c.from.key, category),
-    worldQuote(question),
+    // A World mirror already carries World's price.
+    c.from.source === "world" ? Promise.resolve(null) : worldQuote(question),
     // A Panta mirror already carries Panta's price.
     c.from.source === "panta" ? Promise.resolve(null) : pantaQuote(question),
     holders(c.m.account.yesMint, c.m.account.noMint),
@@ -311,7 +312,7 @@ async function mirrorCard(c: {
       question: src?.question ?? question,
       sourceYes: src && !src.closed ? src.yes : null,
       image: src?.image ?? null,
-      url: src?.url ?? (c.from.source === "panta" ? "https://panta.market" : "https://polymarket.com"),
+      url: src?.url ?? (c.from.source === "panta" ? "https://panta.market" : c.from.source === "world" ? "https://world.xyz" : "https://polymarket.com"),
       historyToken: src?.historyToken ?? null,
     },
     question: src?.question ?? question,

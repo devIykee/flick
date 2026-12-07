@@ -18,7 +18,7 @@ const GAMMA = "https://gamma-api.polymarket.com";
 const PANTA = "https://live-api.panta.market/api/v1";
 
 /** Where a mirrored question comes from. */
-export type ExternalSource = "polymarket" | "panta";
+export type ExternalSource = "polymarket" | "panta" | "world";
 
 /** Market ids for mirrored markets: `MIRROR_MARKET_ID_BASE + polymarket id` (ids are ~1e6). */
 export const MIRROR_MARKET_ID_BASE = 9_000_000_000;
@@ -310,6 +310,130 @@ async function lookupPanta(hashKey: string): Promise<ExternalMarket | null> {
   return fromPanta(d, winner);
 }
 
+
+// ---------------------------------------------------------------- World (world.xyz)
+
+const WORLD = "https://api.world.xyz/api/v1";
+/** Market ids for World mirrors: `WORLD_MARKET_ID_BASE + fnv1a(World market ticker) % 1e9`. */
+export const WORLD_MARKET_ID_BASE = 6_000_000_000;
+const WORLD_PAGES = 3;
+
+/** A World market as nested in `GET /events?withNestedMarkets=true` (docs.world.xyz). */
+interface WorldMarket {
+  ticker: string;
+  title?: string;
+  yesSubTitle?: string;
+  status?: string;
+  closeTime?: number;
+  yesBid?: string | number | null;
+  yesAsk?: string | number | null;
+  imageUrl?: string | null;
+  /** 10000 = YES won, 0 = NO won (basis points), once determined. */
+  yesRedemptionValue?: number | null;
+}
+
+interface WorldEvent {
+  ticker: string;
+  title: string;
+  category?: string | null;
+  imageUrl?: string | null;
+  markets?: WorldMarket[] | null;
+}
+
+async function worldEventsPage(status: string, cursor: number | null): Promise<{ events: WorldEvent[]; cursor: number | null }> {
+  const key = process.env.WORLD_API_KEY;
+  if (!key) return { events: [], cursor: null };
+  const q = new URLSearchParams({ status, withNestedMarkets: "true", limit: "200", sortBy: "volume24h" });
+  if (cursor !== null) q.set("cursor", String(cursor));
+  try {
+    const res = await fetch(`${WORLD}/events?${q.toString()}`, { headers: { "x-api-key": key }, next: { revalidate: 300 } });
+    if (!res.ok) {
+      console.warn(`world ${res.status} /events?status=${status}`);
+      return { events: [], cursor: null };
+    }
+    const body = (await res.json()) as { events?: WorldEvent[]; cursor?: number | null };
+    return { events: body.events ?? [], cursor: body.cursor ?? null };
+  } catch {
+    return { events: [], cursor: null };
+  }
+}
+
+/** Up to three pages of World events in one status, most traded first. */
+async function worldEventList(status: string): Promise<WorldEvent[]> {
+  const out: WorldEvent[] = [];
+  let cursor: number | null = null;
+  for (let page = 0; page < WORLD_PAGES; page++) {
+    const r = await worldEventsPage(status, cursor);
+    out.push(...r.events);
+    if (r.cursor === null || r.events.length === 0) break;
+    cursor = r.cursor;
+  }
+  return out;
+}
+
+/** World prices may be 0..1 or cents, strings or numbers (the docs do not say); mid of bid / ask. */
+function worldMid(m: WorldMarket): number {
+  const bid = Number(m.yesBid);
+  const ask = Number(m.yesAsk);
+  if (!Number.isFinite(bid) || !Number.isFinite(ask) || ask <= 0) return NaN;
+  const mid = (bid + ask) / 2;
+  return mid > 1 ? mid / 100 : mid;
+}
+
+/** "Lakers vs Celtics: Lakers" for an outcome inside a multi-outcome event; the market title otherwise. */
+function worldQuestion(e: WorldEvent, m: WorldMarket, single: boolean): string {
+  if (single) return m.title || e.title;
+  const side = m.yesSubTitle || m.title || "";
+  return side && !e.title.includes(side) ? `${e.title}: ${side}` : m.title || e.title;
+}
+
+function fromWorld(e: WorldEvent, m: WorldMarket, single: boolean): ExternalMarket {
+  const determined = m.status === "determined" || m.status === "finalized";
+  return {
+    source: "world",
+    id: m.ticker,
+    question: worldQuestion(e, m, single),
+    category: (e.category ?? "world").toLowerCase(),
+    yes: worldMid(m),
+    endTs: m.closeTime ?? 0,
+    image: m.imageUrl ?? e.imageUrl ?? null,
+    url: "https://world.xyz",
+    closed: determined,
+    winner: determined && m.yesRedemptionValue === 10_000 ? "yes" : determined && m.yesRedemptionValue === 0 ? "no" : null,
+    historyToken: null,
+  };
+}
+
+/**
+ * World candidates: the most traded active events, and from each the market closest to 50% that
+ * closes 2 h–10 d from now (sports markets carry a conservative closeTime, per World's FAQ).
+ */
+async function worldCandidates(nowSecs: number): Promise<ExternalMarket[]> {
+  const out: ExternalMarket[] = [];
+  for (const e of await worldEventList("active")) {
+    const markets = (e.markets ?? []).filter((m) => m.status === "active" || m.status === undefined);
+    const best = markets
+      .map((m) => fromWorld(e, m, markets.length === 1))
+      .filter((m) => Number.isFinite(m.yes) && inWindow(m, nowSecs))
+      .sort((a, b) => Math.abs(a.yes - 0.5) - Math.abs(b.yes - 0.5))[0];
+    if (best) out.push(best);
+  }
+  return out;
+}
+
+/** A World mirror's state at the source, found by the hash of its ticker. */
+async function lookupWorld(hashKey: string): Promise<ExternalMarket | null> {
+  const want = Number(hashKey);
+  for (const status of ["active", "determined", "finalized"]) {
+    for (const e of await worldEventList(status)) {
+      const markets = e.markets ?? [];
+      const m = markets.find((x) => fnv1a(x.ticker) % 1_000_000_000 === want);
+      if (m) return fromWorld(e, m, markets.length === 1);
+    }
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------- Both sources
 
 /**
@@ -317,15 +441,16 @@ async function lookupPanta(hashKey: string): Promise<ExternalMarket | null> {
  * contested (5–95%), ending between 2 hours and 10 days from now.
  */
 export async function mirrorCandidates(nowSecs: number): Promise<ExternalMarket[]> {
-  const [poly, pnt] = await Promise.all([polymarketCandidates(nowSecs), pantaCandidates(nowSecs)]);
-  return [...poly, ...pnt];
+  const [wld, poly, pnt] = await Promise.all([worldCandidates(nowSecs), polymarketCandidates(nowSecs), pantaCandidates(nowSecs)]);
+  // World first: a hackathon partner and the deepest Solana-native book.
+  return [...wld, ...poly, ...pnt];
 }
 
 /** The pm-AMM market id for a mirrored market. */
 export function mirrorMarketId(m: Pick<ExternalMarket, "source" | "id">): bigint {
-  return m.source === "polymarket"
-    ? BigInt(MIRROR_MARKET_ID_BASE) + BigInt(m.id)
-    : BigInt(PANTA_MARKET_ID_BASE) + BigInt(fnv1a(m.id) % 1_000_000_000);
+  if (m.source === "polymarket") return BigInt(MIRROR_MARKET_ID_BASE) + BigInt(m.id);
+  const base = m.source === "panta" ? PANTA_MARKET_ID_BASE : WORLD_MARKET_ID_BASE;
+  return BigInt(base) + BigInt(fnv1a(m.id) % 1_000_000_000);
 }
 
 /**
@@ -337,12 +462,15 @@ export function mirrorSource(marketId: bigint): { source: ExternalSource; key: s
   const pnt = BigInt(PANTA_MARKET_ID_BASE);
   if (marketId > poly && marketId < poly + MIRROR_SPAN) return { source: "polymarket", key: (marketId - poly).toString() };
   if (marketId >= pnt && marketId < pnt + MIRROR_SPAN) return { source: "panta", key: (marketId - pnt).toString() };
+  const wld = BigInt(WORLD_MARKET_ID_BASE);
+  if (marketId >= wld && marketId < wld + MIRROR_SPAN) return { source: "world", key: (marketId - wld).toString() };
   return null;
 }
 
 /** One mirrored market's current state (price, closed, result) at its source. */
 export async function lookupExternal(source: ExternalSource, key: string, category: string): Promise<ExternalMarket | null> {
   if (source === "panta") return lookupPanta(key);
+  if (source === "world") return lookupWorld(key);
   try {
     const res = await fetch(`${GAMMA}/markets/${key}`, { next: { revalidate: 60 } });
     if (!res.ok) return null;

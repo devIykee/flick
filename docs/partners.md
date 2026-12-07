@@ -24,6 +24,7 @@ The Solana "Perps and Prediction Markets" hackathon (submissions close Tue 8 Dec
 | Highlight video | YouTube embeds of the video TheSportsDB links for each team's latest match | `components/event-media.tsx` | Embedded with YouTube's player (`youtube-nocookie.com`), muted, top card only |
 | Other venues' prices for the same question | Polymarket (public), World (`WORLD_API_KEY`), Panta (`PANTA_API_KEY`) | `lib/venues.ts` | Reference only; trading stays on flick's devnet markets |
 | Real-world questions (weather, culture, tech, science, economy, politics, NFL, tennis) | Polymarket Gamma | `lib/external-markets.ts`, keeper | Mirrored at Polymarket's price; settled from Polymarket's result |
+| World's markets (most traded active events) | World (`WORLD_API_KEY`) | `lib/external-markets.ts`, keeper | Mirrored at World's mid price; settled from `yesRedemptionValue` once the market is determined |
 | Panta's markets (every category from `GET /categories/`) | Panta (`PANTA_API_KEY`) | `lib/external-markets.ts`, keeper | Mirrored at Panta's price (market detail `yesPrice`); settled from `GET /markets/{id}/resolution-summary/` `outcome` once the summary reaches `post_resolution` |
 | Candles in the market view, fallback sparklines | Coinbase public candles (no key) | `/api/candles`, `/api/feed` | Display only; execution uses Pyth |
 | Phoenix mark price | Phoenix API | `/api/phoenix` | Market view and perp cards |
