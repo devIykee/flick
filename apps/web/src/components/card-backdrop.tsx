@@ -14,8 +14,8 @@ const PLAYING_REVEAL_MS = 450;
 
 /**
  * Framed 16:9 media window inside a sports prediction card:
- * - Plays muted YouTube highlights cleanly with 1.58× overscan crop so top title bar & bottom
- *   controls are clipped outside the frame.
+ * - Plays muted YouTube highlights cleanly with 1.75× overscan crop so the top title bar, bottom
+ *   controls and the thin pillarbox bars some uploads carry are clipped outside the frame.
  * - Uses YouTube JS API when available to hide immediately on error/pause/end, with a smart
  *   load fallback so mobile Safari never gets stuck hidden on `youtube-nocookie` handshake quirks.
  * - Falls back to a refined Apple Sports ambient stadium wash if no highlight clip exists.
@@ -116,7 +116,7 @@ export function SportsMediaBox({ event, active }: { event: EventInfo; active: bo
           allow="autoplay; encrypted-media; picture-in-picture"
           tabIndex={-1}
           onLoad={handleLoad}
-          className={`pointer-events-none absolute top-1/2 left-1/2 aspect-video h-full min-w-full -translate-x-1/2 -translate-y-1/2 scale-[1.58] transition-opacity duration-700 ${
+          className={`pointer-events-none absolute top-1/2 left-1/2 aspect-video h-full min-w-full -translate-x-1/2 -translate-y-1/2 scale-[1.75] transition-opacity duration-700 ${
             playing ? "opacity-100" : "opacity-0"
           }`}
         />
