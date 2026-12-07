@@ -92,7 +92,7 @@ Every action shows floating Dynamic Island-style glass pill toasts: pending (spi
 3. **Skip:** Swipe up, tap `Skip` in the Action Dock, press ↑/↓, or trackpad scroll up — no tx, advance to next preloaded card.
 4. **Size & Leverage (`SizeSheet`, 78% height):** Tap the `$10 · 5x ⌄` glass pill on the card (or long-press 400ms) for Apple sliding segmented pickers, 2-up Key Impact cards, and inset grouped details (also accepts Mirror / Fade context from `TraderSheet` and `TakesTab`).
 5. **Chart, Holders & On-Chain Takes (`MarketSheet` / `PredictionSheet`, 92% height):** Tap the `Chart ›` glass pill (or center of card) for candles/history, Holders, Feed, 100% on-chain SPL Memo Takes, and About. Tapping any wallet opens `TraderSheet`.
-6. **Top Bar Liquid Glass Pills:** Live `$USDC` pill opens **Wallet** directly (Apple Titanium balance card, QR, passkey, Solflare export, activity); **Trophy** pill opens **Leaderboard** (Forecasters by Bayesian Brier, Perp Traders by leverage-adjusted ROI); **Positions** pill opens **Positions** (Portfolio Summary, inset rows with partial close, TP/SL, and Share Call Receipt) + **Settings**.
+6. **Top Bar Liquid Glass Pills:** Live `$USDC` pill opens **Wallet** directly (Apple Titanium balance card, QR, passkey, Solflare export, activity); **Positions** pill opens **Positions** (Portfolio Summary, inset rows with partial close, TP/SL, and Share Call Receipt), with **Settings** and **Leaders** (Leaderboard: Forecasters by Bayesian Brier, Perp Traders by leverage-adjusted ROI) in its bottom-right bar.
 
 ---
 

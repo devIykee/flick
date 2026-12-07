@@ -109,8 +109,11 @@ async function loadLeaderboard(): Promise<LeaderboardResponse> {
     .sort((a, b) => b.roiPct / Math.sqrt(Math.max(1, b.avgLeverage)) - a.roiPct / Math.sqrt(Math.max(1, a.avgLeverage)))
     .slice(0, 25);
 
-  // 2. Aggregate Flick pm-AMM forecasters (Bayesian-shrunk Brier score on resolved markets + active conviction).
-  const flickMarkets = allMarkets.filter((m) => m.account.collateralMint.equals(USDC_MINT)).slice(0, 24);
+  // 2. Aggregate Flick pm-AMM forecasters (prioritize resolved markets first so settled calls are always scored).
+  const flickMarkets = allMarkets
+    .filter((m) => m.account.collateralMint.equals(USDC_MINT))
+    .sort((a, b) => Number(Boolean(b.account.resolved)) - Number(Boolean(a.account.resolved)))
+    .slice(0, 32);
   const forecasterAgg = new Map<string, { settled: number; won: number; errSum: number; activeShares: number }>();
 
   const holderReads = await Promise.all(

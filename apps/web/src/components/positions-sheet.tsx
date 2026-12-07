@@ -479,7 +479,7 @@ export function PositionsSheet({
       )}
 
       {/* Clean Bottom Utility Bar */}
-      <div className="pb-safe flex h-[56px] shrink-0 items-center justify-between border-t border-border px-2">
+      <div className="pb-safe flex min-h-[60px] shrink-0 items-center justify-between border-t border-border px-2 py-1">
         <Pressable
           aria-label="wallet"
           aria-pressed={view === "wallet"}
@@ -494,14 +494,6 @@ export function PositionsSheet({
 
         <div className="flex items-center gap-1">
           <Pressable
-            aria-label="leaderboard"
-            className="flex h-[38px] items-center gap-0.75 rounded-full bg-fill px-1.5 text-[13px] font-semibold text-text"
-            onClick={onOpenLeaderboard}
-          >
-            <Trophy {...ICON} />
-            <span>Leaders</span>
-          </Pressable>
-          <Pressable
             aria-label="settings"
             aria-pressed={view === "settings"}
             className={`flex size-[38px] items-center justify-center rounded-full ${
@@ -510,6 +502,14 @@ export function PositionsSheet({
             onClick={() => setView(view === "settings" ? "positions" : "settings")}
           >
             <SettingsIcon {...ICON} />
+          </Pressable>
+          <Pressable
+            aria-label="leaderboard"
+            className="flex h-[38px] items-center gap-0.75 rounded-full bg-fill px-1.5 text-[13px] font-semibold text-text"
+            onClick={onOpenLeaderboard}
+          >
+            <Trophy {...ICON} />
+            <span>Leaders</span>
           </Pressable>
         </div>
       </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { Layers, Trophy, Wallet } from "lucide-react";
+import { Layers, Wallet } from "lucide-react";
 
 import { useBalances } from "./balance-provider";
 import { Pressable } from "./pressable";
@@ -8,19 +8,17 @@ import { Pressable } from "./pressable";
 /**
  * Apple Liquid Glass top navigation bar:
  * - Left: crisp `flick` wordmark
- * - Right: three unmistakable 1-tap glass pills — live USDC Balance (opens Wallet),
- *   Trophy (opens skill-first Leaderboard), and Positions count (opens Positions & Settings).
+ * - Right: live USDC Balance pill (opens Wallet) and Positions pill (opens Positions, with
+ *   Leaderboard & Settings tucked cleanly in its bottom-right bar).
  */
 export function TopBar({
   positionCount,
   onPositionsPress,
   onWalletPress,
-  onLeaderboardPress,
 }: {
   positionCount: number;
   onPositionsPress: () => void;
   onWalletPress: () => void;
-  onLeaderboardPress: () => void;
 }) {
   const balances = useBalances();
   const balanceText = balances.loaded
@@ -42,14 +40,6 @@ export function TopBar({
           >
             <Wallet size={15} strokeWidth={1.9} className="text-muted" aria-hidden />
             <span>{balanceText}</span>
-          </Pressable>
-
-          <Pressable
-            aria-label="leaderboard"
-            onClick={onLeaderboardPress}
-            className="glass-pill flex size-[36px] items-center justify-center rounded-full text-text"
-          >
-            <Trophy size={16} strokeWidth={1.85} aria-hidden />
           </Pressable>
 
           <Pressable

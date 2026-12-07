@@ -47,7 +47,11 @@ export function LeaderboardSheet({
         return r.json() as Promise<LeaderboardResponse>;
       })
       .then((body) => {
-        if (!stopped) setData(body);
+        if (stopped) return;
+        setData(body);
+        if (body.forecasters.every((f) => f.settled === 0) && body.perps.length > 0) {
+          setTab("perps");
+        }
       })
       .catch(() => {
         if (!stopped) setError(true);
@@ -72,7 +76,7 @@ export function LeaderboardSheet({
         label={(k) => (k === "forecasters" ? "Forecasters" : "Perp Traders")}
       />
 
-      <ScrollArea className="flex-1 px-2 pt-1.5 pb-2">
+      <ScrollArea className="flex-1 px-2 pt-1.5 pb-6">
         {!data ? (
           <div className="inset-group px-2 py-2 text-[14px] text-muted">
             {error ? "Leaderboard unavailable right now." : "Scoring on-chain calls…"}

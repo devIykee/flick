@@ -214,7 +214,6 @@ export function Feed({
             setPositionsInitialView("wallet");
             setSheet("positions");
           }}
-          onLeaderboardPress={() => setSheet("leaderboard")}
         />
         <div className="feed-frame mx-auto max-w-feed">
           {ready ? (
