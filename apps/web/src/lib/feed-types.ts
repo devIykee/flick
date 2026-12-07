@@ -71,7 +71,7 @@ export interface EventInfo {
 
 /** A real-world question mirrored from another prediction market (Polymarket or Panta). */
 export interface ExternalInfo {
-  source: "polymarket" | "panta";
+  source: "polymarket" | "panta" | "world";
   /** weather, culture, tech, science, economy, politics, nfl, tennis. */
   category: string;
   /** The full question as the source words it. */

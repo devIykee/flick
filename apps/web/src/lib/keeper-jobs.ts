@@ -349,6 +349,10 @@ export async function resolveSportsMarkets(keeper: Keypair): Promise<{ market: s
 }
 
 const MIRROR_LIQUIDITY_USD = 100;
+/** Mirrored markets created per keeper round at most, so the feed fills in minutes, not hours. */
+const MIRRORS_PER_ROUND = 4;
+/** Stop creating mirrors once a round has spent this long, leaving time for the other jobs. */
+const MIRROR_BUDGET_MS = 22_000;
 
 /** pm-AMM market PDA for a mirrored market id (`mirrorMarketId`). */
 export function mirrorMarketPda(marketId: bigint): PublicKey {
@@ -356,54 +360,69 @@ export function mirrorMarketPda(marketId: bigint): PublicKey {
 }
 
 /**
- * Mirrors the first not-yet-mirrored Polymarket or Panta candidate (`lib/external-markets.ts`) as
- * a pm-AMM market: same question and end date, opening at the source's price, the keeper as
- * authority.
- * Categories rotate so weather, culture, tech, science, economy and politics all appear. One per
- * call, under the shared SOL reserve. `MIRROR_MARKETS=off` disables it.
+ * Mirrors up to four not-yet-mirrored World, Polymarket or Panta candidates
+ * (`lib/external-markets.ts`) per call as pm-AMM markets: same question and end date, opening at
+ * the source's price, the keeper as authority. Categories with no live mirror come first, so
+ * the feed gets breadth before depth. Each creation keeps the SOL reserve, and the loop stops
+ * after 22 s. `MIRROR_MARKETS=off` disables it.
  */
 export async function ensureMirrorMarkets(keeper: Keypair): Promise<{ created: string | null; reason: string }> {
   if (process.env.MIRROR_MARKETS === "off") return { created: null, reason: "disabled" };
+  const started = Date.now();
   const connection = getConnection();
   const now = Math.floor(Date.now() / 1000);
   const candidates = await mirrorCandidates(now);
   if (candidates.length === 0) return { created: null, reason: "no candidates" };
   const infos = await connection.getMultipleAccountsInfo(candidates.map((c) => mirrorMarketPda(mirrorMarketId(c))));
-  // Prefer a category that has no live mirror yet, so the feed gets breadth before depth.
-  const live = new Set(candidates.filter((_, i) => infos[i]).map((c) => c.category));
+  // Prefer categories with no live mirror yet, so the feed gets breadth before depth; candidates
+  // arrive World first, then Polymarket, then Panta.
+  const live = new Set(candidates.filter((_, i) => infos[i]).map((c) => `${c.source}:${c.category}`));
   const missing = candidates.filter((_, i) => !infos[i]);
-  const next = missing.find((c) => !live.has(c.category)) ?? missing[0];
-  if (!next) return { created: null, reason: "stocked" };
+  const queue = [...missing.filter((c) => !live.has(`${c.source}:${c.category}`)), ...missing.filter((c) => live.has(`${c.source}:${c.category}`))];
+  if (queue.length === 0) return { created: null, reason: "stocked" };
 
-  const sol = (await connection.getBalance(keeper.publicKey)) / 1e9;
-  if (sol < MARKET_SOL_ON_HAND + KEEPER_SOL_RESERVE) {
-    return { created: null, reason: `keeper has ${sol.toFixed(4)} SOL; needs ${MARKET_SOL_ON_HAND + KEEPER_SOL_RESERVE}` };
-  }
-  const usdc = await connection
-    .getTokenAccountBalance(getAssociatedTokenAddressSync(DEVNET_USDC_MINT, keeper.publicKey))
-    .then((b) => Number(b.value.amount) / USDC_PRECISION)
-    .catch(() => 0);
-  if (usdc < MIRROR_LIQUIDITY_USD) {
-    if (!process.env.FAUCET_AUTHORITY_SECRET_KEY) return { created: null, reason: "keeper out of USDC" };
-    await mintUsdc(keeper.publicKey, 1_000);
-  }
   const pm = await createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM, DEVNET_USDC_MINT);
-  const create = await pm.ix.initializeMarket({
-    authority: keeper.publicKey,
-    marketId: mirrorMarketId(next),
-    endTs: next.endTs,
-    name: mirrorName(next),
-    initialPriceBps: Math.min(9_900, Math.max(100, Math.round(next.yes * 10_000))),
-  });
-  await sendAndConfirmTransaction(
-    connection,
-    new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), create),
-    [keeper],
-    { commitment: "confirmed" }
-  );
-  const market = mirrorMarketPda(mirrorMarketId(next));
-  await addLiquidity(keeper, market, MIRROR_LIQUIDITY_USD);
-  return { created: market.toBase58(), reason: `${next.source} ${next.category}: ${next.question}` };
+  const created: string[] = [];
+  const seen = new Set<string>();
+  for (const next of queue) {
+    if (created.length >= MIRRORS_PER_ROUND || Date.now() - started > MIRROR_BUDGET_MS) break;
+    const id = mirrorMarketId(next).toString();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const sol = (await connection.getBalance(keeper.publicKey)) / 1e9;
+    if (sol < MARKET_SOL_ON_HAND + KEEPER_SOL_RESERVE) {
+      return { created: created.join(",") || null, reason: `keeper has ${sol.toFixed(4)} SOL; needs ${MARKET_SOL_ON_HAND + KEEPER_SOL_RESERVE}` };
+    }
+    const usdc = await connection
+      .getTokenAccountBalance(getAssociatedTokenAddressSync(DEVNET_USDC_MINT, keeper.publicKey))
+      .then((bal) => Number(bal.value.amount) / USDC_PRECISION)
+      .catch(() => 0);
+    if (usdc < MIRROR_LIQUIDITY_USD) {
+      if (!process.env.FAUCET_AUTHORITY_SECRET_KEY) return { created: created.join(",") || null, reason: "keeper out of USDC" };
+      await mintUsdc(keeper.publicKey, 1_000);
+    }
+    try {
+      const create = await pm.ix.initializeMarket({
+        authority: keeper.publicKey,
+        marketId: mirrorMarketId(next),
+        endTs: next.endTs,
+        name: mirrorName(next),
+        initialPriceBps: Math.min(9_900, Math.max(100, Math.round(next.yes * 10_000))),
+      });
+      await sendAndConfirmTransaction(
+        connection,
+        new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), create),
+        [keeper],
+        { commitment: "confirmed" }
+      );
+      const market = mirrorMarketPda(mirrorMarketId(next));
+      await addLiquidity(keeper, market, MIRROR_LIQUIDITY_USD);
+      created.push(market.toBase58());
+    } catch {
+      // One market failing (a name the program rejects, a race with another round) must not stop the rest.
+    }
+  }
+  return { created: created.join(",") || null, reason: `created ${created.length} of ${queue.length} missing` };
 }
 
 /** Settles expired mirrored markets once their source has resolved them (same side as the source). */
