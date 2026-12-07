@@ -16,21 +16,31 @@ export function SentimentBar({
   blind?: boolean;
 }) {
   const effectivePct = blind ? null : pct;
-  const share = effectivePct === null ? 0 : Math.min(100, Math.max(0, effectivePct)) / 100;
+  const clamped = effectivePct === null ? null : Math.min(100, Math.max(0, effectivePct));
+  const upPct = clamped === null ? null : Math.round(clamped);
+  const downPct = upPct === null ? null : 100 - upPct;
+  const share = clamped === null ? 0 : clamped / 100;
+  const upLabel = kind === "perp" ? "long" : "yes";
+  const downLabel = kind === "perp" ? "short" : "no";
+
   return (
     <div>
       <div className="mb-0.75 flex items-center justify-between text-[12px] font-medium text-muted">
-        <span className="flex items-center gap-0.5">
+        <span className="flex items-center gap-0.5 tabular-nums">
           {blind && <EyeOff size={12} strokeWidth={2} aria-hidden />}
-          {blind ? "Blind mode · swipe to reveal crowd" : sentimentLabel(pct, kind)}
+          {blind
+            ? "Blind mode · swipe to reveal crowd"
+            : upPct === null
+              ? sentimentLabel(null, kind)
+              : `${upPct}% flicked ${upLabel}`}
         </span>
-        {effectivePct !== null && (
+        {downPct !== null && (
           <span className="tabular-nums opacity-75">
-            {`${Math.round(100 - effectivePct)}% ${kind === "perp" ? "short" : "no"}`}
+            {`${downPct}% ${downLabel}`}
           </span>
         )}
       </div>
-      <div className={`relative h-[5px] overflow-hidden rounded-full ${effectivePct === null ? "bg-fill" : "bg-short/80"}`}>
+      <div className={`relative h-[5px] overflow-hidden rounded-full ${clamped === null ? "bg-fill" : "bg-short/80"}`}>
         <div className="absolute inset-0 origin-left rounded-full bg-long" style={{ transform: `scaleX(${share})` }} />
       </div>
     </div>
