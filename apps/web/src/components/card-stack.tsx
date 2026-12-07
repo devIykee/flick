@@ -4,7 +4,6 @@ import type { PythPriceSnapshot } from "@flick/sdk";
 import { ArrowLeft, ArrowRight, ArrowUp } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { PhoenixResponse } from "@/app/api/phoenix/route";
 import type { SpotResponse } from "@/app/api/spot/route";
 import type { AssetSymbol } from "@/lib/assets";
 import { headline, rankRound, sinceSeen, type SeenRecord } from "@/lib/feed-order";
@@ -67,12 +66,12 @@ export function CardStack({
   cards,
   prices,
   spot,
-  phoenix,
   positions,
   sizeUsd,
   leverage,
   onSwipe,
   onOpenSize,
+  onOpenMarket,
   interactive,
   tradeBlocked,
   onNeedFunds,
@@ -83,8 +82,6 @@ export function CardStack({
   prices: Partial<Record<MarketSymbol, PythPriceSnapshot>>;
   /** Latest Pyth price per listed asset, for prediction cards. */
   spot: SpotResponse;
-  /** Phoenix mainnet mark prices, shown on perp cards as a reference. */
-  phoenix: PhoenixResponse;
   /** The wallet's positions: held assets rank higher and show on their cards. */
   positions: readonly PositionItem[];
   sizeUsd: number;
@@ -93,6 +90,8 @@ export function CardStack({
   onSwipe: (card: FeedCardData, direction: SwipeDirection) => void;
   /** Long press or size line on the top card. */
   onOpenSize: (card: FeedCardData) => void;
+  /** Tap on a perp card's chart. */
+  onOpenMarket: (card: FeedCardData) => void;
   /** False while a sheet is up: arrow keys must not swipe the card underneath. */
   interactive: boolean;
   /** Not enough funds to trade at the current size: left/right return the card instead. */
@@ -230,7 +229,6 @@ export function CardStack({
               : undefined
           }
           active={depth === 0 && !isExiting}
-          phoenixMark={card.kind === "perp" ? phoenix[card.symbol] : undefined}
           since={sinceSeen(card, seen.current.get(card.id), Date.now() / 1000, valueOf(card))}
           position={positions.find((p) =>
             card.kind === "perp" ? p.kind === "perp" && p.marketId === card.marketId : p.pmAmmMarketPda === card.marketPda
@@ -238,6 +236,7 @@ export function CardStack({
           sizeUsd={sizeUsd}
           leverage={leverage}
           onSizePress={() => onOpenSize(card)}
+          onChartPress={() => onOpenMarket(card)}
         />
       </SwipeCard>
     );

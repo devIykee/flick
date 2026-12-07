@@ -258,7 +258,10 @@ export function AdminPanel() {
             right={
               <div className="flex gap-1">
                 <button type="button" className={btn} disabled={busy !== null} onClick={() => void act({ action: "sports-next" }, "next sports market")}>
-                  + sports market
+                  + sports
+                </button>
+                <button type="button" className={btn} disabled={busy !== null} onClick={() => void act({ action: "mirror-next" }, "next world market")}>
+                  + world
                 </button>
                 <button type="button" className={btn} disabled={busy !== null} onClick={() => void act({ action: "run-keeper" }, "run keeper")}>
                   run keeper

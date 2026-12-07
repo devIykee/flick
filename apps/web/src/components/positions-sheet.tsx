@@ -18,14 +18,15 @@ import type { FeedCard, MarketSymbol, PredictionCard } from "@/lib/feed-types";
 import type { OpenPositionItem } from "@/lib/flick";
 import type { PositionItem } from "@/lib/prediction-positions";
 import { resolutionRule, utcDateTime, type DetailRow } from "@/lib/trade-details";
+import { ASSET_COLORS, addressGradient } from "@/lib/colors";
 
 import { Details } from "./details";
 import { Pressable } from "./pressable";
 import { ScrollArea } from "./scroll-area";
-import { SettingsView } from "./settings-view";
+import { SettingsView, settingsTitle, type SettingsPage } from "./settings-view";
 import { Sheet } from "./sheet";
 import { WalletView } from "./wallet-view";
-import { useFlickWallet } from "./WalletProvider";
+import { useBalances } from "./balance-provider";
 
 const ICON = { size: 20, strokeWidth: 1.5 } as const;
 type View = "positions" | "wallet" | "settings";
@@ -217,6 +218,13 @@ function Row({
   return (
     <li>
     <div className="flex items-center gap-2 py-1.5">
+      <span
+        aria-hidden
+        className="flex size-5 shrink-0 items-center justify-center rounded-full text-label font-bold text-white uppercase"
+        style={{ background: (p.kind === "perp" && ASSET_COLORS[p.title]) || addressGradient(p.title), textShadow: "0 1px 2px rgb(0 0 0 / 0.35)" }}
+      >
+        {p.title.replace(/^will /i, "").slice(0, 1)}
+      </span>
       <button
         type="button"
         className="min-w-0 flex-1 text-left"
@@ -269,10 +277,10 @@ function Row({
   );
 }
 
-function SubHeader({ title, onBack }: { title: string; onBack: () => void }) {
+function SubHeader({ title, onBack, backLabel = "back to positions" }: { title: string; onBack: () => void; backLabel?: string }) {
   return (
     <div className="flex h-5 shrink-0 items-center gap-1 px-1">
-      <Pressable aria-label="back to positions" className="flex size-5 items-center justify-center" onClick={onBack}>
+      <Pressable aria-label={backLabel} className="flex size-5 items-center justify-center" onClick={onBack}>
         <ChevronLeft {...ICON} />
       </Pressable>
       <p className="text-body font-semibold">{title}</p>
@@ -325,8 +333,13 @@ export function PositionsSheet({
   onPrefs: (next: TradePrefs) => void;
   onReplayTutorial: () => void;
 }) {
-  const wallet = useFlickWallet();
+  const balances = useBalances();
   const [view, setView] = useState<View>("positions");
+  // Every open of settings starts at its grouped list.
+  const [settingsPage, setSettingsPage] = useState<SettingsPage>("root");
+  useEffect(() => {
+    if (view !== "settings") setSettingsPage("root");
+  }, [view]);
   // Every open starts on the list.
   useEffect(() => {
     if (open) setView("positions");
@@ -346,13 +359,19 @@ export function PositionsSheet({
         </>
       ) : view === "settings" ? (
         <>
-          <SubHeader title="settings" onBack={() => setView("positions")} />
+          <SubHeader
+            title={settingsTitle(settingsPage)}
+            backLabel={settingsPage === "root" ? "back to positions" : "back to settings"}
+            onBack={() => (settingsPage === "root" ? setView("positions") : setSettingsPage("root"))}
+          />
           <ScrollArea className="flex-1 px-2">
             <SettingsView
               prefs={prefs}
               onPrefs={onPrefs}
               prices={prices}
               active={open && view === "settings"}
+              page={settingsPage}
+              onPage={setSettingsPage}
               onReplayTutorial={() => {
                 onReplayTutorial();
                 onClose();
@@ -395,8 +414,8 @@ export function PositionsSheet({
           onClick={() => setView(view === "wallet" ? "positions" : "wallet")}
         >
           <Wallet {...ICON} />
-          {wallet.balancesLoaded
-            ? wallet.usdcBalance.toLocaleString("en-US", { style: "currency", currency: "USD" })
+          {balances.loaded
+            ? balances.usdc.toLocaleString("en-US", { style: "currency", currency: "USD" })
             : "—"}
         </Pressable>
         <Pressable

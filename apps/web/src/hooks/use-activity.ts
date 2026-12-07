@@ -50,11 +50,27 @@ export function useActivity(active: boolean) {
     if (!publicKey) return;
     setError(false);
     try {
-      const sigs = await connection.getSignaturesForAddress(publicKey, { limit: LIMIT });
-      const txs = await connection.getTransactions(
-        sigs.map((s) => s.signature),
-        { maxSupportedTransactionVersion: 0, commitment: "confirmed" }
-      );
+      // The public RPC rate-limits bursts; one retry after a pause clears most 429s.
+      const sigs = await connection
+        .getSignaturesForAddress(publicKey, { limit: LIMIT })
+        .catch(async () => {
+          await new Promise((r) => setTimeout(r, 1500));
+          return connection.getSignaturesForAddress(publicKey, { limit: LIMIT });
+        });
+      // Labels are a nicety. A rate-limited batch falls back to one request at a time, stopping at
+      // the first failure; unlabelled rows still list the signature.
+      const opts = { maxSupportedTransactionVersion: 0, commitment: "confirmed" } as const;
+      const txs = await connection
+        .getTransactions(sigs.map((s) => s.signature), opts)
+        .catch(async () => {
+          const one: Awaited<ReturnType<typeof connection.getTransaction>>[] = [];
+          for (const s of sigs) {
+            const tx = await connection.getTransaction(s.signature, opts).catch(() => undefined);
+            if (tx === undefined) break;
+            one.push(tx);
+          }
+          return one;
+        });
       setItems(
         sigs.map((s, i) => ({
           signature: s.signature,

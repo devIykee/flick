@@ -22,6 +22,8 @@ It should feel like a native iPhone app, not a website. If a judge opens it in S
 - Short / No: `#EF4444`
 - Accent (primary button or link): `#A2BFFE` (pastel blue; replaced lime `#A3E635` on 2026-12-06 at the owner's request)
 
+> **Owner's override (2026-12-07):** these colours bind the **feed** only. Like TikTok, the main screen has the fewest distractions, and the screens behind it may be lively. Market view, positions, wallet and settings may use asset brand colours, address gradients, tinted badges and iOS-style icon tiles (`apps/web/src/lib/colors.ts`). Long / short keep their colours everywhere, and white text on any added fill stays at or above 4.5:1 (3:1 for bold labels).
+
 ## Materials
 
 - Top bar and bottom sheets use an iOS-style material: `background: rgba(20, 20, 22, 0.72)` with `backdrop-filter: blur(24px) saturate(180%)`.
@@ -104,7 +106,7 @@ Taken with Playwright at `390x844`, `deviceScaleFactor: 2`. Each has a `-grey` t
 | Size sheet, perp (feed scaled and dimmed behind) | [10](screenshots/10-size-sheet-perp.png) | [10-grey](screenshots/10-size-sheet-perp-grey.png) |
 | Size sheet, prediction (no leverage, max payout) | [11](screenshots/11-size-sheet-prediction.png) | [11-grey](screenshots/11-size-sheet-prediction-grey.png) |
 | Positions sheet, empty | [12](screenshots/12-positions-empty.png) | [12-grey](screenshots/12-positions-empty-grey.png) |
-| Onboarding (first visit) | [13](screenshots/13-onboarding.png) | [13-grey](screenshots/13-onboarding-grey.png) |
+| Onboarding (first visit, passkey first) | [13](screenshots/13-onboarding.png) | [13-grey](screenshots/13-onboarding-grey.png) |
 | Onboarding, faucet failed | [14](screenshots/14-onboarding-faucet-failed.png) | [14-grey](screenshots/14-onboarding-faucet-failed-grey.png) |
 | Tutorial on the first card (nudging right) | [15](screenshots/15-tutorial.png) | [15-grey](screenshots/15-tutorial-grey.png) |
 | Out of funds toast | [16](screenshots/16-toast-no-funds.png) | [16-grey](screenshots/16-toast-no-funds-grey.png) |
@@ -114,14 +116,20 @@ Taken with Playwright at `390x844`, `deviceScaleFactor: 2`. Each has a `-grey` t
 | Failed trade toast | [20](screenshots/20-toast-failed.png) | [20-grey](screenshots/20-toast-failed-grey.png) |
 | Positions row expanded: partial close and TP/SL (upgraded program) | [21](screenshots/21-positions-tpsl.png) | [21-grey](screenshots/21-positions-tpsl-grey.png) |
 | Positions row expanded: prediction details | [22](screenshots/22-positions-details.png) | [22-grey](screenshots/22-positions-details-grey.png) |
-| Wallet view (balances, faucet, passkey, activity) | [23](screenshots/23-wallet.png) | [23-grey](screenshots/23-wallet-grey.png) |
-| Settings view (themes, defaults, speed, slippage) | [24](screenshots/24-settings.png) | [24-grey](screenshots/24-settings-grey.png) |
+| Wallet view (QR, balances, actions, activity; no scrolling) | [23](screenshots/23-wallet.png) | [23-grey](screenshots/23-wallet-grey.png) |
+| Settings list (grouped, current values) | [24](screenshots/24-settings.png) | [24-grey](screenshots/24-settings-grey.png) |
 | Admin panel, desktop | [25](screenshots/25-admin.png) | — |
 | Admin panel, phone | [26](screenshots/26-admin-mobile.png) | — |
 | The five themes on a card | [27](screenshots/27-themes-cards.png) | — |
 | The five themes in settings | [28](screenshots/28-themes-settings.png) | — |
 | Sports card (badges over highlights, where to watch) | [29](screenshots/29-sports-card.png) | [29-grey](screenshots/29-sports-card-grey.png) |
 | Prediction card: price vs strike, strike line, countdown | [30](screenshots/30-prediction-strike.png) | [30-grey](screenshots/30-prediction-strike-grey.png) |
+| Settings › appearance (one header, back to the list) | [31](screenshots/31-settings-appearance.png) | [31-grey](screenshots/31-settings-appearance-grey.png) |
+| Market view: header, chart with axes, holders tab (on-chain positions) | [32](screenshots/32-market-view.png) | [32-grey](screenshots/32-market-view-grey.png) |
+| Market view, feed tab (recent trades on chain) | [35](screenshots/35-market-feed.png) | [35-grey](screenshots/35-market-feed-grey.png) |
+| Market view, about tab, line chart | [36](screenshots/36-market-about-line.png) | [36-grey](screenshots/36-market-about-line-grey.png) |
+| Desktop, 1837x904 | [33](screenshots/33-desktop-short.png) | [33-grey](screenshots/33-desktop-short-grey.png) |
+| Desktop, 1366x640 (card shrinks its chart, footer stays inside) | [34](screenshots/34-desktop-very-short.png) | [34-grey](screenshots/34-desktop-very-short-grey.png) |
 
 ## Spacing & Geometry
 
@@ -250,9 +258,26 @@ The owner asked for less abstraction: every number behind a trade should be one 
 - **Bottom bar of the positions sheet, fixed:** left, the USDC balance with a wallet icon; right, a settings icon. Each swaps the sheet's content for its view, with a back chevron.
   - **Wallet:** USDC balance, value in positions, total, SOL for fees and why, network, get devnet funds (the screen's accent), address with copy and explorer, export private key behind a warning, last 10 transactions with labels and explorer links.
   - **Settings:** default size and leverage, transaction speed (normal / fast / turbo priority fee), prediction slippage (0.5–5%), haptics, replay tutorial, network (RPC latency, each price's age), how perps and predictions work, contract addresses.
+  - **Settings, grouped (owner's request, 2026-12-07):** one list of five rows in two groups: appearance and trading; network & status, learn, about & data. Each row shows its current values ("$10 · 5x · normal · 1% slippage") and opens its own page; the sheet's header then titles that page and its back chevron returns to the list. Research in design-notes §3.7.
+  - **Wallet, compact (owner's request):** QR code of the address beside the address with copy and explorer; USDC balance with one summary line; one row of four actions (get funds, passkey, export, refresh); key export opens inline; three recent transactions. It fits a 390x844 screen without scrolling.
 - **Sports cards:** real football and NBA fixtures as tradable markets ("will Arsenal beat Real Madrid?"). The chart is replaced by both badges over the latest official highlights (muted YouTube loop on the top card, thumbnail beneath), then the home-win price, World's odds when available, `yes 45¢ · no 55¢ · league`, and where to watch (channel and country). A "highlights" link opens YouTube. See docs/partners.md.
 - **Phoenix reference:** perp cards show `phoenix mainnet $61.45 ↗` when there is no "since you looked" line.
 - **Themes (settings):** night (default), sky, butter, paper, matcha; swatches show each palette. Applied before first paint; all meet WCAG 2.2 contrast (design-notes §3.5). The spec's single palette is "night".
+- **Onboarding, passkey first (owner's request):** where passkeys work the screen offers "create passkey" (accent), "have a passkey? sign in" and "continue without passkey". Creating one funds the new wallet after the reload. Browsers without passkeys keep "get devnet funds".
+- **Market view (owner's request, after fomo's market screen):** tapping a perp card's chart opens a tall sheet. It has a ticker with the max-leverage badge, share, the price with ▲/▼ 24h change in dollars and percent, and open interest. A full-width chart has a price axis, gridlines, time labels and a live-price tag, plus a candle/line toggle and 5m–1d intervals. Then come three tabs:
+  - **holders (n):** each open position on-chain, with address (or "you"), "5x long", average entry, leveraged size and live PnL.
+  - **feed:** recent opens and closes on that market, each linking to the explorer.
+  - **about:** the market's numbers and Phoenix's price and link.
+
+  Short / long stay at the bottom. Addresses appear as neutral monograms; there are no avatars or invented usernames. "Following" from fomo is left out because flick has no social graph. The candle colours are long / short, and rising candles are hollow so direction survives greyscale (WCAG 1.4.1).
+- **Colour behind the feed (owner's request):**
+  - **Market view:** the asset's brand colour as a monogram and a soft glow behind the header, a tinted leverage badge, tinted "5x long" / "5x short" badges, and a gradient avatar per wallet in holders and feed.
+  - **Positions:** each row gets the same monogram.
+  - **Wallet:** an indigo-to-violet balance card, and coloured icon circles on the four actions.
+  - **Settings:** an iOS-style coloured tile behind each group's icon.
+
+  The feed's cards are unchanged.
+- **World cards and venues:** mirrored questions (weather, culture, tech, science, economy, politics, NFL, tennis, and Panta's categories) show the source's image with "via polymarket" or "Powered by Panta", the category chip, and the rule. Sports cards list other venues' prices on one line and a price-gap chip when one exists.
 - **Passkey (wallet view and onboarding):** "secure with passkey" derives a wallet from a passkey (WebAuthn PRF) and moves the funds into it; "have a passkey? sign in" on onboarding restores the same wallet on any device. See design-notes §3.1.
 - **Cards:** chips for "moving" and "closing soon"; your position or a live countdown top right; predictions show `SOL $61.34 · needs +1.0% to $62.00`, a dashed strike line on the sparkline and `yes 49¢ · no 51¢ · pays $1`; perps show the 24h range; both show "+0.8% since you looked 4m ago" on repeats. Fixed line heights, no new colours.
 - **Order:** ranked and diversified rounds instead of a loop (design-notes §3.2); more markets on PYTH, DOGE, XRP and HYPE; the feed refreshes every minute.

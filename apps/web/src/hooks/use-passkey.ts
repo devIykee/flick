@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
+import { useBalances } from "@/components/balance-provider";
 import { useToast } from "@/components/toast";
 import { useFlickWallet } from "@/components/WalletProvider";
 import {
@@ -24,6 +25,7 @@ import { sweepWallet } from "@/lib/wallet-sweep";
  */
 export function usePasskey(openPositions: number) {
   const wallet = useFlickWallet();
+  const balances = useBalances();
   const toast = useToast();
   const [link, setLink] = useState<PasskeyLink | null>(null);
   const [supported, setSupported] = useState(false);
@@ -38,6 +40,8 @@ export function usePasskey(openPositions: number) {
 
   const run = useCallback(
     async (mode: "create" | "sign-in") => {
+      // Audit #9: open positions block the switch even with no free balance, or they would be
+      // orphaned under a wallet this device no longer holds.
       if (!linked && openPositions > 0) {
         toast.show({ tone: "short", text: "close your positions first. they can't move to another wallet.", autoDismissMs: 4000 });
         return;
@@ -50,7 +54,7 @@ export function usePasskey(openPositions: number) {
         toast.show({ tone: "short", text: "this browser blocks storage. turn off private browsing.", autoDismissMs: 4000 });
         return;
       }
-      const hasFunds = wallet.usdcBalance > 0 || wallet.solBalance > 0.001;
+      const hasFunds = balances.usdc > 0 || balances.sol > 0.001;
       setBusy(true);
       try {
         const { keypair, credentialId } = mode === "create" ? await createPasskeyWallet() : await walletFromPasskey();
@@ -74,7 +78,7 @@ export function usePasskey(openPositions: number) {
         setBusy(false);
       }
     },
-    [linked, openPositions, toast, wallet]
+    [linked, openPositions, toast, wallet, balances.usdc, balances.sol]
   );
 
   /** Forget this device's wallet; the passkey brings it back. */

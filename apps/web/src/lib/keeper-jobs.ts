@@ -24,6 +24,7 @@ import { ASSET_SYMBOLS, type AssetSymbol } from "./assets";
 import { keypairWallet } from "./keeper";
 import { addLiquidity, createMarket, mintUsdc, proposeTerms } from "./market-admin";
 import { pushPrices } from "./price-push";
+import { lookupExternal, mirrorCandidates, mirrorMarketId, mirrorName, mirrorSource } from "./external-markets";
 import { lookupEvent, SPORTS_MARKET_ID_BASE, sportsEventId, sportsQuestion, upcomingFixtures } from "./sports";
 import { PERP_MARKETS } from "./markets";
 import { fetchResolverTerms, RESOLVER_PROGRAM, type ResolverTerms } from "./resolver";
@@ -233,7 +234,7 @@ export async function ensureRollingMarkets(keeper: Keypair): Promise<{ created: 
  * draws, so a home win is about 45% (Pollard & Pollard, J. Sports Sciences 2005, on long-run home
  * advantage); NBA home teams win about 58%. pm-AMM then moves with trading.
  */
-const HOME_WIN_PRIOR = { football: 0.45, basketball: 0.58 } as const;
+const HOME_WIN_PRIOR = { football: 0.45, basketball: 0.58, "american football": 0.57, hockey: 0.54 } as const;
 const SPORTS_LIQUIDITY_USD = 100;
 /** List fixtures this far ahead, and stop creating once kickoff is this close. */
 const SPORTS_HORIZON_SECS = 7 * 86_400;
@@ -331,6 +332,95 @@ export async function resolveSportsMarkets(keeper: Keypair): Promise<{ market: s
       const ix = await pm.ix.resolveMarket({ signer: keeper.publicKey, market: m.publicKey, side });
       const sig = await sendAndConfirmTransaction(connection, new Transaction().add(ix), [keeper], { commitment: "confirmed" });
       out.push({ market: m.publicKey.toBase58(), outcome: `${side} (${ev.homeScore}-${ev.awayScore}) ${sig}` });
+    } catch (err) {
+      out.push({ market: m.publicKey.toBase58(), outcome: err instanceof Error ? err.message.slice(0, 200) : "failed" });
+    }
+  }
+  return out;
+}
+
+const MIRROR_LIQUIDITY_USD = 100;
+
+/** pm-AMM market PDA for a mirrored market id (`mirrorMarketId`). */
+export function mirrorMarketPda(marketId: bigint): PublicKey {
+  return PublicKey.findProgramAddressSync([Buffer.from("market"), u64le(marketId)], PM_AMM_PROGRAM)[0];
+}
+
+/**
+ * Mirrors the first not-yet-mirrored Polymarket or Panta candidate (`lib/external-markets.ts`) as
+ * a pm-AMM market: same question and end date, opening at the source's price, the keeper as
+ * authority.
+ * Categories rotate so weather, culture, tech, science, economy and politics all appear. One per
+ * call, under the shared SOL reserve. `MIRROR_MARKETS=off` disables it.
+ */
+export async function ensureMirrorMarkets(keeper: Keypair): Promise<{ created: string | null; reason: string }> {
+  if (process.env.MIRROR_MARKETS === "off") return { created: null, reason: "disabled" };
+  const connection = getConnection();
+  const now = Math.floor(Date.now() / 1000);
+  const candidates = await mirrorCandidates(now);
+  if (candidates.length === 0) return { created: null, reason: "no candidates" };
+  const infos = await connection.getMultipleAccountsInfo(candidates.map((c) => mirrorMarketPda(mirrorMarketId(c))));
+  // Prefer a category that has no live mirror yet, so the feed gets breadth before depth.
+  const live = new Set(candidates.filter((_, i) => infos[i]).map((c) => c.category));
+  const missing = candidates.filter((_, i) => !infos[i]);
+  const next = missing.find((c) => !live.has(c.category)) ?? missing[0];
+  if (!next) return { created: null, reason: "stocked" };
+
+  const sol = (await connection.getBalance(keeper.publicKey)) / 1e9;
+  if (sol < MARKET_SOL_ON_HAND + KEEPER_SOL_RESERVE) {
+    return { created: null, reason: `keeper has ${sol.toFixed(4)} SOL; needs ${MARKET_SOL_ON_HAND + KEEPER_SOL_RESERVE}` };
+  }
+  const usdc = await connection
+    .getTokenAccountBalance(getAssociatedTokenAddressSync(DEVNET_USDC_MINT, keeper.publicKey))
+    .then((b) => Number(b.value.amount) / USDC_PRECISION)
+    .catch(() => 0);
+  if (usdc < MIRROR_LIQUIDITY_USD) {
+    if (!process.env.FAUCET_AUTHORITY_SECRET_KEY) return { created: null, reason: "keeper out of USDC" };
+    await mintUsdc(keeper.publicKey, 1_000);
+  }
+  const pm = await createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM, DEVNET_USDC_MINT);
+  const create = await pm.ix.initializeMarket({
+    authority: keeper.publicKey,
+    marketId: mirrorMarketId(next),
+    endTs: next.endTs,
+    name: mirrorName(next),
+    initialPriceBps: Math.min(9_900, Math.max(100, Math.round(next.yes * 10_000))),
+  });
+  await sendAndConfirmTransaction(
+    connection,
+    new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), create),
+    [keeper],
+    { commitment: "confirmed" }
+  );
+  const market = mirrorMarketPda(mirrorMarketId(next));
+  await addLiquidity(keeper, market, MIRROR_LIQUIDITY_USD);
+  return { created: market.toBase58(), reason: `${next.source} ${next.category}: ${next.question}` };
+}
+
+/** Settles expired mirrored markets once their source has resolved them (same side as the source). */
+export async function resolveMirrorMarkets(keeper: Keypair): Promise<{ market: string; outcome: string }[]> {
+  const connection = getConnection();
+  const now = Math.floor(Date.now() / 1000);
+  const pm = await createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM, DEVNET_USDC_MINT);
+  const mine = (await pm.fetchAllMarkets()).filter(
+    (m) =>
+      m.account.authority.equals(keeper.publicKey) &&
+      !m.account.resolved &&
+      Number(m.account.endTs.toString()) <= now &&
+      mirrorSource(BigInt(m.account.marketId.toString())) !== null
+  );
+  const out: { market: string; outcome: string }[] = [];
+  for (const m of mine.slice(0, 5)) {
+    const from = mirrorSource(BigInt(m.account.marketId.toString()))!;
+    const src = await lookupExternal(from.source, from.key, "world");
+    if (!src?.winner) {
+      out.push({ market: m.publicKey.toBase58(), outcome: `waiting for ${from.source} to resolve` });
+      continue;
+    }
+    try {
+      const ix = await pm.ix.resolveMarket({ signer: keeper.publicKey, market: m.publicKey, side: src.winner });
+      const sig = await sendAndConfirmTransaction(connection, new Transaction().add(ix), [keeper], { commitment: "confirmed" });
+      out.push({ market: m.publicKey.toBase58(), outcome: `${src.winner} ${sig}` });
     } catch (err) {
       out.push({ market: m.publicKey.toBase58(), outcome: err instanceof Error ? err.message.slice(0, 200) : "failed" });
     }

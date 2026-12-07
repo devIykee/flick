@@ -5,10 +5,12 @@ import { ASSET_SYMBOLS } from "@/lib/assets";
 import type { AdminAction } from "@/lib/admin-types";
 import { keeperKeypair } from "@/lib/keeper";
 import {
+  ensureMirrorMarkets,
   ensureSportsMarkets,
   executeReachedTriggers,
   resolveExpiredMarkets,
   resolveMarket,
+  resolveMirrorMarkets,
   resolveSportsMarkets,
 } from "@/lib/keeper-jobs";
 import { addLiquidity, createMarket, mintUsdc, proposeTerms } from "@/lib/market-admin";
@@ -56,7 +58,8 @@ export async function POST(req: Request): Promise<Response> {
         const triggers = await executeReachedTriggers(keeper);
         const resolved = await resolveExpiredMarkets(keeper);
         const sportsResolved = await resolveSportsMarkets(keeper);
-        return Response.json({ ok: true, ...triggers, resolved, sportsResolved }, noStore);
+        const mirrorResolved = await resolveMirrorMarkets(keeper);
+        return Response.json({ ok: true, ...triggers, resolved, sportsResolved, mirrorResolved }, noStore);
       }
       case "push-prices": {
         const { status, body: result } = await pushPrices(true);
@@ -101,6 +104,8 @@ export async function POST(req: Request): Promise<Response> {
         }
         return Response.json({ ok: true, signature: await mintUsdc(keeper.publicKey, body.usdc) }, noStore);
       }
+      case "mirror-next":
+        return Response.json({ ok: true, ...(await ensureMirrorMarkets(keeper)) }, noStore);
       case "sports-next":
         return Response.json({ ok: true, ...(await ensureSportsMarkets(keeper)) }, noStore);
       default:

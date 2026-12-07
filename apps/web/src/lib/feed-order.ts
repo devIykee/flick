@@ -74,7 +74,7 @@ export function relevance(
   }
   if (card.symbol && ctx.held.has(card.symbol)) score += 0.5;
   // Real-world events are a different kind of content: a small boost keeps them in the mix.
-  if (card.kind === "prediction" && card.event) score += 0.3;
+  if (card.kind === "prediction" && (card.event || card.external)) score += 0.3;
   return score;
 }
 
@@ -85,6 +85,9 @@ function similarity(a: FeedCard, b: FeedCard | undefined): number {
   const sportA = a.kind === "prediction" ? a.event?.sport : undefined;
   const sportB = b.kind === "prediction" ? b.event?.sport : undefined;
   if (sportA && sportA === sportB) return 0.6;
+  const catA = a.kind === "prediction" ? a.external?.category : undefined;
+  const catB = b.kind === "prediction" ? b.external?.category : undefined;
+  if (catA && catA === catB) return 0.6;
   return a.kind === b.kind ? 0.3 : 0;
 }
 

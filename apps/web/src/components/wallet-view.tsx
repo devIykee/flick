@@ -2,22 +2,24 @@
 
 import { computeUnrealizedPnl1e6, USDC_PRECISION, type PythPriceSnapshot } from "@flick/sdk";
 import bs58 from "bs58";
-import { Copy, ExternalLink, Fingerprint, KeyRound, RefreshCw } from "lucide-react";
+import { Copy, Droplet, ExternalLink, Fingerprint, KeyRound, RefreshCw } from "lucide-react";
 import { useState } from "react";
 
 import { useActivity } from "@/hooks/use-activity";
+import { useBalances } from "./balance-provider";
 import { usePasskey } from "@/hooks/use-passkey";
 import type { FeedCard, MarketSymbol } from "@/lib/feed-types";
 import { devnetExplorerTxUrl } from "@/lib/flick";
 import type { PositionItem } from "@/lib/prediction-positions";
 import { ago, usd } from "@/lib/trade-details";
+import { TILE } from "@/lib/colors";
 
 import { Details } from "./details";
 import { Pressable } from "./pressable";
 import { useToast } from "./toast";
+import { QrCode } from "./qr-code";
 import { useFlickWallet } from "./WalletProvider";
 
-const ICON = { size: 20, strokeWidth: 1.5 } as const;
 const to1e6 = (v: number) => BigInt(Math.round(v * USDC_PRECISION));
 const explorerAddress = (a: string) => `https://explorer.solana.com/address/${a}?cluster=devnet`;
 
@@ -50,9 +52,10 @@ export function positionsValueUsd(
 }
 
 /**
- * The embedded wallet in full: spendable USDC and SOL for fees, what positions are worth, the
- * address, devnet funds, a private-key export for moving the wallet into Phantom or Solflare,
- * and the last 10 transactions with explorer links.
+ * The embedded wallet on one screen: a QR code and the address (copy, explorer) to receive funds,
+ * the USDC balance with what positions are worth and SOL for fees on one line, one row of actions
+ * (devnet funds, passkey, key export for Solflare, refresh) and the last three transactions with
+ * "see all". Laid out to avoid scrolling on a phone.
  */
 export function WalletView({
   positions,
@@ -67,6 +70,7 @@ export function WalletView({
   active: boolean;
 }) {
   const wallet = useFlickWallet();
+  const balances = useBalances();
   const toast = useToast();
   const activity = useActivity(active);
   const passkey = usePasskey(positions.length);
@@ -87,6 +91,7 @@ export function WalletView({
     const pending = toast.show({ tone: "neutral", text: "getting devnet funds", spinner: true });
     try {
       await wallet.fundWallet();
+      await balances.refresh();
       toast.hide(pending);
       toast.show({ tone: "long", text: "devnet funds added", autoDismissMs: 2500 });
       void activity.reload();
@@ -95,136 +100,108 @@ export function WalletView({
     }
   };
 
+  const [showAll, setShowAll] = useState(false);
+  const action = "flex h-8 flex-1 flex-col items-center justify-center gap-0.5 rounded-card border border-border text-label font-medium disabled:text-muted";
+
   return (
-    <div className="flex flex-col gap-3 pb-2">
-      <div>
-        <p className="text-label font-medium text-muted uppercase">usdc balance</p>
-        <p className="text-price font-bold tracking-tight tabular-nums">
-          {wallet.balancesLoaded ? usd(wallet.usdcBalance) : "—"}
-        </p>
-        <Details
-          rows={[
-            { label: "in positions", value: usd(inPositions) },
-            { label: "total", value: wallet.balancesLoaded ? usd(wallet.usdcBalance + inPositions) : "—" },
-            {
-              label: "sol for fees",
-              value: wallet.balancesLoaded ? `${wallet.solBalance.toFixed(4)} SOL` : "—",
-            },
-            { label: "why sol", value: "network fees and account deposits, refunded when a position closes" },
-            { label: "network", value: "solana devnet · test funds, no real value" },
-          ]}
-        />
-      </div>
-
-      <Pressable
-        className="h-6 w-full rounded-full bg-accent text-body font-semibold text-on-accent disabled:opacity-60"
-        disabled={wallet.isFunding}
-        onClick={() => void getFunds()}
-      >
-        {wallet.isFunding ? "getting funds…" : "get devnet funds"}
-      </Pressable>
-
-      <div>
-        <p className="text-label font-medium text-muted uppercase">address</p>
-        <div className="mt-1 flex items-center gap-1">
-          <p className="min-w-0 flex-1 truncate text-body tabular-nums">{address}</p>
-          <Pressable aria-label="copy address" className="flex size-5 items-center justify-center" onClick={() => void copy(address, "address")}>
-            <Copy {...ICON} />
-          </Pressable>
-          <a aria-label="view on explorer" className="flex size-5 items-center justify-center" href={explorerAddress(address)} target="_blank" rel="noreferrer">
-            <ExternalLink {...ICON} />
-          </a>
-        </div>
-        <p className="mt-0.5 text-body text-muted">
-          this wallet lives in this browser. clearing site data deletes it, so export the key to keep it.
-        </p>
-      </div>
-
-      <div>
-        <p className="text-label font-medium text-muted uppercase">passkey</p>
-        {passkey.linked ? (
-          <>
-            <p className="mt-1 flex items-center gap-1 text-body">
-              <Fingerprint {...ICON} className="text-long" />
-              secured with your passkey
-            </p>
-            <p className="mt-0.5 text-body text-muted">
-              sign in on any device with the same passkey (synced by icloud keychain or google password manager) to get
-              this exact wallet back.
-            </p>
-            <Pressable className="mt-1 h-5 w-full rounded-full border border-border text-body font-medium" onClick={passkey.signOut}>
-              sign out of this device
+    <div className="flex flex-col gap-2 pb-2">
+      {/* Receive: what someone needs to send funds here. */}
+      <div className="flex items-center gap-1.5">
+        <QrCode value={address} />
+        <div className="min-w-0 flex-1">
+          <p className="text-label font-medium text-muted uppercase">your address · devnet</p>
+          <p className="truncate text-body tabular-nums">{address ? `${address.slice(0, 6)}…${address.slice(-6)}` : "—"}</p>
+          <div className="mt-0.5 flex gap-1">
+            <Pressable aria-label="copy address" className="flex h-4 items-center gap-0.5 rounded-full border border-border px-1 text-label font-medium" onClick={() => void copy(address, "address")}>
+              <Copy size={14} strokeWidth={1.5} />
+              copy
             </Pressable>
-          </>
-        ) : (
-          <>
-            <p className="mt-1 text-body text-muted">
-              {passkey.supported
-                ? "save this wallet to a passkey: it syncs to your other devices and survives clearing this browser. funds move over automatically."
-                : "passkeys need https and a recent browser (safari 18, chrome 116+, android)."}
-            </p>
-            <div className="mt-1 flex gap-1">
-              <Pressable
-                className="flex h-5 flex-1 items-center justify-center gap-1 rounded-full border border-border text-body font-medium disabled:text-muted"
-                disabled={!passkey.supported || passkey.busy}
-                onClick={() => void passkey.create()}
-              >
-                <Fingerprint {...ICON} />
-                secure with passkey
-              </Pressable>
-              <Pressable
-                className="h-5 flex-1 rounded-full border border-border text-body font-medium disabled:text-muted"
-                disabled={!passkey.supported || passkey.busy}
-                onClick={() => void passkey.signIn()}
-              >
-                sign in
-              </Pressable>
-            </div>
-          </>
-        )}
-      </div>
-
-      <div>
-        {revealKey && wallet.keypair ? (
-          <div className="rounded-card border border-short p-2">
-            <p className="text-body text-short">anyone with this key controls the wallet. never share it.</p>
-            <p className="mt-0.5 text-body text-muted">
-              to use this wallet in{" "}
-              <a className="underline" href="https://solflare.com/download" target="_blank" rel="noreferrer">
-                solflare
-              </a>
-              : copy the key, then in solflare add wallet → import private key, and switch the network to devnet.
-            </p>
-            <div className="mt-1 flex gap-1">
-              <Pressable
-                className="h-5 flex-1 rounded-full border border-border text-body font-medium"
-                onClick={() => wallet.keypair && void copy(bs58.encode(wallet.keypair.secretKey), "private key")}
-              >
-                copy private key
-              </Pressable>
-              <Pressable className="h-5 flex-1 rounded-full border border-border text-body font-medium" onClick={() => setRevealKey(false)}>
-                cancel
-              </Pressable>
-            </div>
+            <a aria-label="view on explorer" className="flex h-4 items-center gap-0.5 rounded-full border border-border px-1 text-label font-medium" href={explorerAddress(address)} target="_blank" rel="noreferrer">
+              <ExternalLink size={14} strokeWidth={1.5} />
+              explorer
+            </a>
           </div>
-        ) : (
-          <Pressable
-            className="flex h-5 w-full items-center justify-center gap-1 rounded-full border border-border text-body font-medium"
-            onClick={() => setRevealKey(true)}
-          >
-            <KeyRound {...ICON} />
-            export private key
-          </Pressable>
-        )}
+        </div>
       </div>
 
-      <div>
-        <div className="flex items-center justify-between">
-          <p className="text-label font-medium text-muted uppercase">recent activity</p>
-          <Pressable aria-label="refresh activity" className="-mr-1 flex size-5 items-center justify-center" onClick={() => void activity.reload()}>
-            <RefreshCw {...ICON} />
+      <div
+        className="rounded-card px-2 py-1.5 text-white"
+        // A fixed indigo-to-violet card: white text stays above 4.5:1 on every theme.
+        style={{ background: "linear-gradient(135deg, #3B5BDB 0%, #7048E8 100%)" }}
+      >
+        <p className="text-label font-medium uppercase opacity-80">usdc balance</p>
+        <p className="text-title font-bold tabular-nums">{balances.loaded ? usd(balances.usdc) : "—"}</p>
+        <p className="text-body tabular-nums opacity-90">
+          {balances.loaded
+            ? `in positions ${usd(inPositions)} · total ${usd(balances.usdc + inPositions)} · ${balances.sol.toFixed(4)} SOL for fees`
+            : "reading balances…"}
+        </p>
+      </div>
+
+      {revealKey && wallet.keypair ? (
+        <div className="rounded-card border border-short p-1.5">
+          <p className="text-body text-short">anyone with this key controls the wallet. never share it.</p>
+          <p className="mt-0.5 text-body text-muted">for solflare: copy it, then add wallet → import private key, network devnet.</p>
+          <div className="mt-1 flex gap-1">
+            <Pressable
+              className="h-5 flex-1 rounded-full border border-border text-body font-medium"
+              onClick={() => wallet.keypair && void copy(bs58.encode(wallet.keypair.secretKey), "private key")}
+            >
+              copy private key
+            </Pressable>
+            <Pressable className="h-5 flex-1 rounded-full border border-border text-body font-medium" onClick={() => setRevealKey(false)}>
+              done
+            </Pressable>
+          </div>
+        </div>
+      ) : (
+        <div className="flex gap-1">
+          <Pressable className={action} disabled={wallet.isFunding} onClick={() => void getFunds()}>
+            <span className="flex size-4 items-center justify-center rounded-full text-white" style={{ background: TILE.blue }}>
+              <Droplet size={18} strokeWidth={2} />
+            </span>
+            {wallet.isFunding ? "funding…" : "get funds"}
+          </Pressable>
+          <Pressable
+            className={action}
+            aria-label={passkey.linked ? "sign out of this device" : "secure with passkey"}
+            disabled={!passkey.supported || passkey.busy}
+            onClick={() => (passkey.linked ? passkey.signOut() : void passkey.create())}
+          >
+            <span className="flex size-4 items-center justify-center rounded-full text-white" style={{ background: passkey.linked ? TILE.green : TILE.purple }}>
+              <Fingerprint size={18} strokeWidth={2} />
+            </span>
+            {passkey.linked ? "sign out" : "passkey"}
+          </Pressable>
+          <Pressable className={action} aria-label="export private key" onClick={() => setRevealKey(true)}>
+            <span className="flex size-4 items-center justify-center rounded-full text-white" style={{ background: TILE.orange }}>
+              <KeyRound size={18} strokeWidth={2} />
+            </span>
+            export
+          </Pressable>
+          <Pressable className={action} onClick={() => void activity.reload()}>
+            <span className="flex size-4 items-center justify-center rounded-full text-white" style={{ background: TILE.gray }}>
+              <RefreshCw size={18} strokeWidth={2} />
+            </span>
+            refresh
           </Pressable>
         </div>
+      )}
+      <p className="text-body text-muted">
+        {passkey.linked
+          ? "secured with your passkey: sign in on any device to get this wallet back."
+          : passkey.supported
+            ? "this wallet lives only in this browser. a passkey keeps it across devices. "
+            : "this wallet lives only in this browser."}
+        {!passkey.linked && passkey.supported && (
+          <button type="button" className="underline disabled:opacity-60" disabled={passkey.busy} onClick={() => void passkey.signIn()}>
+            have one? sign in
+          </button>
+        )}
+      </p>
+
+      <div>
+        <p className="text-label font-medium text-muted uppercase">recent activity</p>
         {activity.error ? (
           <p className="py-1 text-body text-muted">couldn&apos;t load activity. tap refresh.</p>
         ) : activity.items === null ? (
@@ -232,21 +209,23 @@ export function WalletView({
         ) : activity.items.length === 0 ? (
           <p className="py-1 text-body text-muted">no transactions yet.</p>
         ) : (
-          <ul className="divide-y divide-border">
-            {activity.items.map((a) => (
-              <li key={a.signature}>
-                <a
-                  href={devnetExplorerTxUrl(a.signature)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex items-center justify-between gap-2 py-1 text-body"
-                >
-                  <span className={a.failed ? "text-short" : ""}>{a.label}</span>
-                  <span className="text-muted">{a.time ? ago(a.time) : "pending"}</span>
-                </a>
-              </li>
-            ))}
-          </ul>
+          <>
+            <ul className="divide-y divide-border">
+              {(showAll ? activity.items : activity.items.slice(0, 3)).map((a) => (
+                <li key={a.signature}>
+                  <a href={devnetExplorerTxUrl(a.signature)} target="_blank" rel="noreferrer" className="flex items-center justify-between gap-2 py-1 text-body">
+                    <span className={a.failed ? "text-short" : ""}>{a.label}</span>
+                    <span className="text-muted">{a.time ? ago(a.time) : "pending"}</span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+            {activity.items.length > 3 && (
+              <Pressable className="mt-0.5 text-body text-muted underline" onClick={() => setShowAll((v) => !v)}>
+                {showAll ? "show less" : `see all ${activity.items.length}`}
+              </Pressable>
+            )}
+          </>
         )}
       </div>
     </div>

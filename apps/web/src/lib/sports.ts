@@ -28,15 +28,24 @@ export function sportsEventId(marketId: bigint): string | null {
   return marketId > base && marketId < base + SPORTS_MARKET_ID_SPAN ? (marketId - base).toString() : null;
 }
 
-/** Leagues whose next fixture we list: Premier League, LaLiga, Serie A, Bundesliga, Ligue 1, Champions League, Europa League, MLS, NBA. */
-const LEAGUES = [4328, 4335, 4332, 4331, 4334, 4480, 4481, 4346, 4387];
+/** Leagues whose next fixture we list: Premier League, LaLiga, Serie A, Bundesliga, Ligue 1, Champions League, Europa League, MLS, NBA, NFL, NHL. */
+const LEAGUES = [4328, 4335, 4332, 4331, 4334, 4480, 4481, 4346, 4387, 4391, 4380];
 /** Clubs whose next fixture we also list (ids verified with `searchteams.php` on 2026-12-07). */
 const TEAMS = [133604, 133613, 133602, 133610, 133612, 133738, 133739, 133664, 133676, 133681, 134867, 134865];
+
+/** Sports Flick lists. */
+export type Sport = "football" | "basketball" | "american football" | "hockey";
+const SPORT_BY_NAME: Record<string, Sport> = {
+  Soccer: "football",
+  Basketball: "basketball",
+  "American Football": "american football",
+  "Ice Hockey": "hockey",
+};
 
 /** One upcoming fixture. */
 export interface Fixture {
   idEvent: string;
-  sport: "football" | "basketball";
+  sport: Sport;
   league: string;
   home: string;
   away: string;
@@ -87,7 +96,7 @@ async function get<T>(path: string, revalidateSecs: number): Promise<T | null> {
 }
 
 function toFixture(e: RawEvent): Fixture | null {
-  const sport = e.strSport === "Soccer" ? "football" : e.strSport === "Basketball" ? "basketball" : null;
+  const sport = SPORT_BY_NAME[e.strSport] ?? null;
   if (!sport || !e.strTimestamp) return null;
   const kickoffTs = Math.floor(Date.parse(`${e.strTimestamp.replace(/Z?$/, "")}Z`) / 1000);
   if (!Number.isFinite(kickoffTs)) return null;

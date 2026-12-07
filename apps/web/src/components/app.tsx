@@ -3,7 +3,7 @@
 import { AnimatePresence } from "framer-motion";
 import { useEffect } from "react";
 
-import { useFlickWallet } from "@/components/WalletProvider";
+import { useBalances } from "@/components/balance-provider";
 import { usePersistentFlag } from "@/hooks/use-persistent-flag";
 
 import { Feed } from "./feed";
@@ -14,16 +14,16 @@ import { Onboarding } from "./onboarding";
  * onboarding screen covers it on a first visit with an unfunded wallet and fades away once funded.
  */
 export function App() {
-  const wallet = useFlickWallet();
+  const balances = useBalances();
   const [onboarded, markOnboarded] = usePersistentFlag("flick_onboarded_v1");
   const [tutorialDone, markTutorialDone, replayTutorial] = usePersistentFlag("flick_tutorial_done_v1");
 
   // A first visit with a wallet that already holds USDC has nothing to onboard.
   useEffect(() => {
-    if (onboarded === false && wallet.balancesLoaded && wallet.usdcBalance > 0) markOnboarded();
-  }, [onboarded, wallet.balancesLoaded, wallet.usdcBalance, markOnboarded]);
+    if (onboarded === false && balances.loaded && balances.usdc > 0) markOnboarded();
+  }, [onboarded, balances.loaded, balances.usdc, markOnboarded]);
 
-  const showOnboarding = onboarded === false && !(wallet.balancesLoaded && wallet.usdcBalance > 0);
+  const showOnboarding = onboarded === false && !(balances.loaded && balances.usdc > 0);
 
   return (
     <>

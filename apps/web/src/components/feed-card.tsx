@@ -2,11 +2,13 @@
 
 import { computeUnrealizedPnl1e6, USDC_PRECISION, type PythPriceSnapshot } from "@flick/sdk";
 import NumberFlow, { type Format } from "@number-flow/react";
+import Image from "next/image";
 import { useEffect, useState } from "react";
 
 import { formatUsd } from "@/lib/assets";
 import type { SinceSeen } from "@/lib/feed-order";
-import type { FeedCard as FeedCardData } from "@/lib/feed-types";
+import type { ExternalInfo, FeedCard as FeedCardData } from "@/lib/feed-types";
+import type { VenueQuote } from "@/lib/venues";
 import { priceFormat, sizeLabel } from "@/lib/format";
 import type { PositionItem } from "@/lib/prediction-positions";
 
@@ -27,6 +29,25 @@ const CHANGE: Format = {
 const MOVING = 0.05;
 /** Hours left that earn the "closing soon" chip. */
 const CLOSING_SOON_H = 3;
+
+/** "polymarket 62% · world 60%": other venues' prices for the same question. */
+function venueLine(venues: readonly VenueQuote[]): string {
+  return venues.map((v) => `${v.venue} ${Math.round(v.yes * 100)}%`).join(" · ");
+}
+
+/** The source's picture for a real-world question, under a scrim, with where it comes from. */
+function ExternalMedia({ external }: { external: ExternalInfo }) {
+  return (
+    <div className="relative h-21 min-h-10 w-full shrink overflow-hidden rounded-[16px] border border-border bg-bg">
+      {external.image && <Image src={external.image} alt="" fill sizes="400px" className="object-cover opacity-80" unoptimized />}
+      <div className="absolute inset-0 bg-scrim/35" aria-hidden />
+      <span className="absolute bottom-1 left-1 rounded-full bg-scrim/60 px-1 text-label font-medium text-on-media">
+        {/* Panta's terms require exactly "Powered by Panta" next to its data. */}
+        {external.source === "panta" ? "Powered by Panta" : `via ${external.source}`}
+      </span>
+    </div>
+  );
+}
 
 /** Re-renders every second while mounted, for countdowns. */
 function useNow(): number {
@@ -122,7 +143,7 @@ export function FeedCard({
   since,
   position,
   active = false,
-  phoenixMark,
+  onChartPress,
   sizeUsd,
   leverage,
   onSizePress,
@@ -138,8 +159,8 @@ export function FeedCard({
   position?: PositionItem;
   /** Top card: plays its highlights. */
   active?: boolean;
-  /** Phoenix's live mainnet mark price for this perp. */
-  phoenixMark?: number;
+  /** Tap on a perp's chart: opens the full market view. */
+  onChartPress?: () => void;
   sizeUsd: number;
   leverage: number;
   /** Opens the size sheet. */
@@ -152,8 +173,12 @@ export function FeedCard({
   const change24h = isPerp && card.open24hUsd ? (live - card.open24hUsd) / card.open24hUsd : null;
   const secsLeft = card.kind === "prediction" ? card.expiryTs - now : null;
   const event = card.kind === "prediction" ? card.event : null;
+  const external = card.kind === "prediction" ? card.external : null;
+  const venues = card.kind === "prediction" ? card.venues : [];
+  const priceGap = card.kind === "prediction" ? card.gap : null;
   const chips = [
-    isPerp ? "perp" : event ? event.sport : "predict",
+    isPerp ? "perp" : event ? event.sport : external ? external.category : "predict",
+    ...(priceGap ? [`gap ${Math.round(priceGap.edge * 100)}¢`] : []),
     ...(change24h !== null && Math.abs(change24h) >= MOVING ? ["moving"] : []),
     ...(secsLeft !== null && secsLeft > 0 && secsLeft < CLOSING_SOON_H * 3600 ? ["closing soon"] : []),
   ];
@@ -167,7 +192,7 @@ export function FeedCard({
   const range = isPerp && card.sparkline.length > 1 ? [...card.sparkline, ...(live > 0 && !paused ? [live] : [])] : [];
 
   return (
-    <article className="flex h-full flex-col rounded-card border border-border bg-surface p-3">
+    <article className="flex h-full flex-col overflow-hidden rounded-card border border-border bg-surface p-3">
       <div className="flex h-3 items-center justify-between gap-1">
         <div className="flex min-w-0 items-center gap-0.5 overflow-hidden">
           {chips.map((c) => (
@@ -185,12 +210,12 @@ export function FeedCard({
       <h2 className="mt-2 text-title font-semibold text-balance">{isPerp ? card.symbol : card.question}</h2>
 
       {event ? (
-        <div className="flex flex-1 flex-col justify-center gap-1 py-2">
+        <div className="flex min-h-0 flex-1 flex-col justify-center gap-1 py-2">
           <EventMedia event={event} active={active} />
           <BigNumber value={yes} format={PERCENT_0} paused={false} />
           <p className="h-2.5 truncate text-body text-muted tabular-nums">
             {`${event.home} to win`}
-            {event.world ? ` · world.xyz says ${Math.round(event.world.yes * 100)}%` : ""}
+            {venues.length > 0 ? ` · ${venueLine(venues)}` : ""}
           </p>
           <p className="h-2.5 truncate text-body text-muted tabular-nums">
             {`yes ${Math.round(yes * 100)}¢ · no ${Math.round((1 - yes) * 100)}¢ · ${event.league}`}
@@ -199,8 +224,17 @@ export function FeedCard({
             <WatchLine event={event} />
           </div>
         </div>
+      ) : external ? (
+        <div className="flex min-h-0 flex-1 flex-col justify-center gap-1 py-2">
+          <ExternalMedia external={external} />
+          <BigNumber value={yes} format={PERCENT_0} paused={false} />
+          <p className="h-2.5 truncate text-body text-muted tabular-nums">{venues.length > 0 ? venueLine(venues) : "chance of yes"}</p>
+          <p className="h-2.5 truncate text-body text-muted tabular-nums">
+            {`yes ${Math.round(yes * 100)}¢ · no ${Math.round((1 - yes) * 100)}¢ · pays $1`}
+          </p>
+        </div>
       ) : (
-      <div className="flex flex-1 flex-col justify-center py-3">
+      <div className="flex min-h-0 flex-1 flex-col justify-center py-3">
         {isPerp ? (
           <BigNumber value={live} format={priceFormat(card.open24hUsd ?? live)} paused={paused} />
         ) : (
@@ -226,7 +260,26 @@ export function FeedCard({
             <NumberFlow value={change24h} format={CHANGE} locales="en-US" prefix="24h " />
           )}
         </div>
-        <div className="mt-3">
+        <div
+          // Up to 120px, shrinking to 48px when the card is short (desktop, small phones), so the
+          // footer never spills out of the card.
+          className="mt-3 flex h-15 min-h-6 shrink"
+          // A tap (not a drag) on a perp's chart opens the market view. The card captures the
+          // pointer, so the release is read on window; any real movement stays a swipe.
+          onPointerDown={(e) => {
+            if (!isPerp || !onChartPress) return;
+            const x0 = e.clientX;
+            const y0 = e.clientY;
+            const t0 = performance.now();
+            window.addEventListener(
+              "pointerup",
+              (up) => {
+                if (Math.hypot(up.clientX - x0, up.clientY - y0) < 8 && performance.now() - t0 < 350) onChartPress();
+              },
+              { once: true }
+            );
+          }}
+        >
           <Sparkline points={range.length > 0 ? range : card.sparkline} reference={strike} />
         </div>
         <div className="mt-1 h-2.5 text-body text-muted tabular-nums">
@@ -238,23 +291,7 @@ export function FeedCard({
             `yes ${Math.round(yes * 100)}¢ · no ${Math.round((1 - yes) * 100)}¢ · pays $1`
           )}
         </div>
-        <p className="mt-0.5 h-2.5 truncate text-body text-muted">
-          {sinceText ??
-            (isPerp && phoenixMark ? (
-              <a
-                href="https://phoenix.trade"
-                target="_blank"
-                rel="noreferrer"
-                // Links inside the card must not start a card drag.
-                onPointerDown={(e) => e.stopPropagation()}
-                className="tabular-nums"
-              >
-                {`phoenix mainnet ${formatUsd(phoenixMark)} ↗`}
-              </a>
-            ) : (
-              ""
-            ))}
-        </p>
+        <p className="mt-0.5 h-2.5 truncate text-body text-muted">{sinceText ?? ""}</p>
       </div>
       )}
 

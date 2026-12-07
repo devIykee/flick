@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  fetchPythPricesOnChain,
   buildCancelTriggersIx,
   buildDecreasePositionIx,
   buildExecuteTriggerIx,
@@ -12,6 +13,7 @@ import { ComputeBudgetProgram, PublicKey, Transaction, type TransactionInstructi
 import { useCallback, useMemo } from "react";
 
 import type { SwipeDirection } from "@/components/swipe-card";
+import { useBalances } from "@/components/balance-provider";
 import { SPEEDS, useSettings } from "@/components/settings-provider";
 import { useToast } from "@/components/toast";
 import { useFlickWallet } from "@/components/WalletProvider";
@@ -25,6 +27,7 @@ import {
   type OpenPositionItem,
 } from "@/lib/flick";
 import { quoteMinOutputMicro } from "@/lib/prediction-quote";
+import { sendAndConfirm } from "@/lib/send-tx";
 import { tradeCopy } from "@/lib/trade-copy";
 
 const CONFIRMED_MS = 3000;
@@ -54,6 +57,52 @@ function withPriorityFee(tx: Transaction, microLamports: number): Transaction {
   return tx;
 }
 
+/** One transaction at a time from this wallet, in order (blockhashes and balances stay sane). */
+let queue: Promise<unknown> = Promise.resolve();
+function enqueue<T>(run: () => Promise<T>): Promise<T> {
+  const next = queue.then(run, run);
+  queue = next.catch(() => undefined);
+  return next;
+}
+
+/** Freshest acceptable on-chain price age before a perp transaction, seconds (program max: 30). */
+const FRESH_SECS = 20;
+
+/**
+ * Makes sure the on-chain Pyth price a perp transaction will read is fresh. If it is older than
+ * 20 s, asks `/api/push-prices` to post a new verified update and waits for it (up to 8 s).
+ * Throws "price is updating" when it stays stale, instead of sending a transaction the program
+ * would reject with `PriceStale` (the usual cause of failed closes on devnet).
+ */
+async function ensureFreshPrice(connection: Parameters<typeof fetchPythPricesOnChain>[0], symbol: keyof typeof PYTH_PRICE_ACCOUNTS) {
+  const age = async () => {
+    const snap = (await fetchPythPricesOnChain(connection).catch(() => null))?.[symbol];
+    return snap ? Date.now() / 1000 - snap.publishTime : Infinity;
+  };
+  if ((await age()) <= FRESH_SECS) return;
+  void fetch("/api/push-prices", { method: "POST" }).catch(() => undefined);
+  const deadline = Date.now() + 8_000;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 1_000));
+    if ((await age()) <= FRESH_SECS) return;
+  }
+  throw new Error("price is updating");
+}
+
+/** A short, honest reason for a failed trade, from the program's error code or the RPC error. */
+function failureReason(err: unknown): string | null {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (/price is updating|0x1777|OraclePriceStale/i.test(msg)) return "price is updating. try again in a few seconds.";
+  if (/0x1778|OracleConfidenceTooWide/i.test(msg)) return "price is too uncertain right now. try again shortly.";
+  if (/0x177d|InsufficientPoolLiquidity/i.test(msg)) return "the pool can't cover that payout right now.";
+  if (/0x1773|OpenInterestCapExceeded/i.test(msg)) return "this market is at its size limit. try a smaller size.";
+  if (/0x177c|MarketPaused/i.test(msg)) return "this market is paused.";
+  if (/0x177f|PositionWouldBeUnhealthy/i.test(msg)) return "that would leave the rest below maintenance margin.";
+  if (/SlippageExceeded|slippage/i.test(msg)) return "price moved past your slippage. tap to retry.";
+  if (/not confirmed yet/i.test(msg)) return "sent, not confirmed yet. check activity in your wallet.";
+  return null;
+}
+
 interface Job {
   pending: string;
   done: string;
@@ -71,12 +120,24 @@ interface Job {
  */
 export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
   const baseWallet = useFlickWallet();
+  const balances = useBalances();
   const toast = useToast();
   const { speed, slippageBps } = useSettings().settings;
-  // Every trade below signs through this wallet, so the speed setting applies to all of them.
+  // Every trade below signs through this wallet: the user's priority fee, one transaction at a
+  // time, and a sender that rides out public-RPC rate limits (lib/send-tx.ts). Balances are
+  // re-read after each confirmed transaction.
   const wallet = useMemo(
-    () => ({ ...baseWallet, signAndSend: (tx: Transaction) => baseWallet.signAndSend(withPriorityFee(tx, SPEEDS[speed])) }),
-    [baseWallet, speed]
+    () => ({
+      ...baseWallet,
+      signAndSend: (tx: Transaction) =>
+        enqueue(async () => {
+          if (!baseWallet.keypair) throw new Error("wallet not ready");
+          const sig = await sendAndConfirm(baseWallet.connection, withPriorityFee(tx, SPEEDS[speed]), baseWallet.keypair);
+          void balances.refresh();
+          return sig;
+        }),
+    }),
+    [baseWallet, speed, balances]
   );
 
   const run = useCallback(
@@ -93,7 +154,7 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
         onLanded();
       } catch (err) {
         if (isFundsError(err)) return onNeedFunds();
-        toast.show({ tone: "short", text: job.failed, onPress: () => void runJob(job) });
+        toast.show({ tone: "short", text: failureReason(err) ?? job.failed, onPress: () => void runJob(job) });
       }
     },
     [toast, onLanded, onNeedFunds]
@@ -105,15 +166,17 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
       const copy = tradeCopy(card, direction, sizeUsd, leverage);
       const exec =
         card.kind === "perp"
-          ? () =>
-              executePerpSwipe({
+          ? async () => {
+              await ensureFreshPrice(wallet.connection, card.symbol);
+              return executePerpSwipe({
                 wallet,
                 marketId: card.marketId,
                 isLong: direction === "right",
                 collateralUsd: sizeUsd,
                 leverage,
                 pythPriceAccount: PYTH_PRICE_ACCOUNTS[card.symbol],
-              })
+              });
+            }
           : async () => {
               const marketPda = new PublicKey(card.marketPda);
               const side = direction === "right" ? "yes" : "no";
@@ -142,7 +205,10 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
         pending: `closing ${p.title}`,
         done: `closed ${p.title}`,
         failed: "close failed. tap to retry.",
-        exec: () => closePerpPosition({ wallet, marketId, pythPriceAccount: PYTH_PRICE_ACCOUNTS[symbol] }),
+        exec: async () => {
+          await ensureFreshPrice(wallet.connection, symbol);
+          return closePerpPosition({ wallet, marketId, pythPriceAccount: PYTH_PRICE_ACCOUNTS[symbol] });
+        },
       });
     },
     [run, wallet]
@@ -193,7 +259,10 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
         pending: `closing ${pct}% of ${symbol}`,
         done: `closed ${pct}% of ${symbol}`,
         failed: "close failed. tap to retry.",
-        exec: () => send(ix),
+        exec: async () => {
+          await ensureFreshPrice(wallet.connection, symbol);
+          return send(ix);
+        },
       });
     },
     [run, send, wallet.publicKey]
@@ -236,7 +305,10 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
         pending: `${kind} hit · closing ${symbol}`,
         done: `closed ${symbol}`,
         failed: "close failed. tap to retry.",
-        exec: () => send(ix),
+        exec: async () => {
+          await ensureFreshPrice(wallet.connection, symbol);
+          return send(ix);
+        },
       });
     },
     [run, send, wallet.publicKey]

@@ -1,9 +1,11 @@
 import { keeperKeypair } from "@/lib/keeper";
 import {
+  ensureMirrorMarkets,
   ensureRollingMarkets,
   ensureSportsMarkets,
   executeReachedTriggers,
   resolveExpiredMarkets,
+  resolveMirrorMarkets,
   resolveSportsMarkets,
 } from "@/lib/keeper-jobs";
 import { isAuthorized } from "@/lib/admin-auth";
@@ -28,6 +30,7 @@ export async function GET(req: Request): Promise<Response> {
   const triggers = await executeReachedTriggers(keeper);
   const resolved = await resolveExpiredMarkets(keeper).catch(() => []);
   const sportsResolved = await resolveSportsMarkets(keeper).catch(() => []);
+  const mirrorResolved = await resolveMirrorMarkets(keeper).catch(() => []);
   // Market creation is the slow part; skip it when this run is already long.
   const rolling =
     Date.now() - started < 25_000
@@ -44,8 +47,15 @@ export async function GET(req: Request): Promise<Response> {
           reason: err instanceof Error ? err.message.slice(0, 200) : "failed",
         }))
       : { created: null, reason: "deferred to next run" };
+  const world =
+    rolling.created === null && sports.created === null && Date.now() - started < 25_000
+      ? await ensureMirrorMarkets(keeper).catch((err: unknown) => ({
+          created: null,
+          reason: err instanceof Error ? err.message.slice(0, 200) : "failed",
+        }))
+      : { created: null, reason: "deferred to next run" };
   return Response.json(
-    { ...triggers, resolved, sportsResolved, rolling, sports },
+    { ...triggers, resolved, sportsResolved, mirrorResolved, rolling, sports, world },
     { headers: { "Cache-Control": "no-store" } }
   );
 }
