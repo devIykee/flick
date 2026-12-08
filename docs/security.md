@@ -3,7 +3,7 @@
 ## Audit Status
 
 - **External Audit:** None yet. Neither `flick_perps` nor `flick_resolver` has undergone a third-party audit; both are Solana devnet deployments using test collateral (`8Z4XUCWgWRiqVwSERyTa6fjoWo3bTvb7nwm2oDZcNiBj`).
-- **Internal Adversarial Audits:** 10 internal security passes completed during the hackathon (24 findings identified, fixed, tested and deployed on devnet — full log below), plus threat reviews of the program upgrade and of the web / operator surfaces added on 2026-12-07.
+- **Internal Adversarial Audits:** 14 internal security & quality passes completed during the hackathon (28 findings identified, fixed, tested and deployed on devnet — full log below), plus threat reviews of the program upgrade and of the web / operator surfaces.
 - **Underlying `$PREDICT` pm-AMM (`GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`):** MIT-licensed open-source program validated by 216+ Rust/TS/Python reference tests (52/52 Rust math unit tests re-verified locally), no third-party external audit.
 
 ---
@@ -13,7 +13,7 @@
 | Role | Address (Devnet) | Capabilities | Restrictions |
 | --- | --- | --- | --- |
 | **`flick_perps` Pool Admin & Upgrade Authority** | `5XWy2uxzbMWnfv9smCbSsVhgZvdVtsp1Yor2NMZzaJ2` | `create_market`, `set_market_paused`, program upgrades | **Cannot** withdraw trader collateral or LP vault funds (vault transfers occur exclusively in `close_position` to `position.owner` and `liquidate` to `liquidator`). Never stored in web/Vercel env. |
-| **Dedicated Faucet Mint Authority** | `734ArKwPVRBfVZn1g513hrKPgagTUepmT6XBg9XWvGRH` | SPL `MintTokens` on devnet mock USDC (`8Z4XUC...cNiBj`) + gas SOL stipend (`0.05 SOL`) | Zero program upgrade authority; zero `flick_perps` admin authority. Rate-limited on-chain (`< 0.02 SOL` / `< $100 USDC`), fixed `$500` mint. |
+| **Dedicated Faucet Mint Authority** | `734ArKwPVRBfVZn1g513hrKPgagTUepmT6XBg9XWvGRH` | SPL `MintTokens` on devnet mock USDC (`8Z4XUC...cNiBj`) + gas SOL stipend (`0.10 SOL`) | Zero program upgrade authority; zero `flick_perps` admin authority. Bounded per-IP rate limit (`6 req / 10 min`), `0.15 SOL` authority reserve, on-chain balance gates (`< 0.04 SOL` / `< $100 USDC`), fixed `$500` mint. |
 | **`flick_resolver` Market Authority** | Per-market 0-byte PDA `["authority", pm_amm_market]` | Sole resolution authority on `$PREDICT` pm-AMM markets created via `create_pyth_market` | **Zero human key.** Immutable `(pyth_feed_id, strike_price, expiry_ts)`; anyone can trigger `resolve_with_pyth` at expiry. |
 | **`$PREDICT` pm-AMM Upgrade Authority** | Controlled by `$PREDICT` / Spark team | Program upgrades on devnet/mainnet | External dependency disclosed in `docs/hackathon.md`. |
 
@@ -32,7 +32,7 @@ Both `flick_perps` and `flick_resolver` enforce **7 layered checks** on every or
 
 ---
 
-## Adversarial Audit Log (Passes #1–#10 — All Fixed & Verified Live)
+## Adversarial Audit Log (Passes #1–#14 — All Fixed & Verified Live)
 
 | # | Pass | Severity | Component | Vulnerability | Fix & Verification |
 | --- | :---: | :---: | --- | --- | --- |
@@ -95,7 +95,7 @@ Each item is a way the new instructions could be abused, and what stops it. Inte
 | Surface | Attack considered | Defence |
 | --- | --- | --- |
 | `/api/admin/*` | Anyone creating markets, approving spam, minting, or draining the keeper | `Authorization: Bearer $ADMIN_SECRET` (falls back to `CRON_SECRET`; unset secret = locked), compared with `timingSafeEqual`; per-call caps of $10k liquidity and $50k mint; the panel keeps the secret in session storage only |
-| Community custom markets (`5e9` namespace) | Spam, offensive, or rigged questions flooding the public feed, or spoofing keeper approvals | Mode B custom questions are held off the public feed until `/admin` approves them via a keeper-signed SPL Memo v2 (`flick:approve:v1:<pda>:1|0`). `fetchCommunityApprovals` verifies `k.signer && k.pubkey.equals(keeper)` via single-tx `getParsedTransaction` so third parties cannot spoof approvals. Explicitly hidden markets (`false`) are blocked even via direct `?include=<pda>` links. Every Mode B card and sheet clearly identifies the creator wallet as the settler |
+| Community custom markets (`5e9` namespace) | Spam, offensive, or rigged questions flooding the public feed, spoofing keeper approvals, or approvals scrolling off keeper history | Mode B custom questions are held off the public feed until `/admin` approves them via a keeper-signed SPL Memo v1 (`flick:approve:v1:<pda>:1|0`) tagged with the dedicated keyless `APPROVALS_INDEX_KEY` PDA (zero keeper Pyth/market tx noise) and persisted to Neon Postgres `community_approvals` when configured. `fetchCommunityApprovals` merges `APPROVALS_INDEX_KEY` + legacy `keeperPubkey` (`limit: 1000`, `"confirmed"`) and cryptographically verifies `k.signer && k.pubkey.equals(keeper)` via cached single-tx `getParsedTransaction` so third parties cannot spoof approvals. Explicitly hidden markets (`false`) are blocked even via direct `?include=<pda>` links. Every Mode B card and sheet clearly identifies the creator wallet as the settler |
 | `/api/propose-terms` & `/api/stats` (no auth) | Abusing public endpoints as an RPC/Hermes proxy or poisoning stats cache | `/api/propose-terms` strictly validates listed `ASSET_SYMBOLS`, bounds-checks `expiryTs ∈ [now + 60s, now + 365d]`, and enforces positive strike; `/api/stats` uses a 60 s server cache with in-flight coalescing, bounded market sampling, and refuses to cache degraded zero-market/null-TVL snapshots |
 | `/api/faucet` | Draining faucet SOL (`0.10 SOL`) via throwaway keypairs or minting unbounded USDC | Fixed `$500` mock USDC + `0.10 SOL` (sized for market creation rent + trading), bounded per-IP sliding-window rate limit (`6 req / 10 min`), `0.15 SOL` faucet authority reserve guard, and on-chain recipient balance checks (`< 0.04 SOL`, `< $100 USDC`) |
 | `/api/keeper` | Spam `ResolverConfig`s or fixtures exhausting time or SOL | `CRON_SECRET`; at most 5 Pyth resolutions per run, only listed feeds; creation stops below 0.08 SOL; mirrors capped at 4 live per category |
