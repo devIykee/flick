@@ -256,7 +256,12 @@ export async function fetchOpenPredictionPositions(
     ataKeys.push(getAssociatedTokenAddressSync(pmClient.noMint(m.publicKey), owner));
   }
 
-  const infos = await connection.getMultipleAccountsInfo(ataKeys);
+  const infos: (Awaited<ReturnType<Connection["getMultipleAccountsInfo"]>>[number] | null)[] = [];
+  for (let i = 0; i < ataKeys.length; i += 100) {
+    const slice = ataKeys.slice(i, i + 100);
+    const chunk = await connection.getMultipleAccountsInfo(slice).catch(() => slice.map(() => null));
+    infos.push(...chunk);
+  }
   const out: OpenPositionItem[] = [];
 
   flickMarkets.forEach((m, idx) => {

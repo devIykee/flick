@@ -22,21 +22,31 @@ export function usePositions(predictionMarkets: readonly string[] | null): {
   const [positions, setPositions] = useState<PositionItem[]>([]);
   const [loaded, setLoaded] = useState(false);
   const inFlight = useRef(false);
+  const lastPerps = useRef<PositionItem[]>([]);
+  const lastPredictions = useRef<PositionItem[]>([]);
 
   const refresh = useCallback(() => {
     if (!publicKey || !predictionMarkets || inFlight.current) return;
     inFlight.current = true;
     const noPrices = { SOL: 0, BTC: 0, ETH: 0 };
-    void Promise.all([
+    void Promise.allSettled([
       fetchOpenPerpPositions(connection, publicKey, noPrices),
       fetchPredictionPositions(connection, publicKey, predictionMarkets),
     ])
-      .then(([perps, predictions]) => {
-        setPositions([...perps, ...predictions]);
-        setLoaded(true);
-      })
-      .catch(() => {
-        // Keep the last good list; the next poll retries.
+      .then(([perpRes, predRes]) => {
+        let updated = false;
+        if (perpRes.status === "fulfilled") {
+          lastPerps.current = perpRes.value;
+          updated = true;
+        }
+        if (predRes.status === "fulfilled") {
+          lastPredictions.current = predRes.value;
+          updated = true;
+        }
+        if (updated) {
+          setPositions([...lastPerps.current, ...lastPredictions.current]);
+          setLoaded(true);
+        }
       })
       .finally(() => {
         inFlight.current = false;

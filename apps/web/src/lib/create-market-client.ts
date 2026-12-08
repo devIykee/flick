@@ -100,6 +100,12 @@ export async function createUserPythMarket(params: {
     throw new Error(`question must be 1–${MAX_QUESTION_BYTES} bytes`);
   }
 
+  if (!Number.isFinite(params.liquidityUsd) || params.liquidityUsd < 1 || params.liquidityUsd > 10_000) {
+    throw new Error("liquidity must be between $1 and $10,000");
+  }
+  if (!Number.isFinite(params.strikeUsd) || params.strikeUsd <= 0) {
+    throw new Error("strike price must be positive");
+  }
   const marketId = BigInt(Date.now());
   const idBytes = u64leBytes(marketId);
   const [market] = PublicKey.findProgramAddressSync([Buffer.from("market"), idBytes], PM_AMM_PROGRAM_ID);
@@ -199,6 +205,9 @@ export async function createUserCustomMarket(params: {
     throw new Error(`question must be 1–${MAX_QUESTION_BYTES} characters`);
   }
 
+  if (!Number.isFinite(params.liquidityUsd) || params.liquidityUsd < 1 || params.liquidityUsd > 10_000) {
+    throw new Error("liquidity must be between $1 and $10,000");
+  }
   const now = Math.floor(Date.now() / 1000);
   if (params.expiryTs - now < MIN_MARKET_DURATION_SECS) {
     throw new Error("duration must be at least 1 hour");

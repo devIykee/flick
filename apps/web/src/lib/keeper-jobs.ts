@@ -85,6 +85,20 @@ export async function resolveMarket(keeper: Keypair, terms: ResolverTerms): Prom
   return sigs.join(",");
 }
 
+/** Solana RPC caps `getMultipleAccountsInfo` at 100 keys per call; chunk safely preserving indices. */
+async function getMultipleAccountsChunked(
+  connection: ReturnType<typeof getConnection>,
+  keys: readonly PublicKey[]
+) {
+  const out: (Awaited<ReturnType<typeof connection.getMultipleAccountsInfo>>[number] | null)[] = [];
+  for (let i = 0; i < keys.length; i += 100) {
+    const slice = keys.slice(i, i + 100);
+    const chunk = await connection.getMultipleAccountsInfo(slice);
+    out.push(...chunk);
+  }
+  return out;
+}
+
 /** Every live `TriggerOrder`, raw. */
 export function fetchTriggerOrders() {
   return getConnection().getProgramAccounts(PERPS_PROGRAM, {
@@ -110,7 +124,8 @@ export async function executeReachedTriggers(keeper: Keypair): Promise<{ scanned
     if (pushed?.body.pushed === true) prices = await fetchPythPricesOnChain(connection);
   }
   const markets = new Map(PERP_MARKETS.map((m) => [getMarketPda(m.marketId, PERPS_PROGRAM)[0].toBase58(), m]));
-  const positionInfos = await connection.getMultipleAccountsInfo(
+  const positionInfos = await getMultipleAccountsChunked(
+    connection,
     orders.map((o) => new PublicKey(o.account.data.subarray(40, 72)))
   );
 
@@ -269,7 +284,10 @@ export async function ensureSportsMarkets(keeper: Keypair): Promise<{ created: s
     (f) => f.kickoffTs - now >= SPORTS_MIN_LEAD_SECS && f.kickoffTs - now <= SPORTS_HORIZON_SECS
   );
   if (fixtures.length === 0) return { created: null, reason: "no fixtures" };
-  const infos = await connection.getMultipleAccountsInfo(fixtures.map((f) => sportsMarketPda(f.idEvent)));
+  const infos = await getMultipleAccountsChunked(
+    connection,
+    fixtures.map((f) => sportsMarketPda(f.idEvent))
+  );
   const next = fixtures.find((_, i) => !infos[i]);
   if (!next) return { created: null, reason: "stocked" };
 
@@ -328,14 +346,16 @@ export async function resolveSportsMarkets(keeper: Keypair): Promise<{ market: s
       sportsEventId(BigInt(m.account.marketId.toString())) !== null
   );
   const out: { market: string; outcome: string }[] = [];
+  let attempted = 0;
   for (const m of mine) {
-    if (out.length >= MAX_RESOLUTIONS_PER_RUN) break;
+    if (attempted >= MAX_RESOLUTIONS_PER_RUN) break;
     const idEvent = sportsEventId(BigInt(m.account.marketId.toString()))!;
     const ev = await lookupEvent(idEvent);
     if (!ev?.finished || ev.homeScore === null || ev.awayScore === null) {
       out.push({ market: m.publicKey.toBase58(), outcome: `waiting for a final score (${ev?.status ?? "unknown"})` });
       continue;
     }
+    attempted++;
     const side = ev.homeScore > ev.awayScore ? "yes" : "no";
     try {
       const ix = await pm.ix.resolveMarket({ signer: keeper.publicKey, market: m.publicKey, side });
@@ -375,7 +395,10 @@ export async function ensureMirrorMarkets(keeper: Keypair): Promise<{ created: s
   const now = Math.floor(Date.now() / 1000);
   const candidates = await mirrorCandidates(now);
   if (candidates.length === 0) return { created: null, reason: "no candidates" };
-  const infos = await connection.getMultipleAccountsInfo(candidates.map((c) => mirrorMarketPda(mirrorMarketId(c))));
+  const infos = await getMultipleAccountsChunked(
+    connection,
+    candidates.map((c) => mirrorMarketPda(mirrorMarketId(c)))
+  );
   // Prefer categories with no live mirror yet, so the feed gets breadth before depth; candidates
   // arrive World first, then Polymarket, then Panta.
   // Live mirrors per source and category: a full category gets no more, which bounds how many
@@ -495,8 +518,7 @@ export async function ensureCreatorFeeAccounts(keeper: Keypair): Promise<{ creat
   );
   const owners = [...new Map(live.map((m) => [m.account.authority.toBase58(), m.account.authority])).values()];
   const atas = owners.map((o) => getAssociatedTokenAddressSync(DEVNET_USDC_MINT, o, true));
-  const infos: (unknown | null)[] = [];
-  for (let i = 0; i < atas.length; i += 100) infos.push(...(await connection.getMultipleAccountsInfo(atas.slice(i, i + 100))));
+  const infos = await getMultipleAccountsChunked(connection, atas);
   const missing = owners.filter((_, i) => !infos[i]).slice(0, MAX_FEE_ACCOUNTS_PER_RUN);
   const created: string[] = [];
   for (let i = 0; i < missing.length; i += FEE_ACCOUNTS_PER_TX) {
