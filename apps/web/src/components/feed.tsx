@@ -20,6 +20,7 @@ import { useTradePrefs } from "@/hooks/use-trade-prefs";
 import type { FeedCard, PerpCard, PredictionCard } from "@/lib/feed-types";
 import { PERP_MARKETS } from "@/lib/markets";
 import { FEED_SCALE_UNDER_SHEET } from "@/lib/physics";
+import { isLostPosition } from "@/lib/prediction-positions";
 
 import { CardStack } from "./card-stack";
 import { useHandles } from "./handles-provider";
@@ -262,11 +263,13 @@ export function Feed({
     setMirrorContext(null);
   }, []);
 
+  const activePositionCount = positions.filter((p) => !isLostPosition(p)).length;
+
   return (
     <>
       <motion.main ref={main} className="h-dvh overflow-hidden bg-bg" style={{ scale }}>
         <TopBar
-          positionCount={positions.length}
+          positionCount={activePositionCount}
           onCreatePress={() => setSheet("create")}
           onWalletPress={() => {
             setPositionsInitialView("wallet");
@@ -384,6 +387,7 @@ export function Feed({
         // Perps close at the oracle price; open predictions sell their shares back to the pool.
         onClosePosition={(p) => (p.kind === "perp" ? trader.close(p) : trader.sell(p))}
         onClaim={trader.claim}
+        onClearLost={trader.clearLost}
         orders={triggerOrders.orders}
         upgraded={triggerOrders.upgraded}
         onDecrease={trader.decrease}

@@ -12,7 +12,7 @@ import { usePasskey } from "@/hooks/use-passkey";
 import type { FeedCard, MarketSymbol } from "@/lib/feed-types";
 import { devnetExplorerTxUrl } from "@/lib/flick";
 import { buildSetHandleIx, formatHandleSignMessage, HANDLE_MAX_LEN, normalizeHandle } from "@/lib/handles";
-import type { PositionItem } from "@/lib/prediction-positions";
+import { isLostPosition, type PositionItem } from "@/lib/prediction-positions";
 import { ago, usd } from "@/lib/trade-details";
 
 import { useBalances } from "./balance-provider";
@@ -75,7 +75,8 @@ export function WalletView({
   const handles = useHandles();
   const toast = useToast();
   const activity = useActivity(active);
-  const passkey = usePasskey(positions.length);
+  const activePositionsCount = positions.filter((p) => !isLostPosition(p)).length;
+  const passkey = usePasskey(activePositionsCount);
   const [revealKey, setRevealKey] = useState(false);
   const [importDraft, setImportDraft] = useState("");
   const [showAll, setShowAll] = useState(false);

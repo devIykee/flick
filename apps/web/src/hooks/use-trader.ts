@@ -13,7 +13,12 @@ import {
   PYTH_PRICE_ACCOUNTS,
   USDC_PRECISION,
 } from "@flick/sdk";
-import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
+import {
+  createAssociatedTokenAccountIdempotentInstruction,
+  createBurnInstruction,
+  createCloseAccountInstruction,
+  getAssociatedTokenAddressSync,
+} from "@solana/spl-token";
 import { ComputeBudgetProgram, PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import { useCallback, useMemo } from "react";
 
@@ -31,6 +36,7 @@ import {
   executePredictionSwipe,
   type OpenPositionItem,
 } from "@/lib/flick";
+import { isLostPosition } from "@/lib/prediction-positions";
 import { quoteMinOutputMicro, quoteSellMinOutputMicro } from "@/lib/prediction-quote";
 import { sendAndConfirm } from "@/lib/send-tx";
 import { buildTakeIx, crowdContrastLabel, sanitizeTakeText } from "@/lib/social";
@@ -39,6 +45,10 @@ import { tradeCopy } from "@/lib/trade-copy";
 const CONFIRMED_MS = 3000;
 /** pm-AMM's swap solves the curve with fixed-point Newton steps; buys use the same budget. */
 const SELL_COMPUTE_UNITS = 1_000_000;
+/** Burn + CloseAccount = 2 small SPL instructions per lost position; 6 per tx fits safely under 1,232 bytes. */
+const CLEAR_LOST_BATCH_SIZE = 6;
+/** Approximate SPL Token ATA rent refunded per closed account (lamports → SOL). */
+const ATA_RENT_SOL = 0.00203928;
 
 /** Perp rows carry their market symbol as the title. */
 function isPerpSymbol(s: string): s is keyof typeof PYTH_PRICE_ACCOUNTS {
@@ -376,5 +386,86 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
     [run, send, wallet.publicKey]
   );
 
-  return { trade, close, claim, sell, decrease, setTriggers, executeTrigger };
+  /**
+   * Permanently clears one or more resolved losing prediction positions on-chain by burning the
+   * worthless outcome tokens and closing their SPL Token ATAs, reclaiming ~0.002 SOL rent per
+   * closed account back to the user's wallet. Strictly verifies on-chain that each market is
+   * resolved against the user's side before burning so winning or open shares can never be burned.
+   */
+  const clearLost = useCallback(
+    (items: readonly OpenPositionItem[]) => {
+      if (!wallet.publicKey) return;
+      const eligible = items.filter(
+        (p): p is OpenPositionItem & { pmAmmMarketPda: string; side: "yes" | "no" } =>
+          isLostPosition(p) && Boolean(p.pmAmmMarketPda) && (p.side === "yes" || p.side === "no")
+      );
+      if (eligible.length === 0) return;
+
+      const count = eligible.length;
+      const reclaimedSol = (count * ATA_RENT_SOL).toFixed(3);
+      const signer = wallet.publicKey;
+
+      void run({
+        pending: count === 1 ? "clearing lost position" : `clearing ${count} lost positions`,
+        done: count === 1 ? `cleared · +~${reclaimedSol} SOL rent` : `cleared ${count} · +~${reclaimedSol} SOL rent`,
+        failed: "clear failed. tap to retry.",
+        exec: async () => {
+          const pm = await createReadOnlyPmAmmClient(wallet.connection, PM_AMM_PROGRAM_ID, DEVNET_USDC_MINT);
+          const targets = eligible.map((p) => {
+            const marketKey = new PublicKey(p.pmAmmMarketPda);
+            const mint = p.side === "yes" ? pm.yesMint(marketKey) : pm.noMint(marketKey);
+            const ata = getAssociatedTokenAddressSync(mint, signer);
+            return { marketKey, side: p.side, mint, ata };
+          });
+
+          // Belt-and-suspenders on-chain check: verify each market is truly resolved against this side
+          // and read the exact live u64 token balance so Burn + CloseAccount never leaves 1 micro-token.
+          const [marketStates, ataInfos] = await Promise.all([
+            Promise.all(targets.map((t) => pm.fetchMarket(t.marketKey).catch(() => null))),
+            (async () => {
+              const out: (Awaited<ReturnType<typeof wallet.connection.getAccountInfo>> | null)[] = [];
+              for (let i = 0; i < targets.length; i += 100) {
+                const slice = targets.slice(i, i + 100).map((t) => t.ata);
+                const chunk = await wallet.connection.getMultipleAccountsInfo(slice).catch(() => slice.map(() => null));
+                out.push(...chunk);
+              }
+              return out;
+            })(),
+          ]);
+
+          const closePairs: { mint: PublicKey; ata: PublicKey; amount: bigint }[] = [];
+          for (let i = 0; i < targets.length; i++) {
+            const t = targets[i]!;
+            const m = marketStates[i];
+            const info = ataInfos[i];
+            if (!m || !m.resolved || !info) continue;
+            const ws = Number(m.winningSide);
+            const won = (t.side === "yes" && ws === 1) || (t.side === "no" && ws === 2);
+            if (won) continue;
+            const amount = info.data.length >= 72 ? info.data.readBigUInt64LE(64) : 0n;
+            closePairs.push({ mint: t.mint, ata: t.ata, amount });
+          }
+
+          if (closePairs.length === 0) throw new Error("nothing to clear");
+
+          let lastSig = "";
+          for (let i = 0; i < closePairs.length; i += CLEAR_LOST_BATCH_SIZE) {
+            const batch = closePairs.slice(i, i + CLEAR_LOST_BATCH_SIZE);
+            const tx = new Transaction();
+            for (const item of batch) {
+              if (item.amount > 0n) {
+                tx.add(createBurnInstruction(item.ata, item.mint, signer, item.amount));
+              }
+              tx.add(createCloseAccountInstruction(item.ata, signer, signer));
+            }
+            lastSig = await wallet.signAndSend(tx);
+          }
+          return lastSig;
+        },
+      });
+    },
+    [run, wallet]
+  );
+
+  return { trade, close, claim, sell, clearLost, decrease, setTriggers, executeTrigger };
 }

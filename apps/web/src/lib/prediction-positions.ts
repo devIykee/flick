@@ -15,6 +15,11 @@ export type PositionItem = OpenPositionItem & {
   };
 };
 
+/** True when a prediction market has resolved against the user's side (worthless shares, claimable for $0). */
+export function isLostPosition(p: Pick<PositionItem, "kind" | "resolved" | "canClaim">): boolean {
+  return p.kind === "predict" && Boolean(p.resolved) && !p.canClaim;
+}
+
 type PmAmmClient = Awaited<ReturnType<typeof createReadOnlyPmAmmClient>>;
 
 let client: Promise<PmAmmClient> | undefined;
