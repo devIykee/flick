@@ -120,7 +120,8 @@ async function loadTrader(wallet: PublicKey): Promise<TraderProfile> {
   });
   const ataInfos: (Awaited<ReturnType<typeof connection.getMultipleAccountsInfo>>[number] | null)[] = [];
   for (let i = 0; i < ataKeys.length; i += 100) {
-    const chunk = await connection.getMultipleAccountsInfo(ataKeys.slice(i, i + 100).map((k) => k.ata)).catch(() => []);
+    const slice = ataKeys.slice(i, i + 100);
+    const chunk = await connection.getMultipleAccountsInfo(slice.map((k) => k.ata)).catch(() => slice.map(() => null));
     ataInfos.push(...chunk);
   }
 

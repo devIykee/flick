@@ -202,7 +202,12 @@ export async function GET(): Promise<Response> {
       });
     }
     const value = await inflight;
-    cached = { at: Date.now(), value };
+    const degraded = value.perps.length === 0 && value.forecasters.length === 0;
+    if (!degraded) {
+      cached = { at: Date.now(), value };
+    } else if (cached) {
+      return NextResponse.json(cached.value, noStore);
+    }
     return NextResponse.json(value, noStore);
   } catch {
     if (cached) return NextResponse.json(cached.value, noStore);

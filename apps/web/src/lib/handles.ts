@@ -109,8 +109,17 @@ export function formatHandleSignMessage(rawHandle: string, tsSec: number): strin
   return `flick:handle:claim:v1:${v.handle}:${Math.floor(tsSec)}`;
 }
 
-/** Permanent per-signature cache: a confirmed handle claim transaction never changes. */
+/** Permanent per-signature cache (bounded): a confirmed handle claim transaction never changes. */
+const MAX_DECODED_CLAIMS = 2_000;
 const decodedClaims = new Map<string, { signer: string; handle: string } | null>();
+
+function rememberClaim(sig: string, claim: { signer: string; handle: string } | null): void {
+  if (decodedClaims.size >= MAX_DECODED_CLAIMS) {
+    const oldest = decodedClaims.keys().next().value;
+    if (oldest !== undefined) decodedClaims.delete(oldest);
+  }
+  decodedClaims.set(sig, claim);
+}
 
 function extractHandleFromTx(
   tx: NonNullable<Awaited<ReturnType<Connection["getParsedTransaction"]>>>,
@@ -161,7 +170,11 @@ export async function fetchHandleRegistry(connection: Connection, force = false)
     let sigs = await connection.getSignaturesForAddress(HANDLES_INDEX_KEY, { limit: 250 }).catch(() => null);
     if (!sigs) {
       await new Promise((r) => setTimeout(r, 300));
-      sigs = await connection.getSignaturesForAddress(HANDLES_INDEX_KEY, { limit: 250 }).catch(() => []);
+      sigs = await connection.getSignaturesForAddress(HANDLES_INDEX_KEY, { limit: 250 }).catch(() => null);
+    }
+    if (!sigs) {
+      if (cache) return cache.value;
+      return { byWallet: {}, byHandle: {}, updatedAt: Date.now() };
     }
 
     const validSigs = sigs.filter((s) => s.err === null);
@@ -176,7 +189,7 @@ export async function fetchHandleRegistry(connection: Connection, force = false)
         if (decodedClaims.has(s.signature)) continue;
         // Skip clearly unrelated memos if memo string is present and doesn't match prefix.
         if (s.memo && !parseHandleMemo(s.memo)) {
-          decodedClaims.set(s.signature, null);
+          rememberClaim(s.signature, null);
           continue;
         }
         const tx = await connection
@@ -184,7 +197,7 @@ export async function fetchHandleRegistry(connection: Connection, force = false)
           .catch(() => undefined);
         // Only cache definitive results (don't permanently cache transient RPC errors).
         if (tx === undefined) continue;
-        decodedClaims.set(s.signature, tx ? extractHandleFromTx(tx, s.memo) : null);
+        rememberClaim(s.signature, tx ? extractHandleFromTx(tx, s.memo) : null);
       }
 
       for (const s of chronological) {

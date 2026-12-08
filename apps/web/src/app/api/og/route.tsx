@@ -14,7 +14,8 @@ export async function GET(req: Request): Promise<Response> {
   const side = rawSide === "long" || rawSide === "short" || rawSide === "yes" || rawSide === "no" ? rawSide : "";
   const price = (q.get("price") ?? "").slice(0, 24);
   const probNum = Number(q.get("prob"));
-  const prob = q.get("prob") !== null && Number.isFinite(probNum) ? String(Math.round(Math.min(100, Math.max(0, probNum)))) : null;
+  const scaledProb = probNum > 0 && probNum < 1 ? probNum * 100 : probNum;
+  const prob = q.get("prob") !== null && Number.isFinite(scaledProb) ? String(Math.round(Math.min(100, Math.max(0, scaledProb)))) : null;
   const levNum = Number(q.get("lev"));
   const lev = q.get("lev") !== null && Number.isFinite(levNum) && levNum >= 1 && levNum <= 10 ? String(Math.round(levNum)) : null;
   const entry = (q.get("entry") ?? "").slice(0, 24);
@@ -103,6 +104,10 @@ export async function GET(req: Request): Promise<Response> {
         </div>
       </div>
     ),
-    { width: 1200, height: 630 }
+    {
+      width: 1200,
+      height: 630,
+      headers: { "Cache-Control": "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800" },
+    }
   );
 }

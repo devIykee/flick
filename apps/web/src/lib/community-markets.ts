@@ -97,8 +97,12 @@ export async function fetchCommunityApprovals(
     return approvalsCache.map;
   }
 
+  const sigs = await connection.getSignaturesForAddress(keeperPubkey, { limit: 150 }).catch(() => null);
+  if (!sigs) {
+    if (approvalsCache && approvalsCache.keeper === keeperStr) return approvalsCache.map;
+    return new Map<string, boolean>();
+  }
   const map = new Map<string, boolean>();
-  const sigs = await connection.getSignaturesForAddress(keeperPubkey, { limit: 150 }).catch(() => []);
   const candidates: { signature: string; parsed: { marketPda: string; approved: boolean } }[] = [];
 
   for (const s of sigs) {
