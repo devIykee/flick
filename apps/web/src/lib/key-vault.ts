@@ -86,9 +86,17 @@ const ALLOWED_PROGRAM_IDS = new Set<string>([
   MEMO_V1_PROGRAM_ID.toBase58(),
 ]);
 
+const TOKEN_PROGRAM_STR = TOKEN_PROGRAM_ID.toBase58();
+const SYSTEM_PROGRAM_STR = SystemProgram.programId.toBase58();
+/** Permitted SPL Token opcodes: Transfer (3), Burn (8), CloseAccount (9). Explicitly blocks Approve (4) & SetAuthority (6). */
+const ALLOWED_TOKEN_OPCODES = new Set([3, 8, 9]);
+/** Permitted SystemProgram opcode: Transfer (2). Explicitly blocks Assign (1) & Allocate (8). */
+const SYSTEM_TRANSFER_OPCODE = 2;
+
 /**
  * Defense-in-depth transaction guard: refuses to silently sign any instruction targeting a program
- * outside Flick's explicit allowlist.
+ * outside Flick's explicit allowlist, and restricts SPL Token & SystemProgram to safe opcodes
+ * (blocking Approve, SetAuthority, Assign, and Allocate takeovers).
  */
 export function assertAllowedTransaction(tx: Transaction): void {
   if (!tx.instructions || tx.instructions.length === 0) {
@@ -98,6 +106,20 @@ export function assertAllowedTransaction(tx: Transaction): void {
     const pid = ix.programId.toBase58();
     if (!ALLOWED_PROGRAM_IDS.has(pid)) {
       throw new Error(`blocked unauthorized program in transaction: ${pid}`);
+    }
+    if (pid === TOKEN_PROGRAM_STR) {
+      const opcode = ix.data[0] ?? -1;
+      if (!ALLOWED_TOKEN_OPCODES.has(opcode)) {
+        throw new Error(`blocked unauthorized SPL Token instruction opcode: ${opcode}`);
+      }
+    } else if (pid === SYSTEM_PROGRAM_STR) {
+      const opcode =
+        ix.data.byteLength >= 4
+          ? new DataView(ix.data.buffer, ix.data.byteOffset, ix.data.byteLength).getUint32(0, true)
+          : -1;
+      if (opcode !== SYSTEM_TRANSFER_OPCODE) {
+        throw new Error(`blocked unauthorized SystemProgram instruction opcode: ${opcode}`);
+      }
     }
   }
 }
@@ -374,6 +396,40 @@ export async function clearVault(): Promise<void> {
 }
 
 /**
+ * Persists a keypair into IndexedDB, preferring a non-extractable WebCrypto `Ed25519` `CryptoKey`
+ * and automatically falling back to a non-extractable `AES-256-GCM` wrapped seed if a browser's
+ * IndexedDB rejects structured-cloning Curve25519 keys (`DataCloneError`, e.g. older Safari 17.0).
+ */
+async function persistVaultRecord(
+  db: IDBDatabase,
+  keypair: Keypair,
+  passkeyLinked: boolean
+): Promise<VaultRecord | null> {
+  const primary = await buildVaultRecord(keypair, passkeyLinked);
+  if (!primary) return null;
+  if (await idbPut(db, primary)) return primary;
+
+  if (primary.signingKey && hasSubtle()) {
+    const seed = keypair.secretKey.slice(0, 32);
+    try {
+      const encryptedSeed = primary.encryptedSeed ?? (await encryptSeedWithNonExtractableAes(seed));
+      const fallback: VaultRecord = {
+        id: ACTIVE_KEY,
+        version: 2,
+        publicKey: keypair.publicKey.toBase58(),
+        passkeyLinked,
+        encryptedSeed,
+        createdAt: Date.now(),
+      };
+      if (await idbPut(db, fallback)) return fallback;
+    } finally {
+      zeroize(seed);
+    }
+  }
+  return null;
+}
+
+/**
  * Saves `keypair` into the non-extractable IndexedDB key vault and scrubs any legacy plaintext
  * `localStorage` wallet entry. Always zeroizes temporary buffers.
  */
@@ -384,14 +440,13 @@ export async function saveKeypairToVault(
   const db = await openVaultDb();
   if (!db) return false;
   try {
-    const record = await buildVaultRecord(keypair, opts.passkeyLinked);
-    if (!record) return false;
-    const ok = await idbPut(db, record);
-    if (ok) {
+    const saved = await persistVaultRecord(db, keypair, opts.passkeyLinked);
+    if (saved) {
       scrubLegacyLocalStorage();
       requestPersistentStorage();
+      return true;
     }
-    return ok;
+    return false;
   } finally {
     db.close();
   }
@@ -433,11 +488,11 @@ export async function loadOrCreateVaultSigner(): Promise<VaultSigner> {
 
       if (!kp) kp = Keypair.generate();
       try {
-        const record = await buildVaultRecord(kp, passkeyLinked);
-        if (record && (await idbPut(db, record))) {
+        const saved = await persistVaultRecord(db, kp, passkeyLinked);
+        if (saved) {
           scrubLegacyLocalStorage();
           requestPersistentStorage();
-          return signerFromRecord(record);
+          return signerFromRecord(saved);
         }
         return memorySignerFromKeypair(kp, passkeyLinked);
       } finally {

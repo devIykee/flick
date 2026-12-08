@@ -21,10 +21,13 @@ const config: NextConfig = {
       "img-src 'self' https: data: blob:",
       "frame-src https://www.youtube.com https://www.youtube-nocookie.com",
       "connect-src 'self' https: wss:",
+      "manifest-src 'self'",
+      "worker-src 'self' blob:",
       "object-src 'none'",
       "base-uri 'self'",
       "form-action 'self'",
       "frame-ancestors 'none'",
+      ...(isDev ? [] : ["upgrade-insecure-requests"]),
     ].join("; ");
 
     return [
@@ -32,6 +35,9 @@ const config: NextConfig = {
         source: "/(.*)",
         headers: [
           { key: "Content-Security-Policy", value: csp },
+          ...(isDev
+            ? []
+            : [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" }]),
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "X-Frame-Options", value: "DENY" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },

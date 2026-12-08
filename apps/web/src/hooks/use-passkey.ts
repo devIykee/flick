@@ -73,11 +73,13 @@ export function usePasskey(openPositions: number) {
       const hasFunds = balances.usdc > 0 || balances.sol > 0.001;
       setBusy(true);
       setError(null);
+      let derivedKeypair: import("@solana/web3.js").Keypair | null = null;
       try {
         const { keypair, credentialId } =
           mode === "create" && !verifyCredId
             ? await createPasskeyWallet()
             : await walletFromPasskey(verifyCredId);
+        derivedKeypair = keypair;
         setPendingCredentialId(null);
         if (!linked && hasFunds && wallet.publicKey && !wallet.publicKey.equals(keypair.publicKey)) {
           const pending = toast.show({ tone: "neutral", text: "Moving your funds to the passkey wallet", spinner: true });
@@ -121,6 +123,7 @@ export function usePasskey(openPositions: number) {
           autoDismissMs: 5000,
         });
       } finally {
+        derivedKeypair?.secretKey.fill(0);
         setBusy(false);
       }
     },
@@ -132,8 +135,10 @@ export function usePasskey(openPositions: number) {
       if (!(await ensureCanSwitch())) return;
       setBusy(true);
       setError(null);
+      let importedKeypair: import("@solana/web3.js").Keypair | null = null;
       try {
         const keypair = parsePrivateKey(raw);
+        importedKeypair = keypair;
         const hasFunds = balances.usdc > 0 || balances.sol > 0.001;
         if (!linked && hasFunds && wallet.publicKey && !wallet.publicKey.equals(keypair.publicKey)) {
           const pending = toast.show({ tone: "neutral", text: "Moving your funds to the imported wallet", spinner: true });
@@ -150,6 +155,7 @@ export function usePasskey(openPositions: number) {
         setError(msg);
         toast.show({ tone: "short", text: msg, autoDismissMs: 4500 });
       } finally {
+        importedKeypair?.secretKey.fill(0);
         setBusy(false);
       }
     },

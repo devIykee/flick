@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import {
-  Connection,
   Keypair,
   LAMPORTS_PER_SOL,
   PublicKey,
@@ -15,12 +14,13 @@ import {
 } from "@solana/spl-token";
 import { DEVNET_USDC_MINT, USDC_PRECISION } from "@flick/sdk";
 
+import { getConnection } from "@/lib/solana";
+
 export const dynamic = "force-dynamic";
 
-const DEFAULT_DEVNET_RPC = "https://api.devnet.solana.com";
 /** Devnet gas stipend sent from faucet authority (0.10 SOL covers market creation rent + thousands of swipes). */
 const GAS_STIPEND_LAMPORTS = Math.round(0.10 * LAMPORTS_PER_SOL);
-/** Minimum SOL kept in the faucet authority so USDC minting still succeeds if SOL runs low. */
+/** Minimum SOL kept in the faucet authority AFTER sending a stipend so USDC minting still succeeds if SOL runs low. */
 const FAUCET_SOL_RESERVE_LAMPORTS = Math.round(0.15 * LAMPORTS_PER_SOL);
 /** Default mock USDC minted per onboarding faucet call ($500). */
 const DEFAULT_MINT_USDC = 500;
@@ -89,8 +89,7 @@ export async function POST(req: Request) {
 
     // Public onboarding faucet strictly mints fixed $500 mock USDC (never caller-controlled).
     const amountUsd = DEFAULT_MINT_USDC;
-    const rpcUrl = process.env.NEXT_PUBLIC_SOLANA_RPC_URL || DEFAULT_DEVNET_RPC;
-    const connection = new Connection(rpcUrl, "confirmed");
+    const connection = getConnection();
 
     const secretRaw = process.env.FAUCET_AUTHORITY_SECRET_KEY;
     if (!secretRaw) {
@@ -123,7 +122,7 @@ export async function POST(req: Request) {
 
     const needsSol =
       currentLamports < Math.round(0.04 * LAMPORTS_PER_SOL) &&
-      authorityLamports >= FAUCET_SOL_RESERVE_LAMPORTS;
+      authorityLamports >= FAUCET_SOL_RESERVE_LAMPORTS + GAS_STIPEND_LAMPORTS;
     const needsUsdc = currentUsdc < 100;
 
     if (!needsSol && !needsUsdc) {

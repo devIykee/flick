@@ -1,10 +1,8 @@
 import {
   computeUnrealizedPnl1e6,
   DEFAULT_FLICK_PERPS_PROGRAM_ID,
-  DEVNET_USDC_MINT,
   fetchPythPricesOnChain,
   getMarketPda,
-  PM_AMM_PROGRAM_ID,
   USDC_PRECISION,
 } from "@flick/sdk";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
@@ -52,8 +50,6 @@ let inflight: Promise<LeaderboardResponse> | null = null;
 const PERPS_PROGRAM = new PublicKey(
   process.env.NEXT_PUBLIC_FLICK_PERPS_PROGRAM_ID ?? DEFAULT_FLICK_PERPS_PROGRAM_ID.toBase58()
 );
-const PM_AMM_PROGRAM = new PublicKey(process.env.NEXT_PUBLIC_PM_AMM_PROGRAM_ID ?? PM_AMM_PROGRAM_ID.toBase58());
-const USDC_MINT = new PublicKey(process.env.NEXT_PUBLIC_USDC_MINT ?? DEVNET_USDC_MINT.toBase58());
 
 async function loadLeaderboard(): Promise<LeaderboardResponse> {
   const connection = getConnection();

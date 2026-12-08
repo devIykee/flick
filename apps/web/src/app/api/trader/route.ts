@@ -1,11 +1,9 @@
 import {
   computeUnrealizedPnl1e6,
   DEFAULT_FLICK_PERPS_PROGRAM_ID,
-  DEVNET_USDC_MINT,
   fetchPythPricesOnChain,
   getMarketPda,
   getPositionPda,
-  PM_AMM_PROGRAM_ID,
   USDC_PRECISION,
 } from "@flick/sdk";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
@@ -70,8 +68,6 @@ const inflight = new Map<string, Promise<TraderProfile>>();
 const PERPS_PROGRAM = new PublicKey(
   process.env.NEXT_PUBLIC_FLICK_PERPS_PROGRAM_ID ?? DEFAULT_FLICK_PERPS_PROGRAM_ID.toBase58()
 );
-const PM_AMM_PROGRAM = new PublicKey(process.env.NEXT_PUBLIC_PM_AMM_PROGRAM_ID ?? PM_AMM_PROGRAM_ID.toBase58());
-const USDC_MINT = new PublicKey(process.env.NEXT_PUBLIC_USDC_MINT ?? DEVNET_USDC_MINT.toBase58());
 
 async function loadTrader(wallet: PublicKey): Promise<TraderProfile> {
   const connection = getConnection();
