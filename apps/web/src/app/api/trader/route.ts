@@ -1,6 +1,5 @@
 import {
   computeUnrealizedPnl1e6,
-  createReadOnlyPmAmmClient,
   DEFAULT_FLICK_PERPS_PROGRAM_ID,
   DEVNET_USDC_MINT,
   fetchPythPricesOnChain,
@@ -14,6 +13,7 @@ import { PublicKey } from "@solana/web3.js";
 import { NextResponse } from "next/server";
 
 import { PERP_MARKETS } from "@/lib/markets";
+import { fetchFlickMarkets } from "@/lib/pm-markets";
 import { probYesFromReserves } from "@/lib/prediction-price";
 import { brierSkillPct, shrunkBrierScore } from "@/lib/social";
 import { getConnection } from "@/lib/solana";
@@ -77,12 +77,11 @@ async function loadTrader(wallet: PublicKey): Promise<TraderProfile> {
   const connection = getConnection();
   const now = Math.floor(Date.now() / 1000);
   const posPdas = PERP_MARKETS.map(({ marketId }) => getPositionPda(getMarketPda(marketId, PERPS_PROGRAM)[0], wallet, PERPS_PROGRAM)[0]);
-  const pmClient = await createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM, USDC_MINT);
 
-  const [posInfos, prices, allMarkets] = await Promise.all([
+  const [posInfos, prices, flickMarkets] = await Promise.all([
     connection.getMultipleAccountsInfo(posPdas).catch(() => posPdas.map(() => null)),
     fetchPythPricesOnChain(connection).catch(() => ({}) as Awaited<ReturnType<typeof fetchPythPricesOnChain>>),
-    pmClient.fetchAllMarkets().catch(() => []),
+    fetchFlickMarkets().catch(() => []),
   ]);
 
   const perps: TraderPerpPosition[] = [];
@@ -112,7 +111,6 @@ async function loadTrader(wallet: PublicKey): Promise<TraderProfile> {
     perps.push({ marketId, symbol, isLong, collateralUsd, sizeUsd, leverage, entryUsd, liveUsd, pnlUsd });
   }
 
-  const flickMarkets = allMarkets.filter((m) => m.account.collateralMint.equals(USDC_MINT));
   const ataKeys: { marketIdx: number; side: "yes" | "no"; ata: PublicKey }[] = [];
   flickMarkets.forEach((m, marketIdx) => {
     ataKeys.push({ marketIdx, side: "yes", ata: getAssociatedTokenAddressSync(m.account.yesMint, wallet) });

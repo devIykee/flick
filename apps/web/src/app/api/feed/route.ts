@@ -1,5 +1,4 @@
 import {
-  createReadOnlyPmAmmClient,
   DEFAULT_FLICK_PERPS_PROGRAM_ID,
   DEVNET_USDC_MINT,
   getMarketPda,
@@ -22,6 +21,7 @@ import { bestGap, pantaQuote, polymarketHomeWin, worldQuote, type VenueQuote } f
 import type { EventInfo, FeedCard, FeedResponse, PerpCard, PredictionCard } from "@/lib/feed-types";
 import { PERP_MARKETS } from "@/lib/markets";
 import { decodeMarket, decodePool, decodeRisk, fundingRatePerHour, oiCapBps } from "@/lib/perp-accounts";
+import { fetchFlickMarkets, getFlickPmClient } from "@/lib/pm-markets";
 import { probYesFromReserves } from "@/lib/prediction-price";
 import { fetchResolverTerms, type ResolverTerms } from "@/lib/resolver";
 import { fetchHistoricalUsd } from "@/lib/pyth-history";
@@ -165,17 +165,16 @@ async function predictions(
   history: Promise<History>,
   includePda: string | null
 ): Promise<{ cards: PredictionCard[]; allFlickMarkets: string[] }> {
-  const client = await createReadOnlyPmAmmClient(getConnection(), PM_AMM_PROGRAM, USDC_MINT);
   // The keeper's address is public; the secret is only needed to sign, so production lists
   // keeper-made sports/world markets and reads keeper-signed community approvals even without the key.
   const keeper = keeperKeypair()?.publicKey ?? new PublicKey(process.env.KEEPER_ADDRESS ?? DEFAULT_KEEPER_ADDRESS);
   const [markets, terms, approvals] = await Promise.all([
-    client.fetchAllMarkets(),
+    fetchFlickMarkets(),
     // Without resolver terms the feed still lists pm-AMM markets, just none as resolver-backed.
     fetchResolverTerms().catch(() => new Map<string, ResolverTerms>()),
     fetchMergedCommunityApprovals(getConnection(), keeper).catch(() => new Map<string, boolean>()),
   ]);
-  const allFlickMarkets = markets.filter((m) => m.account.collateralMint.equals(USDC_MINT)).map((m) => m.publicKey.toBase58());
+  const allFlickMarkets = markets.map((m) => m.publicKey.toBase58());
 
   type Candidate = {
     m: (typeof markets)[number];
@@ -477,7 +476,7 @@ async function fetchIncludedCard(pda: string, now: number): Promise<PredictionCa
   }
   const connection = getConnection();
   const keeper = keeperKeypair()?.publicKey ?? new PublicKey(process.env.KEEPER_ADDRESS ?? DEFAULT_KEEPER_ADDRESS);
-  const client = await createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM, USDC_MINT);
+  const client = await getFlickPmClient();
   const [m, approvals, terms] = await Promise.all([
     client.fetchMarket(marketKey).catch(() => null),
     fetchMergedCommunityApprovals(connection, keeper).catch(() => new Map<string, boolean>()),

@@ -17,6 +17,7 @@ import {
   resolveSportsMarkets,
 } from "@/lib/keeper-jobs";
 import { addLiquidity, createMarket, mintUsdc, proposeTerms, transferKeeperUsdc } from "@/lib/market-admin";
+import { invalidateFlickMarketsCache } from "@/lib/pm-markets";
 import { pushPrices } from "@/lib/price-push";
 import { fetchResolverTerms } from "@/lib/resolver";
 import { getConnection } from "@/lib/solana";
@@ -70,6 +71,7 @@ export async function POST(req: Request): Promise<Response> {
         const resolved = await resolveExpiredMarkets(keeper);
         const sportsResolved = await resolveSportsMarkets(keeper);
         const mirrorResolved = await resolveMirrorMarkets(keeper);
+        invalidateFlickMarketsCache();
         return await record("run keeper", { ok: true, ...triggers, resolved, sportsResolved, mirrorResolved });
       }
       case "push-prices": {
@@ -81,7 +83,9 @@ export async function POST(req: Request): Promise<Response> {
         if (!terms) return bad("not a flick_resolver market");
         if (terms.resolved) return bad("already resolved");
         if (terms.expiryTs > Date.now() / 1000) return bad("not expired yet");
-        return await record(`resolve ${body.market.slice(0, 6)}`, { ok: true, outcome: await resolveMarket(keeper, terms) });
+        const outcome = await resolveMarket(keeper, terms);
+        invalidateFlickMarketsCache();
+        return await record(`resolve ${body.market.slice(0, 6)}`, { ok: true, outcome });
       }
       case "resolve-keeper-market": {
         if (body.side !== "yes" && body.side !== "no") return bad("side must be yes or no");
@@ -102,6 +106,7 @@ export async function POST(req: Request): Promise<Response> {
         const signature = await sendAndConfirmTransaction(connection, new Transaction().add(ix), [keeper], {
           commitment: "confirmed",
         });
+        invalidateFlickMarketsCache();
         return await record(`settle ${body.side.toUpperCase()} (${body.market.slice(0, 6)})`, {
           ok: true,
           market: body.market,
@@ -121,7 +126,9 @@ export async function POST(req: Request): Promise<Response> {
         if (!Number.isFinite(body.liquidityUsd) || !(body.liquidityUsd > 0 && body.liquidityUsd <= MAX_LIQUIDITY_USD)) {
           return bad(`liquidity must be 1–${MAX_LIQUIDITY_USD}`);
         }
-        return await record(`publish ${body.symbol} market`, { ok: true, terms, ...(await createMarket(keeper, terms, body.liquidityUsd)) });
+        const created = await createMarket(keeper, terms, body.liquidityUsd);
+        invalidateFlickMarketsCache();
+        return await record(`publish ${body.symbol} market`, { ok: true, terms, ...created });
       }
       case "add-liquidity": {
         if (!Number.isFinite(body.liquidityUsd) || !(body.liquidityUsd > 0 && body.liquidityUsd <= MAX_LIQUIDITY_USD)) {
@@ -133,9 +140,11 @@ export async function POST(req: Request): Promise<Response> {
         } catch {
           return bad("invalid market address");
         }
+        const signature = await addLiquidity(keeper, marketKey, body.liquidityUsd);
+        invalidateFlickMarketsCache();
         return await record(`add $${body.liquidityUsd} liquidity`, {
           ok: true,
-          signature: await addLiquidity(keeper, marketKey, body.liquidityUsd),
+          signature,
         });
       }
       case "fund-keeper": {
@@ -179,10 +188,16 @@ export async function POST(req: Request): Promise<Response> {
           signature,
         });
       }
-      case "mirror-next":
-        return await record("create next mirror market", { ok: true, ...(await ensureMirrorMarkets(keeper)) });
-      case "sports-next":
-        return await record("create next sports market", { ok: true, ...(await ensureSportsMarkets(keeper)) });
+      case "mirror-next": {
+        const res = await ensureMirrorMarkets(keeper);
+        invalidateFlickMarketsCache();
+        return await record("create next mirror market", { ok: true, ...res });
+      }
+      case "sports-next": {
+        const res = await ensureSportsMarkets(keeper);
+        invalidateFlickMarketsCache();
+        return await record("create next sports market", { ok: true, ...res });
+      }
       case "approve-market": {
         if (typeof body.approved !== "boolean") return bad("approved must be boolean");
         let marketKey: PublicKey;

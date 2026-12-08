@@ -10,6 +10,7 @@ const CACHE_MS = 3_000;
 export type PhoenixResponse = Partial<Record<MarketSymbol, number>>;
 
 let cached: { at: number; body: PhoenixResponse } | null = null;
+let inflight: Promise<PhoenixResponse> | null = null;
 
 /**
  * Mark prices from Phoenix (phoenix.trade), the Solana perps exchange and hackathon judging
@@ -19,20 +20,35 @@ let cached: { at: number; body: PhoenixResponse } | null = null;
  */
 export async function GET(): Promise<Response> {
   if (!cached || Date.now() - cached.at > CACHE_MS) {
-    const entries = await Promise.all(
-      SYMBOLS.map(async (s) => {
-        try {
-          const res = await fetch(`${API}/market/${s}/mark-price`, { cache: "no-store" });
-          if (!res.ok) return null;
-          const j = (await res.json()) as { markPrice?: { price?: number } };
-          const price = j.markPrice?.price;
-          return typeof price === "number" && price > 0 ? ([s, price] as const) : null;
-        } catch {
-          return null;
+    if (!inflight) {
+      inflight = (async () => {
+        const entries = await Promise.all(
+          SYMBOLS.map(async (s) => {
+            try {
+              const res = await fetch(`${API}/market/${s}/mark-price`, { cache: "no-store" });
+              if (!res.ok) return null;
+              const j = (await res.json()) as { markPrice?: { price?: number } };
+              const price = j.markPrice?.price;
+              return typeof price === "number" && price > 0 ? ([s, price] as const) : null;
+            } catch {
+              return null;
+            }
+          })
+        );
+        const body = Object.fromEntries(entries.filter((e) => e !== null)) as PhoenixResponse;
+        if (Object.keys(body).length > 0 || !cached) {
+          cached = { at: Date.now(), body };
         }
-      })
-    );
-    cached = { at: Date.now(), body: Object.fromEntries(entries.filter((e) => e !== null)) };
+        return cached.body;
+      })().finally(() => {
+        inflight = null;
+      });
+    }
+    await inflight;
   }
-  return Response.json(cached.body, { headers: { "Cache-Control": "no-store" } });
+  const body = cached?.body ?? {};
+  const healthy = Object.keys(body).length > 0;
+  return Response.json(body, {
+    headers: { "Cache-Control": healthy ? "public, s-maxage=4, stale-while-revalidate=8" : "no-store" },
+  });
 }

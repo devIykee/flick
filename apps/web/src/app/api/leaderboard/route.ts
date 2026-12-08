@@ -1,6 +1,5 @@
 import {
   computeUnrealizedPnl1e6,
-  createReadOnlyPmAmmClient,
   DEFAULT_FLICK_PERPS_PROGRAM_ID,
   DEVNET_USDC_MINT,
   fetchPythPricesOnChain,
@@ -14,6 +13,7 @@ import { NextResponse } from "next/server";
 
 import { marketHolders } from "@/lib/market-activity";
 import { PERP_MARKETS } from "@/lib/markets";
+import { fetchFlickMarkets } from "@/lib/pm-markets";
 import { brierSkillPct, shrunkBrierScore } from "@/lib/social";
 import { getConnection } from "@/lib/solana";
 
@@ -57,12 +57,11 @@ const USDC_MINT = new PublicKey(process.env.NEXT_PUBLIC_USDC_MINT ?? DEVNET_USDC
 
 async function loadLeaderboard(): Promise<LeaderboardResponse> {
   const connection = getConnection();
-  const pmClient = await createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM, USDC_MINT);
 
   const [prices, holdersByMarket, allMarkets] = await Promise.all([
     fetchPythPricesOnChain(connection).catch(() => ({}) as Awaited<ReturnType<typeof fetchPythPricesOnChain>>),
     Promise.all(PERP_MARKETS.map(({ marketId }) => marketHolders(marketId).catch(() => []))),
-    pmClient.fetchAllMarkets().catch(() => []),
+    fetchFlickMarkets().catch(() => []),
   ]);
 
   // 1. Aggregate open perp positions per wallet (transparent open PnL + leverage — counters Pelster & Hofmann 2018).
@@ -111,7 +110,6 @@ async function loadLeaderboard(): Promise<LeaderboardResponse> {
 
   // 2. Aggregate Flick pm-AMM forecasters (prioritize resolved markets first so settled calls are always scored).
   const flickMarkets = allMarkets
-    .filter((m) => m.account.collateralMint.equals(USDC_MINT))
     .sort((a, b) => Number(Boolean(b.account.resolved)) - Number(Boolean(a.account.resolved)))
     .slice(0, 32);
   const forecasterAgg = new Map<string, { settled: number; won: number; errSum: number; activeShares: number }>();
@@ -194,7 +192,8 @@ async function loadLeaderboard(): Promise<LeaderboardResponse> {
  */
 export async function GET(): Promise<Response> {
   const noStore = { headers: { "Cache-Control": "no-store" } };
-  if (cached && Date.now() - cached.at < TTL_MS) return NextResponse.json(cached.value, noStore);
+  const edgeCache = { headers: { "Cache-Control": "public, s-maxage=20, stale-while-revalidate=45" } };
+  if (cached && Date.now() - cached.at < TTL_MS) return NextResponse.json(cached.value, edgeCache);
   try {
     if (!inflight) {
       inflight = loadLeaderboard().finally(() => {
@@ -205,12 +204,12 @@ export async function GET(): Promise<Response> {
     const degraded = value.perps.length === 0 && value.forecasters.length === 0;
     if (!degraded) {
       cached = { at: Date.now(), value };
-    } else if (cached) {
-      return NextResponse.json(cached.value, noStore);
+      return NextResponse.json(value, edgeCache);
     }
+    if (cached) return NextResponse.json(cached.value, edgeCache);
     return NextResponse.json(value, noStore);
   } catch {
-    if (cached) return NextResponse.json(cached.value, noStore);
+    if (cached) return NextResponse.json(cached.value, edgeCache);
     return NextResponse.json({ error: "leaderboard unavailable" }, { status: 502, ...noStore });
   }
 }

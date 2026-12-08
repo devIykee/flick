@@ -29,6 +29,7 @@ import { polymarketHomeWin, worldQuote } from "./venues";
 import { lookupExternal, mirrorCandidates, mirrorMarketId, mirrorName, mirrorSource } from "./external-markets";
 import { lookupEvent, SPORTS_MARKET_ID_BASE, sportsEventId, sportsQuestion, upcomingFixtures } from "./sports";
 import { PERP_MARKETS } from "./markets";
+import { fetchFlickMarkets } from "./pm-markets";
 import { fetchResolverTerms, RESOLVER_PROGRAM, type ResolverTerms } from "./resolver";
 import { hermesConfig } from "./server-env";
 import { getConnection } from "./solana";
@@ -337,14 +338,15 @@ export async function ensureSportsMarkets(keeper: Keypair): Promise<{ created: s
 export async function resolveSportsMarkets(keeper: Keypair): Promise<{ market: string; outcome: string }[]> {
   const connection = getConnection();
   const now = Math.floor(Date.now() / 1000);
-  const pm = await createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM, DEVNET_USDC_MINT);
-  const mine = (await pm.fetchAllMarkets()).filter(
+  const mine = (await fetchFlickMarkets()).filter(
     (m) =>
       m.account.authority.equals(keeper.publicKey) &&
       !m.account.resolved &&
       Number(m.account.endTs.toString()) <= now &&
       sportsEventId(BigInt(m.account.marketId.toString())) !== null
   );
+  if (mine.length === 0) return [];
+  const pm = await createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM, DEVNET_USDC_MINT);
   const out: { market: string; outcome: string }[] = [];
   let attempted = 0;
   for (const m of mine) {
@@ -459,22 +461,26 @@ export async function ensureMirrorMarkets(keeper: Keypair): Promise<{ created: s
 export async function resolveMirrorMarkets(keeper: Keypair): Promise<{ market: string; outcome: string }[]> {
   const connection = getConnection();
   const now = Math.floor(Date.now() / 1000);
-  const pm = await createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM, DEVNET_USDC_MINT);
-  const mine = (await pm.fetchAllMarkets()).filter(
+  const mine = (await fetchFlickMarkets()).filter(
     (m) =>
       m.account.authority.equals(keeper.publicKey) &&
       !m.account.resolved &&
       Number(m.account.endTs.toString()) <= now &&
       mirrorSource(BigInt(m.account.marketId.toString())) !== null
   );
+  if (mine.length === 0) return [];
+  const pm = await createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM, DEVNET_USDC_MINT);
   const out: { market: string; outcome: string }[] = [];
-  for (const m of mine.slice(0, 5)) {
+  let attempted = 0;
+  for (const m of mine) {
+    if (attempted >= MAX_RESOLUTIONS_PER_RUN) break;
     const from = mirrorSource(BigInt(m.account.marketId.toString()))!;
     const src = await lookupExternal(from.source, from.key, "world");
     if (!src?.winner) {
       out.push({ market: m.publicKey.toBase58(), outcome: `waiting for ${from.source} to resolve` });
       continue;
     }
+    attempted++;
     try {
       const ix = await pm.ix.resolveMarket({ signer: keeper.publicKey, market: m.publicKey, side: src.winner });
       const sig = await sendAndConfirmTransaction(connection, new Transaction().add(ix), [keeper], { commitment: "confirmed" });
@@ -504,8 +510,7 @@ export async function ensureCreatorFeeAccounts(keeper: Keypair): Promise<{ creat
   const sol = (await connection.getBalance(keeper.publicKey)) / 1e9;
   if (sol < KEEPER_SOL_RESERVE + 0.01) return { created: [] };
   const now = Math.floor(Date.now() / 1000);
-  const pm = await createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM, DEVNET_USDC_MINT);
-  const live = (await pm.fetchAllMarkets()).filter(
+  const live = (await fetchFlickMarkets()).filter(
     (m) =>
       !m.account.resolved &&
       Number(m.account.endTs.toString()) > now &&

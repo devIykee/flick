@@ -52,8 +52,17 @@ export function BalanceProvider({ children }: { children: React.ReactNode }) {
       setState({ usdc: 0, sol: 0, loaded: false });
     }
     void refresh();
-    const t = setInterval(() => void refresh(), POLL_MS);
-    return () => clearInterval(t);
+    const t = setInterval(() => {
+      if (document.visibilityState === "visible") void refresh();
+    }, POLL_MS);
+    const onVis = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, [publicKey, refresh]);
 
   const value = useMemo(() => ({ ...state, refresh }), [state, refresh]);

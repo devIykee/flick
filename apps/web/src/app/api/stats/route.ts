@@ -1,5 +1,4 @@
 import {
-  createReadOnlyPmAmmClient,
   DEFAULT_FLICK_PERPS_PROGRAM_ID,
   DEVNET_USDC_MINT,
   getMarketPda,
@@ -16,6 +15,7 @@ import { mirrorSource } from "@/lib/external-markets";
 import { DEFAULT_KEEPER_ADDRESS, keeperKeypair } from "@/lib/keeper";
 import { PERP_MARKETS } from "@/lib/markets";
 import { decodeMarket, decodePool } from "@/lib/perp-accounts";
+import { fetchFlickMarkets } from "@/lib/pm-markets";
 import { fetchResolverTerms } from "@/lib/resolver";
 import { getConnection } from "@/lib/solana";
 import { sportsEventId } from "@/lib/sports";
@@ -88,17 +88,14 @@ async function computeStats(): Promise<FlickStatsResponse> {
   const connection = getConnection();
   const now = Math.floor(Date.now() / 1000);
   const keeper = keeperKeypair()?.publicKey ?? new PublicKey(process.env.KEEPER_ADDRESS ?? DEFAULT_KEEPER_ADDRESS);
-  const pmClient = await createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM, USDC_MINT);
 
   const perpMarketPdas = PERP_MARKETS.map(({ marketId }) => getMarketPda(marketId, PERPS_PROGRAM)[0]);
-  const [allMarkets, resolverTerms, approvals, perpInfos] = await Promise.all([
-    pmClient.fetchAllMarkets().catch(() => []),
+  const [flickMarkets, resolverTerms, approvals, perpInfos] = await Promise.all([
+    fetchFlickMarkets().catch(() => []),
     fetchResolverTerms().catch(() => new Map()),
     fetchMergedCommunityApprovals(connection, keeper).catch(() => new Map<string, boolean>()),
     connection.getMultipleAccountsInfo([getPoolPda(PERPS_PROGRAM)[0], ...perpMarketPdas]).catch(() => []),
   ]);
-
-  const flickMarkets = allMarkets.filter((m) => m.account.collateralMint.equals(USDC_MINT));
 
   let activeMarkets = 0;
   let resolvedMarkets = 0;
@@ -214,8 +211,10 @@ async function computeStats(): Promise<FlickStatsResponse> {
  * `flick_perps` on Solana devnet (60 s cache, coalesced reads).
  */
 export async function GET(): Promise<Response> {
+  const edgeCache = { headers: { "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60" } };
+  const noStore = { headers: { "Cache-Control": "no-store" } };
   if (cached && Date.now() - cached.at < TTL_MS) {
-    return NextResponse.json(cached.value, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json(cached.value, edgeCache);
   }
   try {
     if (!inflight) {
@@ -227,15 +226,17 @@ export async function GET(): Promise<Response> {
     const degraded = value.pmAmm.totalMarkets === 0 && value.perps.poolTvlUsd === null;
     if (!degraded) {
       cached = { at: Date.now(), value };
-    } else if (cached) {
-      return NextResponse.json(cached.value, { headers: { "Cache-Control": "no-store" } });
+      return NextResponse.json(value, edgeCache);
     }
-    return NextResponse.json(value, { headers: { "Cache-Control": "no-store" } });
+    if (cached) {
+      return NextResponse.json(cached.value, edgeCache);
+    }
+    return NextResponse.json(value, noStore);
   } catch (err) {
-    if (cached) return NextResponse.json(cached.value, { headers: { "Cache-Control": "no-store" } });
+    if (cached) return NextResponse.json(cached.value, edgeCache);
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "failed to read on-chain stats" },
-      { status: 502, headers: { "Cache-Control": "no-store" } }
+      { status: 502, ...noStore }
     );
   }
 }

@@ -244,7 +244,10 @@ export async function fetchOpenPredictionPositions(
     PM_AMM_PROGRAM_ID,
     DEVNET_USDC_MINT
   );
-  const allMarkets = await pmClient.fetchAllMarkets();
+  const filters = [
+    { memcmp: { offset: 48, bytes: DEVNET_USDC_MINT.toBase58() } },
+  ] as unknown as Parameters<typeof pmClient.accounts.market.all>[0];
+  const allMarkets = await pmClient.accounts.market.all(filters);
   const flickMarkets = allMarkets.filter((m) =>
     m.account.collateralMint.equals(DEVNET_USDC_MINT)
   );

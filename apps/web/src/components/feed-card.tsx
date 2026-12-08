@@ -91,12 +91,25 @@ function BigNumber({
   );
 }
 
-function useNow(): number {
+function useNow(enabled: boolean): number {
   const [now, setNow] = useState(() => Date.now() / 1000);
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now() / 1000), 1000);
-    return () => clearInterval(t);
-  }, []);
+    if (!enabled) return;
+    setNow(Date.now() / 1000);
+    const tick = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      setNow(Date.now() / 1000);
+    };
+    const t = setInterval(tick, 1000);
+    const onVis = () => {
+      if (document.visibilityState === "visible") setNow(Date.now() / 1000);
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [enabled]);
   return now;
 }
 
@@ -167,8 +180,8 @@ export function FeedCard({
 }) {
   const { settings } = useSettings();
   const { handleOf } = useHandles();
-  const now = useNow();
   const isPerp = card.kind === "perp";
+  const now = useNow(!isPerp && active);
   const paused = isPerp && (price?.isPaused ?? true);
   const live = price?.priceUsd ?? 0;
   const change24h = isPerp && card.open24hUsd ? (live - card.open24hUsd) / card.open24hUsd : null;

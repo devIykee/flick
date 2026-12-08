@@ -1,5 +1,4 @@
 import {
-  createReadOnlyPmAmmClient,
   DEFAULT_FLICK_PERPS_PROGRAM_ID,
   DEVNET_USDC_MINT,
   fetchPythPricesOnChain,
@@ -8,7 +7,6 @@ import {
   getMarketPda,
   getMarketRiskPda,
   getPoolPda,
-  PM_AMM_PROGRAM_ID,
 } from "@flick/sdk";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { PublicKey } from "@solana/web3.js";
@@ -23,6 +21,7 @@ import { DEFAULT_KEEPER_ADDRESS, keeperKeypair } from "@/lib/keeper";
 import { fetchTriggerOrders } from "@/lib/keeper-jobs";
 import { PERP_MARKETS } from "@/lib/markets";
 import { decodeInsuranceBalanceUsd, decodeMarket, decodePool, decodeRisk, fundingRatePerHour, oiCapBps } from "@/lib/perp-accounts";
+import { fetchFlickMarkets } from "@/lib/pm-markets";
 import { probYesFromReserves } from "@/lib/prediction-price";
 import { fetchResolverTerms, RESOLVER_PROGRAM } from "@/lib/resolver";
 import { getConnection } from "@/lib/solana";
@@ -54,7 +53,6 @@ export async function GET(req: Request): Promise<Response> {
   const now = Math.floor(Date.now() / 1000);
   const marketPdas = PERP_MARKETS.map(({ marketId }) => getMarketPda(marketId, PERPS)[0]);
 
-  const pm = await createReadOnlyPmAmmClient(connection, PM_AMM_PROGRAM_ID, DEVNET_USDC_MINT);
   const [prices, perpInfos, orders, terms, keeperSol, keeperUsdc, allPmMarkets, approvals, recentActivity] = await Promise.all([
     fetchPythPricesOnChain(connection),
     connection.getMultipleAccountsInfo([
@@ -72,7 +70,7 @@ export async function GET(req: Request): Promise<Response> {
           .then((b) => Number(b.value.amount) / 1e6)
           .catch(() => 0)
       : Promise.resolve(0),
-    pm.fetchAllMarkets().catch(() => []),
+    fetchFlickMarkets(true).catch(() => []),
     fetchMergedCommunityApprovals(connection, keeperPubkey, true).catch(() => new Map<string, boolean>()),
     dbFetchAdminActivity(40).catch(() => []),
   ]);

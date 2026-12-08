@@ -203,8 +203,17 @@ export function AdminPanel() {
   useEffect(() => {
     if (!secret) return;
     void load();
-    const t = setInterval(() => void load(), REFRESH_MS);
-    return () => clearInterval(t);
+    const t = setInterval(() => {
+      if (document.visibilityState === "visible") void load();
+    }, REFRESH_MS);
+    const onVis = () => {
+      if (document.visibilityState === "visible") void load();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, [secret, load]);
 
   const act = async (body: AdminAction, label: string): Promise<Record<string, unknown> | null> => {
