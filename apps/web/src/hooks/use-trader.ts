@@ -153,8 +153,11 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
       ...baseWallet,
       signAndSend: (tx: Transaction) =>
         enqueue(async () => {
-          if (!baseWallet.keypair) throw new Error("wallet not ready");
-          const sig = await sendAndConfirm(baseWallet.connection, withPriorityFee(tx, SPEEDS[speed]), baseWallet.keypair);
+          if (!baseWallet.publicKey) throw new Error("wallet not ready");
+          const sig = await sendAndConfirm(baseWallet.connection, withPriorityFee(tx, SPEEDS[speed]), {
+            publicKey: baseWallet.publicKey,
+            signMessage: baseWallet.signMessage,
+          });
           void balances.refresh();
           return sig;
         }),

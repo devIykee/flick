@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useBalances } from "@/components/balance-provider";
 import { useToast } from "@/components/toast";
 import { useFlickWallet } from "@/components/WalletProvider";
+import { clearVault, isVaultWritable } from "@/lib/key-vault";
 import {
   adoptImportedWallet,
   adoptWallet,
@@ -22,7 +23,7 @@ import { sweepWallet } from "@/lib/wallet-sweep";
 /**
  * Passkey sign-in & private-key recovery for the embedded wallet. Both flows bring the current
  * browser wallet's funds along (unless it has open positions, which cannot move), then switch the
- * app to the restored or newly created wallet.
+ * app to the restored or newly created wallet inside the non-extractable IndexedDB key vault.
  *
  * @param openPositions - Positions held by the current wallet; switching is refused while any are open.
  */
@@ -43,7 +44,7 @@ export function usePasskey(openPositions: number) {
 
   const linked = link !== null && wallet.publicKey?.toBase58() === link.address;
 
-  const ensureCanSwitch = useCallback((): boolean => {
+  const ensureCanSwitch = useCallback(async (): Promise<boolean> => {
     // Audit #9: open positions block the switch even with no free balance, or they would be
     // orphaned under a wallet this device no longer holds.
     if (!linked && openPositions > 0) {
@@ -52,13 +53,14 @@ export function usePasskey(openPositions: number) {
       toast.show({ tone: "short", text: msg, autoDismissMs: 4500 });
       return false;
     }
-    // Verify storage is writable before sweeping funds so private browsing can never orphan them.
+    // Verify IndexedDB vault + localStorage are writable before sweeping funds so private browsing can never orphan them.
     try {
       window.localStorage.setItem("__flick_probe__", "1");
       window.localStorage.removeItem("__flick_probe__");
+      if (!(await isVaultWritable())) throw new Error("vault blocked");
       return true;
     } catch {
-      const msg = "This browser blocks storage. Turn off private browsing to save a wallet.";
+      const msg = "This browser blocks secure key storage. Turn off private browsing to save a wallet.";
       setError(msg);
       toast.show({ tone: "short", text: msg, autoDismissMs: 4500 });
       return false;
@@ -67,7 +69,7 @@ export function usePasskey(openPositions: number) {
 
   const run = useCallback(
     async (mode: "create" | "sign-in", verifyCredId?: string) => {
-      if (!ensureCanSwitch()) return;
+      if (!(await ensureCanSwitch())) return;
       const hasFunds = balances.usdc > 0 || balances.sol > 0.001;
       setBusy(true);
       setError(null);
@@ -82,9 +84,9 @@ export function usePasskey(openPositions: number) {
           await sweepWallet(wallet, keypair.publicKey);
           toast.hide(pending);
         }
-        const ok = adoptWallet(keypair, credentialId, mode === "sign-in");
+        const ok = await adoptWallet(keypair, credentialId, mode === "sign-in");
         if (!ok) {
-          const msg = "This browser blocks storage. Turn off private browsing.";
+          const msg = "This browser blocks secure key storage. Turn off private browsing.";
           setError(msg);
           toast.show({ tone: "short", text: msg, autoDismissMs: 4500 });
         }
@@ -127,7 +129,7 @@ export function usePasskey(openPositions: number) {
 
   const importKey = useCallback(
     async (raw: string) => {
-      if (!ensureCanSwitch()) return;
+      if (!(await ensureCanSwitch())) return;
       setBusy(true);
       setError(null);
       try {
@@ -138,8 +140,8 @@ export function usePasskey(openPositions: number) {
           await sweepWallet(wallet, keypair.publicKey);
           toast.hide(pending);
         }
-        if (!adoptImportedWallet(keypair)) {
-          const msg = "This browser blocks storage. Turn off private browsing.";
+        if (!(await adoptImportedWallet(keypair))) {
+          const msg = "This browser blocks secure key storage. Turn off private browsing.";
           setError(msg);
           toast.show({ tone: "short", text: msg, autoDismissMs: 4500 });
         }
@@ -154,21 +156,23 @@ export function usePasskey(openPositions: number) {
     [ensureCanSwitch, linked, toast, wallet, balances.usdc, balances.sol]
   );
 
-  /** Forget this device's wallet; the passkey brings it back. */
+  /** Forget this device's wallet vault; the passkey brings it back. */
   const signOut = useCallback(() => {
-    try {
-      window.localStorage.removeItem("flick_devnet_wallet_v1");
-      window.localStorage.removeItem("flick_passkey_v1");
-      window.localStorage.removeItem("flick_onboarded_v1");
-    } catch {
-      // Nothing stored.
-    }
-    window.location.reload();
+    void clearVault().finally(() => {
+      try {
+        window.localStorage.removeItem("flick_passkey_v1");
+        window.localStorage.removeItem("flick_onboarded_v1");
+      } catch {
+        // Nothing stored.
+      }
+      window.location.reload();
+    });
   }, []);
 
   return {
     supported,
     linked,
+    link,
     busy,
     error,
     pendingCredentialId,

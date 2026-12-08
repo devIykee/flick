@@ -3,6 +3,8 @@
 import { Keypair } from "@solana/web3.js";
 import bs58 from "bs58";
 
+import { saveKeypairToVault } from "./key-vault";
+
 /**
  * Passkey-derived wallet (WebAuthn PRF extension, W3C WebAuthn Level 3 §10.1.4).
  *
@@ -11,14 +13,13 @@ import bs58 from "bs58";
  * other. We stretch them with HKDF-SHA-256 (RFC 5869) into an Ed25519 seed. Synced passkeys
  * (iCloud Keychain, Google Password Manager) therefore give the same wallet on every device, and
  * after clearing site data the wallet comes back with one Face ID / Touch ID prompt. Nothing is
- * stored on a server; the derived key never leaves the browser.
+ * stored on a server; the derived key is imported directly into a non-extractable WebCrypto
+ * Ed25519 CryptoKey in IndexedDB and the temporary seed is immediately zeroized.
  */
 
 /** PRF input. Fixed: changing it would derive different wallets. */
 const PRF_SALT = new TextEncoder().encode("flick devnet wallet v1");
 const HKDF_INFO = new TextEncoder().encode("flick/solana-ed25519-seed");
-/** Same key `components/WalletProvider.tsx` loads the embedded wallet from. */
-const WALLET_STORAGE_KEY = "flick_devnet_wallet_v1";
 /** Which passkey (if any) the stored wallet came from. */
 const PASSKEY_STORAGE_KEY = "flick_passkey_v1";
 const ONBOARDED_STORAGE_KEY = "flick_onboarded_v1";
@@ -185,30 +186,37 @@ export function currentPasskeyLink(): PasskeyLink | null {
 }
 
 /**
- * Makes `keypair` the app's wallet and reloads, so the wallet provider starts from it. Returns
- * false when storage is blocked (private browsing): the wallet cannot be switched then.
+ * Saves `keypair` into the non-extractable IndexedDB key vault (never plaintext `localStorage`),
+ * records the passkey metadata, zeroizes the temporary secret bytes, and reloads.
  */
-export function adoptWallet(keypair: Keypair, credentialId: string, markOnboarded = false): boolean {
+export async function adoptWallet(keypair: Keypair, credentialId: string, markOnboarded = false): Promise<boolean> {
+  const address = keypair.publicKey.toBase58();
   try {
-    window.localStorage.setItem(WALLET_STORAGE_KEY, JSON.stringify(Array.from(keypair.secretKey)));
-    const link: PasskeyLink = { credentialId, address: keypair.publicKey.toBase58() };
+    const saved = await saveKeypairToVault(keypair, { passkeyLinked: true });
+    if (!saved) return false;
+    const link: PasskeyLink = { credentialId, address };
     window.localStorage.setItem(PASSKEY_STORAGE_KEY, JSON.stringify(link));
     if (markOnboarded) window.localStorage.setItem(ONBOARDED_STORAGE_KEY, "1");
   } catch {
     return false;
+  } finally {
+    keypair.secretKey.fill(0);
   }
   window.location.reload();
   return true;
 }
 
-/** Restores a previous account from an exported private key and reloads directly into the app. */
-export function adoptImportedWallet(keypair: Keypair): boolean {
+/** Restores a previous account into the non-extractable IndexedDB vault and reloads into the app. */
+export async function adoptImportedWallet(keypair: Keypair): Promise<boolean> {
   try {
-    window.localStorage.setItem(WALLET_STORAGE_KEY, JSON.stringify(Array.from(keypair.secretKey)));
+    const saved = await saveKeypairToVault(keypair, { passkeyLinked: false });
+    if (!saved) return false;
     window.localStorage.removeItem(PASSKEY_STORAGE_KEY);
     window.localStorage.setItem(ONBOARDED_STORAGE_KEY, "1");
   } catch {
     return false;
+  } finally {
+    keypair.secretKey.fill(0);
   }
   window.location.reload();
   return true;

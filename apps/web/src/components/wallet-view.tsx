@@ -3,15 +3,16 @@
 import { computeUnrealizedPnl1e6, USDC_PRECISION, type PythPriceSnapshot } from "@flick/sdk";
 import { Transaction } from "@solana/web3.js";
 import bs58 from "bs58";
-import { AtSign, Copy, Droplet, ExternalLink, Fingerprint, KeyRound, RefreshCw } from "lucide-react";
+import { AtSign, Copy, Droplet, ExternalLink, Fingerprint, KeyRound, RefreshCw, ShieldCheck } from "lucide-react";
 import { useState } from "react";
-import nacl from "tweetnacl";
 
 import { useActivity } from "@/hooks/use-activity";
 import { usePasskey } from "@/hooks/use-passkey";
 import type { FeedCard, MarketSymbol } from "@/lib/feed-types";
 import { devnetExplorerTxUrl } from "@/lib/flick";
 import { buildSetHandleIx, formatHandleSignMessage, HANDLE_MAX_LEN, normalizeHandle } from "@/lib/handles";
+import type { SecurityMode } from "@/lib/key-vault";
+import { walletFromPasskey } from "@/lib/passkey";
 import { isLostPosition, type PositionItem } from "@/lib/prediction-positions";
 import { ago, usd } from "@/lib/trade-details";
 
@@ -25,6 +26,13 @@ import { useFlickWallet } from "./WalletProvider";
 const to1e6 = (v: number) => BigInt(Math.round(v * USDC_PRECISION));
 const explorerAddress = (a: string) => `https://explorer.solana.com/address/${a}?cluster=devnet`;
 const MIN_SOL_FOR_HANDLE = 0.001;
+
+const SECURITY_LABEL: Record<SecurityMode, string> = {
+  "hardware-passkey": "Non-extractable · Passkey",
+  "webcrypto-vault": "Non-extractable · WebCrypto",
+  "encrypted-vault": "AES-256-GCM Vault",
+  memory: "Session Memory Only",
+};
 
 /** What open positions are worth now: perp collateral plus live PnL, predictions at their side's price. */
 export function positionsValueUsd(
@@ -78,6 +86,7 @@ export function WalletView({
   const activePositionsCount = positions.filter((p) => !isLostPosition(p)).length;
   const passkey = usePasskey(activePositionsCount);
   const [revealKey, setRevealKey] = useState(false);
+  const [exportingKey, setExportingKey] = useState(false);
   const [importDraft, setImportDraft] = useState("");
   const [showAll, setShowAll] = useState(false);
   const [editingHandle, setEditingHandle] = useState(false);
@@ -98,6 +107,24 @@ export function WalletView({
       toast.show({ tone: "neutral", text: `${what} copied`, autoDismissMs: 2000 });
     } catch {
       toast.show({ tone: "short", text: "couldn't copy", autoDismissMs: 2000 });
+    }
+  };
+
+  const handleExportKey = async () => {
+    if (exportingKey) return;
+    setExportingKey(true);
+    try {
+      const secret = await wallet.exportSecretKeyBase58(
+        passkey.linked && passkey.link
+          ? async () => (await walletFromPasskey(passkey.link!.credentialId)).keypair
+          : undefined
+      );
+      await copy(secret, "private key");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not export private key.";
+      toast.show({ tone: "short", text: msg, autoDismissMs: 3500 });
+    } finally {
+      setExportingKey(false);
     }
   };
 
@@ -126,42 +153,40 @@ export function WalletView({
     const pending = toast.show({ tone: "neutral", text: `saving @${nextHandle}`, spinner: true });
 
     try {
-      // Fast path: wallet-signed Ed25519 claim persisted atomically in Neon Postgres (strict UNIQUE, instant, zero SOL).
-      if (wallet.keypair) {
-        const ts = Math.floor(Date.now() / 1000);
-        const msg = formatHandleSignMessage(nextHandle, ts);
-        const sig = bs58.encode(nacl.sign.detached(new TextEncoder().encode(msg), wallet.keypair.secretKey));
-        const res = await fetch("/api/handles", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ wallet: address, handle: nextHandle, ts, signature: sig }),
-        });
-        const data = (await res.json().catch(() => ({}))) as {
-          ok?: boolean;
-          taken?: boolean;
-          fallback?: string;
-          error?: string;
-        };
+      // Fast path: non-extractable Ed25519 signature persisted atomically in Neon Postgres (strict UNIQUE, instant, zero SOL).
+      const ts = Math.floor(Date.now() / 1000);
+      const msg = formatHandleSignMessage(nextHandle, ts);
+      const claimSig = bs58.encode(await wallet.signMessage(new TextEncoder().encode(msg)));
+      const res = await fetch("/api/handles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ wallet: address, handle: nextHandle, ts, signature: claimSig }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        taken?: boolean;
+        fallback?: string;
+        error?: string;
+      };
 
-        if (res.ok && data.ok) {
-          handles.setOptimistic(address, nextHandle);
-          void handles.refresh(true);
-          setEditingHandle(false);
-          toast.hide(pending);
-          toast.show({ tone: "long", text: `claimed @${nextHandle}`, autoDismissMs: 2800 });
-          return;
-        }
-        if (res.status === 409 || data.taken) {
-          void handles.refresh(true);
-          toast.hide(pending);
-          toast.show({ tone: "short", text: data.error ?? `@${nextHandle} is already taken`, autoDismissMs: 3000 });
-          return;
-        }
-        if (data.fallback !== "onchain") {
-          toast.hide(pending);
-          toast.show({ tone: "short", text: data.error ?? "couldn't save username", autoDismissMs: 3000 });
-          return;
-        }
+      if (res.ok && data.ok) {
+        handles.setOptimistic(address, nextHandle);
+        void handles.refresh(true);
+        setEditingHandle(false);
+        toast.hide(pending);
+        toast.show({ tone: "long", text: `claimed @${nextHandle}`, autoDismissMs: 2800 });
+        return;
+      }
+      if (res.status === 409 || data.taken) {
+        void handles.refresh(true);
+        toast.hide(pending);
+        toast.show({ tone: "short", text: data.error ?? `@${nextHandle} is already taken`, autoDismissMs: 3000 });
+        return;
+      }
+      if (data.fallback !== "onchain") {
+        toast.hide(pending);
+        toast.show({ tone: "short", text: data.error ?? "couldn't save username", autoDismissMs: 3000 });
+        return;
       }
 
       // Fallback when Neon DATABASE_URL is not configured yet: sign on-chain SPL Memo v1.
@@ -221,10 +246,16 @@ export function WalletView({
         <p className="mt-1 text-[34px] leading-[38px] font-bold tracking-[-0.03em] tabular-nums">
           {balances.loaded ? usd(balances.usdc) : "—"}
         </p>
-        <div className="mt-1.5 flex items-center gap-2 border-t border-white/10 pt-1.25 text-[12px] font-medium text-white/70 tabular-nums">
-          <span>{`In positions ${balances.loaded ? usd(inPositions) : "—"}`}</span>
-          <span className="text-white/30">·</span>
-          <span>{`Total ${balances.loaded ? usd(balances.usdc + inPositions) : "—"}`}</span>
+        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 border-t border-white/10 pt-1.25 text-[12px] font-medium text-white/70 tabular-nums">
+          <div className="flex items-center gap-1.5">
+            <span>{`In positions ${balances.loaded ? usd(inPositions) : "—"}`}</span>
+            <span className="text-white/30">·</span>
+            <span>{`Total ${balances.loaded ? usd(balances.usdc + inPositions) : "—"}`}</span>
+          </div>
+          <span className="inline-flex items-center gap-[4px] text-[11px] font-medium text-white/65">
+            <ShieldCheck size={12} strokeWidth={2} className="text-[#4ade80]" />
+            <span>{SECURITY_LABEL[wallet.securityMode]}</span>
+          </span>
         </div>
       </div>
 
@@ -317,16 +348,21 @@ export function WalletView({
       </div>
 
       {/* Minimal 4-Action Editorial Strip */}
-      {revealKey && wallet.keypair ? (
+      {revealKey && wallet.publicKey ? (
         <div className="rounded-[16px] border border-short/35 p-2">
           <p className="text-[14px] font-semibold text-short">Anyone with this key controls the wallet.</p>
-          <p className="mt-0.5 text-[13px] text-muted">For Solflare: copy it, then Add Wallet → Import Private Key (Devnet).</p>
+          <p className="mt-0.5 text-[13px] text-muted">
+            {passkey.linked
+              ? "Your signing key is non-extractable on this device — exporting requires Face ID / Touch ID verification."
+              : "Stored in IndexedDB (never localStorage). Copy to import into Solflare (Devnet)."}
+          </p>
           <div className="mt-1.5 flex gap-1">
             <Pressable
-              className="h-[38px] flex-1 rounded-full bg-text text-[13px] font-semibold text-bg"
-              onClick={() => wallet.keypair && void copy(bs58.encode(wallet.keypair.secretKey), "private key")}
+              className="h-[38px] flex-1 rounded-full bg-text text-[13px] font-semibold text-bg disabled:opacity-50"
+              disabled={exportingKey}
+              onClick={() => void handleExportKey()}
             >
-              Copy Private Key
+              {exportingKey ? "Verifying…" : passkey.linked ? "Verify & Copy Key" : "Copy Private Key"}
             </Pressable>
             <Pressable className="h-[38px] flex-1 rounded-full border border-border text-[13px] font-medium text-muted" onClick={() => setRevealKey(false)}>
               Done

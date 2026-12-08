@@ -21,25 +21,35 @@ import {
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { DEVNET_USDC_MINT, USDC_PRECISION } from "@flick/sdk";
 
+import { loadOrCreateVaultSigner, type SecurityMode, type VaultSigner } from "@/lib/key-vault";
 import { sendAndConfirm } from "@/lib/send-tx";
 
 const DEFAULT_DEVNET_RPC = "https://api.devnet.solana.com";
-const STORAGE_KEY = "flick_devnet_wallet_v1";
 
-/** Context value for Flick's zero-friction auto-generated embedded devnet wallet. */
+/**
+ * Context value for Flick's embedded devnet wallet backed by a non-extractable WebCrypto Ed25519
+ * `CryptoKey` stored in IndexedDB (`lib/key-vault.ts`). Raw secret key bytes are never exposed
+ * on React context or stored in `localStorage`.
+ */
 export interface FlickWalletContextValue {
   connection: Connection;
-  /** Auto-generated Ed25519 keypair persisted in localStorage (devnet demo only). */
-  keypair: Keypair | null;
   publicKey: PublicKey | null;
+  securityMode: SecurityMode;
   solBalance: number;
   usdcBalance: number;
   /** False until the first successful balance read, so a zero is never mistaken for "unfunded". */
   balancesLoaded: boolean;
   isFunding: boolean;
   ready: boolean;
-  /** Signs and confirms a Solana devnet transaction silently with zero popups. */
+  /** Signs and confirms a Solana devnet transaction silently with zero popups (allowlist-guarded). */
   signAndSend: (tx: Transaction) => Promise<string>;
+  /** Signs raw message bytes using the non-extractable vault key (e.g. `@username` claim). */
+  signMessage: (message: Uint8Array) => Promise<Uint8Array>;
+  /**
+   * Exports the base58 64-byte secret key only on explicit user action. For passkey-linked
+   * wallets, `reauthPasskey` re-derives the key behind a fresh biometric prompt.
+   */
+  exportSecretKeyBase58: (reauthPasskey?: () => Promise<Keypair>) => Promise<string>;
   /** Requests devnet SOL (gas) + mock USDC from `/api/faucet` and refreshes balances. */
   fundWallet: () => Promise<void>;
   /** Refreshes on-chain SOL and mock USDC balances; resolves false if the read failed. */
@@ -48,36 +58,16 @@ export interface FlickWalletContextValue {
 
 const FlickWalletContext = createContext<FlickWalletContextValue | null>(null);
 
-function loadOrCreateKeypair(): Keypair {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const bytes = Uint8Array.from(JSON.parse(raw) as number[]);
-      if (bytes.length === 64) {
-        return Keypair.fromSecretKey(bytes);
-      }
-    }
-  } catch {
-    // Corrupted or blocked storage — generate fresh ephemeral keypair.
-  }
-  const fresh = Keypair.generate();
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(fresh.secretKey)));
-  } catch {
-    // Safari Private Browsing / iframe fallback: keep keypair in memory for this session.
-  }
-  return fresh;
-}
-
 /**
- * Automatically generates and persists an embedded Solana devnet wallet per browser
- * so users swipe immediately with zero wallet extensions or approval popups.
+ * Loads or generates an embedded Solana devnet wallet inside the browser's non-extractable
+ * WebCrypto + IndexedDB key vault so users swipe immediately with zero popups and zero plaintext
+ * keys in `localStorage`.
  */
 export function WalletProvider({ children }: { children: React.ReactNode }) {
   const endpoint = process.env.NEXT_PUBLIC_SOLANA_RPC_URL || DEFAULT_DEVNET_RPC;
   const connection = useMemo(() => new Connection(endpoint, "confirmed"), [endpoint]);
 
-  const [keypair, setKeypair] = useState<Keypair | null>(null);
+  const [signer, setSigner] = useState<VaultSigner | null>(null);
   const [solBalance, setSolBalance] = useState(0);
   const [usdcBalance, setUsdcBalance] = useState(0);
   const [balancesLoaded, setBalancesLoaded] = useState(false);
@@ -85,12 +75,12 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
 
   const refreshBalances = useCallback(async (): Promise<boolean> => {
-    if (!keypair) return false;
+    if (!signer) return false;
     try {
-      const lamports = await connection.getBalance(keypair.publicKey);
+      const lamports = await connection.getBalance(signer.publicKey);
       setSolBalance(lamports / LAMPORTS_PER_SOL);
 
-      const ata = getAssociatedTokenAddressSync(DEVNET_USDC_MINT, keypair.publicKey);
+      const ata = getAssociatedTokenAddressSync(DEVNET_USDC_MINT, signer.publicKey);
       const tokenAcc = await connection.getTokenAccountBalance(ata).catch(() => null);
       setUsdcBalance(
         tokenAcc ? Number(tokenAcc.value.amount) / USDC_PRECISION : 0
@@ -101,16 +91,16 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       // Non-fatal RPC read error.
       return false;
     }
-  }, [connection, keypair]);
+  }, [connection, signer]);
 
   const fundWallet = useCallback(async () => {
-    if (!keypair || isFunding) return;
+    if (!signer || isFunding) return;
     setIsFunding(true);
     try {
       const res = await fetch("/api/faucet", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ wallet: keypair.publicKey.toBase58() }),
+        body: JSON.stringify({ wallet: signer.publicKey.toBase58() }),
       });
       if (!res.ok) {
         const err = (await res.json().catch(() => ({}))) as { error?: string };
@@ -120,17 +110,23 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setIsFunding(false);
     }
-  }, [keypair, isFunding, refreshBalances]);
+  }, [signer, isFunding, refreshBalances]);
 
   useEffect(() => {
-    const kp = loadOrCreateKeypair();
-    setKeypair(kp);
-    setReady(true);
+    let cancelled = false;
+    void loadOrCreateVaultSigner().then((vaultSigner) => {
+      if (cancelled) return;
+      setSigner(vaultSigner);
+      setReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Onboarding waits on the first read, so keep retrying until one succeeds.
   useEffect(() => {
-    if (!keypair) return;
+    if (!signer) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const attempt = async (delayMs: number) => {
@@ -142,13 +138,13 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [keypair, refreshBalances]);
+  }, [signer, refreshBalances]);
 
   const txQueueRef = useMemo(() => ({ tail: Promise.resolve() }), []);
 
   const signAndSend = useCallback(
     async (tx: Transaction): Promise<string> => {
-      if (!keypair) throw new Error("wallet not ready");
+      if (!signer) throw new Error("wallet not ready");
       let resolveSig!: (sig: string) => void;
       let rejectSig!: (err: unknown) => void;
       const resultPromise = new Promise<string>((res, rej) => {
@@ -158,7 +154,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
 
       txQueueRef.tail = txQueueRef.tail.then(async () => {
         try {
-          const sig = await sendAndConfirm(connection, tx, keypair);
+          const sig = await sendAndConfirm(connection, tx, signer);
           void refreshBalances();
           resolveSig(sig);
         } catch (err) {
@@ -168,24 +164,55 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
 
       return resultPromise;
     },
-    [connection, keypair, refreshBalances, txQueueRef]
+    [connection, signer, refreshBalances, txQueueRef]
+  );
+
+  const signMessage = useCallback(
+    async (message: Uint8Array): Promise<Uint8Array> => {
+      if (!signer) throw new Error("wallet not ready");
+      return signer.signMessage(message);
+    },
+    [signer]
+  );
+
+  const exportSecretKeyBase58 = useCallback(
+    async (reauthPasskey?: () => Promise<Keypair>): Promise<string> => {
+      if (!signer) throw new Error("wallet not ready");
+      return signer.exportSecretKeyBase58(reauthPasskey);
+    },
+    [signer]
   );
 
   const value = useMemo<FlickWalletContextValue>(
     () => ({
       connection,
-      keypair,
-      publicKey: keypair?.publicKey ?? null,
+      publicKey: signer?.publicKey ?? null,
+      securityMode: signer?.securityMode ?? "webcrypto-vault",
       solBalance,
       usdcBalance,
       balancesLoaded,
       isFunding,
       ready,
       signAndSend,
+      signMessage,
+      exportSecretKeyBase58,
       fundWallet,
       refreshBalances,
     }),
-    [connection, keypair, solBalance, usdcBalance, balancesLoaded, isFunding, ready, signAndSend, fundWallet, refreshBalances]
+    [
+      connection,
+      signer,
+      solBalance,
+      usdcBalance,
+      balancesLoaded,
+      isFunding,
+      ready,
+      signAndSend,
+      signMessage,
+      exportSecretKeyBase58,
+      fundWallet,
+      refreshBalances,
+    ]
   );
 
   return (
@@ -195,7 +222,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Hook returning the auto-generated embedded devnet wallet and silent signer. */
+/** Hook returning the non-extractable embedded devnet wallet and silent signer. */
 export function useFlickWallet(): FlickWalletContextValue {
   const ctx = useContext(FlickWalletContext);
   if (!ctx) throw new Error("useFlickWallet must be used inside WalletProvider");

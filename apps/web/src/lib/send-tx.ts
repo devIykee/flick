@@ -1,4 +1,19 @@
-import type { Connection, Keypair, Transaction } from "@solana/web3.js";
+import type { Connection, Keypair, PublicKey, Transaction } from "@solana/web3.js";
+
+import { assertAllowedTransaction } from "./key-vault";
+
+/** Non-extractable browser VaultSigner interface. */
+export interface AsyncTxSigner {
+  readonly publicKey: PublicKey;
+  signMessage: (message: Uint8Array) => Promise<Uint8Array>;
+}
+
+/** Either a raw Keypair (server/scripts) or a non-extractable browser VaultSigner. */
+export type TxSigner = Keypair | AsyncTxSigner;
+
+function isAsyncSigner(signer: TxSigner): signer is AsyncTxSigner {
+  return "signMessage" in signer && typeof signer.signMessage === "function";
+}
 
 /**
  * Signs, sends and confirms over HTTP, tolerant of public-RPC rate limits (HTTP 429).
@@ -8,11 +23,19 @@ import type { Connection, Keypair, Transaction } from "@solana/web3.js";
  * polling down; the result is a failure only when the chain says so, the blockhash expires, or
  * nothing is known after 45 s (reported as "not confirmed yet", with the signature).
  */
-export async function sendAndConfirm(connection: Connection, tx: Transaction, signer: Keypair): Promise<string> {
+export async function sendAndConfirm(connection: Connection, tx: Transaction, signer: TxSigner): Promise<string> {
+  if (isAsyncSigner(signer)) {
+    assertAllowedTransaction(tx);
+  }
   const { blockhash, lastValidBlockHeight } = await retry(() => connection.getLatestBlockhash("confirmed"));
   tx.recentBlockhash = blockhash;
   tx.feePayer = signer.publicKey;
-  tx.sign(signer);
+  if (isAsyncSigner(signer)) {
+    const sigBytes = await signer.signMessage(tx.serializeMessage());
+    tx.addSignature(signer.publicKey, Buffer.from(sigBytes));
+  } else {
+    tx.sign(signer);
+  }
   const raw = tx.serialize();
   // Preflight stays on: a program error (stale price, unhealthy position) fails fast with its logs.
   const sig = await retry(() =>
