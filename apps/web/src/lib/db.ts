@@ -158,9 +158,24 @@ export async function dbFetchCommunityApprovals(): Promise<Map<string, boolean>>
   return map;
 }
 
+/** Safely imports discovered on-chain approvals into Neon without overwriting newer DB rows. */
+async function dbBackfillCommunityApprovals(entries: [string, boolean][]): Promise<void> {
+  if (entries.length === 0) return;
+  await ensureSchema();
+  const sql = getSql();
+  for (const [marketPda, approved] of entries) {
+    await sql`
+      INSERT INTO community_approvals (market_pda, approved)
+      VALUES (${marketPda}, ${approved})
+      ON CONFLICT DO NOTHING
+    `.catch(() => undefined);
+  }
+}
+
 /**
- * Server-only helper that merges on-chain SPL Memo v2 approvals with Neon Postgres
- * `community_approvals` (Neon overrides when connected so approvals reflect instantaneously).
+ * Server-only helper that merges on-chain SPL Memo approvals with Neon Postgres
+ * `community_approvals` (Neon overrides when connected so approvals reflect instantaneously,
+ * and on-chain approvals not yet in Neon are auto-backfilled once discovered).
  */
 export async function fetchMergedCommunityApprovals(
   connection: import("@solana/web3.js").Connection,
@@ -168,13 +183,25 @@ export async function fetchMergedCommunityApprovals(
   force = false
 ): Promise<Map<string, boolean>> {
   const { fetchCommunityApprovals } = await import("./community-markets");
+  const dbEnabled = isDbConfigured();
   const [onChain, dbMap] = await Promise.all([
     fetchCommunityApprovals(connection, keeperPubkey, force).catch(() => new Map<string, boolean>()),
-    isDbConfigured() ? dbFetchCommunityApprovals().catch(() => new Map<string, boolean>()) : Promise.resolve(new Map<string, boolean>()),
+    dbEnabled ? dbFetchCommunityApprovals().catch(() => null) : Promise.resolve(null),
   ]);
+  if (dbEnabled && dbMap) {
+    const missing: [string, boolean][] = [];
+    for (const [pda, approved] of onChain) {
+      if (!dbMap.has(pda)) missing.push([pda, approved]);
+    }
+    if (missing.length > 0) {
+      void dbBackfillCommunityApprovals(missing).catch(() => undefined);
+    }
+  }
   const merged = new Map<string, boolean>(onChain);
-  for (const [pda, approved] of dbMap) {
-    merged.set(pda, approved);
+  if (dbMap) {
+    for (const [pda, approved] of dbMap) {
+      merged.set(pda, approved);
+    }
   }
   return merged;
 }

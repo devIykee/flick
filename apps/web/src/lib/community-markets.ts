@@ -1,6 +1,7 @@
+import { DEFAULT_FLICK_PERPS_PROGRAM_ID } from "@flick/sdk";
 import { Connection, PublicKey, TransactionInstruction } from "@solana/web3.js";
 
-import { MEMO_PROGRAM_ID } from "./social";
+import { MEMO_V1_PROGRAM_ID } from "./social";
 
 /**
  * Dedicated `$PREDICT` pm-AMM market ID namespace for user-created custom question markets:
@@ -11,8 +12,18 @@ import { MEMO_PROGRAM_ID } from "./social";
 export const COMMUNITY_MARKET_ID_BASE = 5_000_000_000n;
 export const COMMUNITY_MARKET_ID_SPAN = 1_000_000_000n;
 
-/** SPL Memo v2 payload prefix for keeper-signed community market moderation decisions. */
+/** SPL Memo payload prefix for keeper-signed community market moderation decisions. */
 export const APPROVE_MEMO_PREFIX = "flick:approve:v1:";
+
+/**
+ * Deterministic, keyless PDA used solely as a read-only index account in SPL Memo v1 approval
+ * transactions so `getSignaturesForAddress(APPROVALS_INDEX_KEY)` finds every moderation decision
+ * cleanly without ever scrolling off behind high-frequency keeper Pyth/market transactions.
+ */
+export const APPROVALS_INDEX_KEY: PublicKey = PublicKey.findProgramAddressSync(
+  [new TextEncoder().encode("approvals_v1")],
+  DEFAULT_FLICK_PERPS_PROGRAM_ID
+)[0];
 
 /** Returns true when a pm-AMM `marketId` belongs to the user-created custom question namespace. */
 export function isCommunityMarketId(marketId: bigint): boolean {
@@ -54,9 +65,10 @@ export function parseApproveMemo(raw: string): { marketPda: string; approved: bo
 }
 
 /**
- * Builds an SPL Memo v2 instruction signed by `keeper` recording whether `marketPda` is eligible
- * to appear on the public Flick feed. SPL Memo v2 requires every passed account to be a signer,
- * so only `keeper` is passed (and `marketPda` lives inside the UTF-8 payload).
+ * Builds an SPL Memo v1 instruction signed by `keeper` and tagged with the read-only
+ * `APPROVALS_INDEX_KEY` PDA, recording whether `marketPda` is eligible for the public Flick feed.
+ * Using SPL Memo v1 allows tagging `APPROVALS_INDEX_KEY` as a non-signer index account so approval
+ * history never scrolls off behind frequent keeper Pyth/market transactions.
  */
 export function buildApproveMarketIx(
   keeper: PublicKey,
@@ -65,14 +77,28 @@ export function buildApproveMarketIx(
 ): TransactionInstruction {
   const payload = formatApproveMemo(marketPda.toBase58(), approved);
   return new TransactionInstruction({
-    programId: MEMO_PROGRAM_ID,
-    keys: [{ pubkey: keeper, isSigner: true, isWritable: false }],
+    programId: MEMO_V1_PROGRAM_ID,
+    keys: [
+      { pubkey: keeper, isSigner: true, isWritable: false },
+      { pubkey: APPROVALS_INDEX_KEY, isSigner: false, isWritable: false },
+    ],
     data: Buffer.from(payload, "utf8"),
   });
 }
 
 const APPROVALS_TTL_MS = 30_000;
+const MAX_VERIFIED_CACHE = 2_000;
 let approvalsCache: { keeper: string; at: number; map: Map<string, boolean> } | null = null;
+/** Bounded cache of `keeper:signature -> isValidKeeperSignedApproval` so verified txs are never re-fetched. */
+const verifiedSigCache = new Map<string, boolean>();
+
+function rememberVerified(key: string, valid: boolean): void {
+  if (verifiedSigCache.size >= MAX_VERIFIED_CACHE) {
+    const oldest = verifiedSigCache.keys().next().value;
+    if (oldest !== undefined) verifiedSigCache.delete(oldest);
+  }
+  verifiedSigCache.set(key, valid);
+}
 
 /** Clears the in-memory approvals cache (called right after `/api/admin/action` posts a decision). */
 export function invalidateApprovalsCache(): void {
@@ -80,9 +106,11 @@ export function invalidateApprovalsCache(): void {
 }
 
 /**
- * Reads all keeper-signed community market approval decisions from chain via SPL Memo v2.
- * Cryptographically verifies that `keeperPubkey` actually signed each matching transaction so
- * third parties cannot spoof approvals by merely referencing the keeper address.
+ * Reads all keeper-signed community market approval decisions from chain via SPL Memo.
+ * Queries both the dedicated `APPROVALS_INDEX_KEY` (permanent, zero noise) and the keeper's
+ * recent history (limit 1,000, retroactive recovery for legacy v2 memos), then cryptographically
+ * verifies that `keeperPubkey` actually signed each matching transaction so third parties cannot
+ * spoof approvals by merely referencing the index or keeper address.
  *
  * Returns a Map of `marketPda -> true (approved) | false (rejected/hidden)`.
  * Markets absent from the map are `pending` admin review.
@@ -97,26 +125,50 @@ export async function fetchCommunityApprovals(
     return approvalsCache.map;
   }
 
-  const sigs = await connection.getSignaturesForAddress(keeperPubkey, { limit: 150 }).catch(() => null);
-  if (!sigs) {
+  const [indexSigs, legacyKeeperSigs] = await Promise.all([
+    connection.getSignaturesForAddress(APPROVALS_INDEX_KEY, { limit: 1000 }, "confirmed").catch(() => null),
+    connection.getSignaturesForAddress(keeperPubkey, { limit: 1000 }, "confirmed").catch(() => null),
+  ]);
+
+  if (!indexSigs && !legacyKeeperSigs) {
     if (approvalsCache && approvalsCache.keeper === keeperStr) return approvalsCache.map;
     return new Map<string, boolean>();
   }
-  const map = new Map<string, boolean>();
-  const candidates: { signature: string; parsed: { marketPda: string; approved: boolean } }[] = [];
 
-  for (const s of sigs) {
-    if (s.err !== null || !s.memo) continue;
-    const parsed = parseApproveMemo(s.memo);
-    if (!parsed) continue;
-    candidates.push({ signature: s.signature, parsed });
+  const seenSigs = new Set<string>();
+  const candidates: {
+    signature: string;
+    slot: number;
+    blockTime: number;
+    parsed: { marketPda: string; approved: boolean };
+  }[] = [];
+
+  for (const list of [indexSigs, legacyKeeperSigs]) {
+    if (!list) continue;
+    for (const s of list) {
+      if (s.err !== null || !s.memo || seenSigs.has(s.signature)) continue;
+      seenSigs.add(s.signature);
+      const parsed = parseApproveMemo(s.memo);
+      if (!parsed) continue;
+      candidates.push({
+        signature: s.signature,
+        slot: s.slot,
+        blockTime: s.blockTime ?? 0,
+        parsed,
+      });
+    }
   }
 
-  if (candidates.length > 0) {
+  // Sort newest-first across both streams so the latest keeper decision always wins.
+  candidates.sort((a, b) => b.slot - a.slot || b.blockTime - a.blockTime);
+
+  const map = new Map<string, boolean>();
+  const unverified = candidates.filter((c) => !verifiedSigCache.has(`${keeperStr}:${c.signature}`));
+
+  if (unverified.length > 0) {
     // Use individual getParsedTransaction calls (free-tier RPCs reject or return nulls on JSON-RPC batch arrays).
-    const txs: (Awaited<ReturnType<Connection["getParsedTransaction"]>> | null)[] = [];
-    for (let i = 0; i < candidates.length; i += 5) {
-      const sub = candidates.slice(i, i + 5);
+    for (let i = 0; i < unverified.length; i += 5) {
+      const sub = unverified.slice(i, i + 5);
       const res = await Promise.all(
         sub.map((c) =>
           connection
@@ -124,22 +176,30 @@ export async function fetchCommunityApprovals(
             .catch(() => null)
         )
       );
-      txs.push(...res);
-    }
-
-    for (let i = 0; i < candidates.length; i++) {
-      const c = candidates[i]!;
-      const tx = txs[i];
-      if (!tx || tx.meta?.err) continue;
-      const signedByKeeper = tx.transaction.message.accountKeys.some(
-        (k) => k.signer && k.pubkey.equals(keeperPubkey)
-      );
-      if (!signedByKeeper) continue;
-      // Signatures arrive newest-first, so the first valid entry per market is its latest status.
-      if (!map.has(c.parsed.marketPda)) {
-        map.set(c.parsed.marketPda, c.parsed.approved);
+      for (let j = 0; j < sub.length; j++) {
+        const c = sub[j]!;
+        const tx = res[j];
+        // Don't cache transient RPC nulls so the next refresh can verify them.
+        if (!tx) continue;
+        const signedByKeeper =
+          !tx.meta?.err &&
+          tx.transaction.message.accountKeys.some((k) => k.signer && k.pubkey.equals(keeperPubkey));
+        rememberVerified(`${keeperStr}:${c.signature}`, signedByKeeper);
       }
     }
+  }
+
+  for (const c of candidates) {
+    if (verifiedSigCache.get(`${keeperStr}:${c.signature}`) !== true) continue;
+    // Candidates are sorted newest-first, so the first valid entry per market is its latest status.
+    if (!map.has(c.parsed.marketPda)) {
+      map.set(c.parsed.marketPda, c.parsed.approved);
+    }
+  }
+
+  const partialFailure = !indexSigs || !legacyKeeperSigs;
+  if (partialFailure && map.size === 0 && approvalsCache && approvalsCache.keeper === keeperStr && approvalsCache.map.size > 0) {
+    return approvalsCache.map;
   }
 
   approvalsCache = { keeper: keeperStr, at: Date.now(), map };

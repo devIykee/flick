@@ -235,6 +235,22 @@ export function AdminPanel() {
       const ok = res.ok;
       const summary = ok ? JSON.stringify(parsed) : String(parsed.error ?? text);
       setLog((l) => [{ at: Date.now(), action: label, ok, text: summary }, ...l].slice(0, 60));
+      if (ok && body.action === "approve-market") {
+        const nextMod = body.approved ? "approved" : "hidden";
+        setStatus((prev) =>
+          prev
+            ? {
+                ...prev,
+                communityMarkets: prev.communityMarkets.map((m) =>
+                  m.market === body.market ? { ...m, moderation: nextMod } : m
+                ),
+                allMarkets: prev.allMarkets.map((m) =>
+                  m.market === body.market ? { ...m, moderation: nextMod } : m
+                ),
+              }
+            : prev
+        );
+      }
       if (ok && body.action !== "propose-market") void load();
       return ok ? parsed : null;
     } catch (e) {
