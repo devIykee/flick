@@ -8,6 +8,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   ExternalLink,
   Inbox,
   Layers,
@@ -119,6 +120,17 @@ export function AdminPanel() {
   const [sendRecipient, setSendRecipient] = useState("");
   const [sendAmount, setSendAmount] = useState("500");
   const [sendSource, setSendSource] = useState<"keeper" | "mint">("keeper");
+  const [copiedKeeper, setCopiedKeeper] = useState(false);
+
+  const copyKeeperAddress = (addr: string) => {
+    void navigator.clipboard
+      .writeText(addr)
+      .then(() => {
+        setCopiedKeeper(true);
+        setTimeout(() => setCopiedKeeper(false), 1800);
+      })
+      .catch(() => undefined);
+  };
 
   // Filters
   const [reviewFilter, setReviewFilter] = useState<ReviewFilter>("pending");
@@ -533,6 +545,18 @@ export function AdminPanel() {
                 <p className={`mt-[3px] text-[12px] tabular-nums ${c.muted}`}>
                   {`${s.keeper.sol.toFixed(3)} SOL · ${usd(s.keeper.usdc)}`}
                 </p>
+                <button
+                  type="button"
+                  onClick={() => copyKeeperAddress(s.keeper!.address)}
+                  title="Copy keeper wallet address to top up SOL"
+                  className={`mt-[8px] inline-flex h-[28px] w-full items-center justify-between gap-[6px] rounded-[8px] px-[9px] text-[11px] font-medium transition-colors ${c.outlineBtn}`}
+                >
+                  <span className="truncate tabular-nums">{shortAddr(s.keeper.address)}</span>
+                  <span className={`inline-flex shrink-0 items-center gap-[4px] ${copiedKeeper ? c.greenText : c.muted}`}>
+                    {copiedKeeper ? <Check size={11} /> : <Copy size={11} />}
+                    {copiedKeeper ? "Copied" : "Copy"}
+                  </span>
+                </button>
               </div>
             )}
 
@@ -710,7 +734,14 @@ export function AdminPanel() {
                     {/* Card 1: Your Trading Fees */}
                     <div className={`flex flex-col justify-between rounded-[16px] border p-[22px] transition-colors ${c.card} ${c.border} ${c.cardHover}`}>
                       <div>
-                        <p className={`text-[13px] font-medium ${c.muted}`}>Keeper Fees & Treasury</p>
+                        <div className="flex items-center justify-between gap-[8px]">
+                          <p className={`text-[13px] font-medium ${c.muted}`}>Keeper Fees & Treasury</p>
+                          {s.keeper && (
+                            <span className={`text-[12px] font-semibold tabular-nums ${s.keeper.sol < 0.25 ? c.amberText : c.muted}`}>
+                              {`${s.keeper.sol.toFixed(3)} SOL`}
+                            </span>
+                          )}
+                        </div>
                         <p className="mt-[10px] text-[32px] leading-[36px] font-bold tracking-[-0.03em] tabular-nums">
                           {s.fees.keeperUsdcBalance !== null ? usd(s.fees.keeperUsdcBalance) : "—"}
                         </p>
@@ -718,10 +749,24 @@ export function AdminPanel() {
                           {`Earning 1% creator swap fees natively across ${s.fees.keeperFeeMarkets} keeper-owned pools.`}
                         </p>
                       </div>
-                      <div className="mt-[18px] flex items-center justify-between">
-                        <span className={`text-[12px] font-medium tabular-nums ${c.greenText}`}>
-                          {`Resolver PDAs: ${usd(s.fees.resolverPdaFeesUsd)}`}
-                        </span>
+                      <div className="mt-[18px] flex flex-wrap items-center justify-between gap-[8px]">
+                        {s.keeper ? (
+                          <button
+                            type="button"
+                            onClick={() => copyKeeperAddress(s.keeper!.address)}
+                            title="Copy keeper wallet address to top up SOL"
+                            className={`inline-flex h-[30px] items-center gap-[6px] rounded-full px-[12px] text-[12px] font-medium transition-colors ${c.outlineBtn}`}
+                          >
+                            {copiedKeeper ? <Check size={12} className={c.greenText} /> : <Copy size={12} className={c.muted} />}
+                            <span className={copiedKeeper ? c.greenText : ""}>
+                              {copiedKeeper ? "Address Copied" : shortAddr(s.keeper.address)}
+                            </span>
+                          </button>
+                        ) : (
+                          <span className={`text-[12px] font-medium tabular-nums ${c.greenText}`}>
+                            {`Resolver PDAs: ${usd(s.fees.resolverPdaFeesUsd)}`}
+                          </span>
+                        )}
                         <button
                           type="button"
                           disabled={busy !== null || !s.config.faucetAuthority}
@@ -1110,21 +1155,33 @@ export function AdminPanel() {
                             </div>
                           ))}
                           {s.keeper && (
-                            <div className="flex items-center justify-between py-[10px]">
+                            <div className="flex flex-wrap items-center justify-between gap-[10px] py-[10px]">
                               <div>
                                 <p className="text-[13px] font-semibold">Keeper Authority</p>
-                                <p className={`text-[12px] ${c.muted}`}>
+                                <p className={`text-[12px] tabular-nums ${c.muted}`}>
                                   {`${s.keeper.sol.toFixed(4)} SOL · ${usd(s.keeper.usdc)} USDC`}
                                 </p>
                               </div>
-                              <a
-                                href={explorer("address", s.keeper.address)}
-                                target="_blank"
-                                rel="noreferrer"
-                                className={`inline-flex items-center gap-[4px] text-[12px] font-medium hover:underline ${c.muted}`}
-                              >
-                                {shortAddr(s.keeper.address)} <ExternalLink size={11} />
-                              </a>
+                              <div className="flex items-center gap-[8px]">
+                                <button
+                                  type="button"
+                                  onClick={() => copyKeeperAddress(s.keeper!.address)}
+                                  className={`inline-flex h-[28px] items-center gap-[5px] rounded-full px-[10px] text-[12px] font-medium transition-colors ${c.outlineBtn}`}
+                                >
+                                  {copiedKeeper ? <Check size={11} className={c.greenText} /> : <Copy size={11} className={c.muted} />}
+                                  <span className={copiedKeeper ? c.greenText : ""}>
+                                    {copiedKeeper ? "Copied" : "Copy"}
+                                  </span>
+                                </button>
+                                <a
+                                  href={explorer("address", s.keeper.address)}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className={`inline-flex items-center gap-[4px] text-[12px] font-medium hover:underline ${c.muted}`}
+                                >
+                                  {shortAddr(s.keeper.address)} <ExternalLink size={11} />
+                                </a>
+                              </div>
                             </div>
                           )}
                         </div>
