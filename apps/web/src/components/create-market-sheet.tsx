@@ -244,15 +244,20 @@ export function CreateMarketSheet({
 
   const handleErrorFix = async () => {
     if (!error) return;
-    if (error.fixKind === "fund_sol" || error.fixKind === "fund_usdc") {
-      setError(null);
+    const fixKind = error.fixKind;
+    setError(null);
+    if (fixKind === "check_tx" || fixKind === "refresh_feed") {
+      await balances.refresh();
+      toast.show({ tone: "neutral", text: "refreshed wallet balances", autoDismissMs: 2200 });
+      return;
+    }
+    if (fixKind === "fund_sol" || fixKind === "fund_usdc") {
       onNeedFunds();
       return;
     }
-    if (error.fixKind === "refresh_oracle") {
+    if (fixKind === "refresh_oracle") {
       await fetch("/api/push-prices", { method: "POST" }).catch(() => undefined);
     }
-    setError(null);
     void handleCreate();
   };
 

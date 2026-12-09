@@ -477,7 +477,15 @@ export function diagnoseTxError(err: unknown, ctx: TxErrorContext): TxDiagnosis 
     };
   }
 
-  // 9. RPC rate limit / network interruption.
+  // 9. Faucet rate limit, RPC rate limit, or network interruption.
+  if (/faucet rate limit/i.test(text)) {
+    return {
+      title: "Faucet limit reached",
+      detail: "Too many faucet requests — try again shortly.",
+      fixKind: "retry",
+      actionLabel: "Retry",
+    };
+  }
   if (/429|Too Many Requests/i.test(text)) {
     return {
       title: "Solana devnet RPC is busy",

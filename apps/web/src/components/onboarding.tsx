@@ -39,7 +39,7 @@ const FEATURES = [
 export function Onboarding({ onDone, onClose }: { onDone: () => void; /** "not now": back to browsing. */ onClose: () => void }) {
   const { isFunding, fundWallet } = useFlickWallet();
   const { loaded: balancesLoaded, refresh: refreshBalances } = useBalances();
-  const [failed, setFailed] = useState(false);
+  const [faucetError, setFaucetError] = useState<string | null>(null);
   const [showImport, setShowImport] = useState(false);
   const [keyDraft, setKeyDraft] = useState("");
   const passkey = usePasskey(0);
@@ -60,7 +60,7 @@ export function Onboarding({ onDone, onClose }: { onDone: () => void; /** "not n
   }, [balancesLoaded]);
 
   const createPasskey = () => {
-    setFailed(false);
+    setFaucetError(null);
     try {
       window.sessionStorage.setItem(FUND_AFTER_PASSKEY, "1");
     } catch {
@@ -70,7 +70,7 @@ export function Onboarding({ onDone, onClose }: { onDone: () => void; /** "not n
   };
 
   const finishPasskey = () => {
-    setFailed(false);
+    setFaucetError(null);
     try {
       window.sessionStorage.setItem(FUND_AFTER_PASSKEY, "1");
     } catch {
@@ -86,23 +86,25 @@ export function Onboarding({ onDone, onClose }: { onDone: () => void; /** "not n
       // Ignore storage restrictions.
     }
     passkey.clearError();
-    setFailed(false);
+    setFaucetError(null);
     try {
       await fundWallet();
       await refreshBalances();
       onDone();
-    } catch {
-      setFailed(true);
+    } catch (err) {
+      const { diagnoseTxError } = await import("@/lib/tx-error");
+      const diag = diagnoseTxError(err, { domain: "generic", fallbackTitle: "Devnet faucet is busy" });
+      setFaucetError(diag.detail ? `${diag.title} — ${diag.detail}` : diag.title);
     }
   };
 
   const submitImport = (e: React.FormEvent) => {
     e.preventDefault();
-    setFailed(false);
+    setFaucetError(null);
     void passkey.importKey(keyDraft);
   };
 
-  const errorMessage = failed ? "Faucet failed. Tap 'Continue without passkey' to retry." : passkey.error;
+  const errorMessage = faucetError ?? passkey.error;
 
   return (
     <motion.section
@@ -145,9 +147,17 @@ export function Onboarding({ onDone, onClose }: { onDone: () => void; /** "not n
           {errorMessage && (
             <div
               role="alert"
-              className="mb-1.5 rounded-[14px] border border-short/30 bg-short/10 px-1.75 py-1.25 text-[13px] leading-[18px] font-medium text-short"
+              className="mb-1.5 flex items-center justify-between gap-1.5 rounded-[14px] border border-short/30 bg-short/10 px-1.75 py-1.25 text-[13px] leading-[18px] font-medium text-short"
             >
-              {errorMessage}
+              <span className="min-w-0 flex-1">{errorMessage}</span>
+              {faucetError && (
+                <Pressable
+                  onClick={() => void fund()}
+                  className="h-[30px] shrink-0 rounded-full bg-text px-2 text-[12px] font-semibold text-bg"
+                >
+                  Retry
+                </Pressable>
+              )}
             </div>
           )}
 

@@ -115,8 +115,8 @@ interface JobOverrides {
 
 interface Job {
   domain: TxDomain;
-  pending: string;
-  done: string;
+  pending: string | ((overrides: JobOverrides) => string);
+  done: string | ((overrides: JobOverrides) => string);
   failed: string;
   sizeUsd?: number;
   canReduceSize?: boolean;
@@ -171,13 +171,15 @@ export function useTrader(onLanded: () => void, onRefreshFeed?: () => void) {
       const effectiveSize = overrides.sizeUsd ?? job.sizeUsd;
       const effectiveSlippage = overrides.slippageBps ?? slippageBps;
       const effectiveSpeed = overrides.speed ?? speed;
+      const pendingText = typeof job.pending === "function" ? job.pending(overrides) : job.pending;
+      const doneText = typeof job.done === "function" ? job.done(overrides) : job.done;
 
-      toast.show({ tone: "neutral", text: job.pending, spinner: true });
+      toast.show({ tone: "neutral", text: pendingText, spinner: true });
       try {
         const sig = await job.exec(overrides);
         toast.show({
           tone: "long",
-          text: job.done,
+          text: doneText,
           link: { label: "view tx", href: devnetExplorerTxUrl(sig) },
           autoDismissMs: CONFIRMED_MS,
         });
@@ -288,13 +290,11 @@ export function useTrader(onLanded: () => void, onRefreshFeed?: () => void) {
   /** A committed left/right swipe. */
   const trade = useCallback(
     (card: FeedCard, direction: Exclude<SwipeDirection, "up">, sizeUsd: number, leverage: number, take?: string | null) => {
-      const copy = tradeCopy(card, direction, sizeUsd, leverage);
       // An optional take rides in the trade's own transaction (an SPL memo indexed under the
       // market, lib/social.ts), so it is provably the take of someone who traded.
       const note = take ? sanitizeTakeText(take) : null;
       const marketKey = card.kind === "perp" ? getMarketPda(card.marketId)[0] : new PublicKey(card.marketPda);
       const contrast = crowdContrastLabel(direction, card.kind, card.sentimentPct);
-      const done = contrast ? `${copy.done} · ${contrast}` : copy.done;
 
       const buildSigner = (speedOverride?: Speed) => {
         const send = (tx: Transaction) => wallet.signAndSendWithSpeed(tx, speedOverride);
@@ -334,8 +334,11 @@ export function useTrader(onLanded: () => void, onRefreshFeed?: () => void) {
             };
       void run({
         domain: card.kind === "perp" ? "perp" : "prediction",
-        pending: copy.pending,
-        done,
+        pending: (ov) => tradeCopy(card, direction, ov.sizeUsd ?? sizeUsd, leverage).pending,
+        done: (ov) => {
+          const base = tradeCopy(card, direction, ov.sizeUsd ?? sizeUsd, leverage).done;
+          return contrast ? `${base} · ${contrast}` : base;
+        },
         failed: "Trade failed",
         sizeUsd,
         canReduceSize: true,

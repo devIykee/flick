@@ -47,6 +47,7 @@ const HIDDEN_Y = -160;
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [current, setCurrent] = useState<{ id: number; spec: ToastSpec } | null>(null);
   const currentId = useRef<number | null>(null);
+  const actionFiredId = useRef<number | null>(null);
   const nextId = useRef(1);
   const y = useMotionValue(HIDDEN_Y);
   const dragging = useRef(false);
@@ -71,6 +72,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     (spec: ToastSpec) => {
       const id = nextId.current++;
       currentId.current = id;
+      actionFiredId.current = null;
       setCurrent({ id, spec });
       void animate(y, 0, SPRING.sheet);
       return id;
@@ -193,7 +195,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                     className={`inline-flex h-[30px] shrink-0 items-center rounded-full px-2.5 text-[12px] font-semibold transition-opacity active:opacity-80 ${
                       spec.tone === "short" ? "bg-text text-bg" : "bg-accent text-on-accent"
                     }`}
-                    onClick={spec.action.onPress}
+                    onClick={() => {
+                      if (actionFiredId.current === current.id) return;
+                      actionFiredId.current = current.id;
+                      spec.action?.onPress();
+                    }}
                   >
                     {spec.action.label}
                   </button>

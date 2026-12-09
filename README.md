@@ -132,7 +132,7 @@ The web app is also checked with Playwright at 390x844: gestures, sheets, onboar
 
 ## Honest status
 
-- Devnet only, test USDC. No external audit; **15 internal security & quality audit passes (35 findings fixed)** plus a system-wide performance optimization pass ([docs/security.md](docs/security.md), [CHANGELOG.md](CHANGELOG.md)).
+- Devnet only, test USDC. No external audit; **16 internal security & quality audit passes (42 findings fixed)** plus a system-wide performance optimization pass ([docs/security.md](docs/security.md), [CHANGELOG.md](CHANGELOG.md)).
 - Price markets settle trustlessly via Pyth (`flick_resolver`); sports and mirrored World / Polymarket / Panta markets are settled by flick's keeper from the official / upstream result; user-created custom question markets (Mode B) are settled by their creator wallet and reviewed in `/admin` before joining the public feed.
 - Phoenix mainnet mark price is shown as a read-only reference; World, Polymarket, and Panta are mirrored onto flick's devnet `$PREDICT` pm-AMM pools (no mainnet order routing).
 - Tested on Android Chrome and desktop browsers; not yet tested on a physical iPhone.

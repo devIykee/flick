@@ -93,24 +93,32 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     }
   }, [connection, signer]);
 
+  const fundingPromiseRef = useMemo<{ current: Promise<void> | null }>(() => ({ current: null }), []);
+
   const fundWallet = useCallback(async () => {
-    if (!signer || isFunding) return;
+    if (!signer) throw new Error("wallet not ready");
+    if (fundingPromiseRef.current) return fundingPromiseRef.current;
     setIsFunding(true);
-    try {
-      const res = await fetch("/api/faucet", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ wallet: signer.publicKey.toBase58() }),
-      });
-      if (!res.ok) {
-        const err = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(err.error || "faucet failed");
+    const req = (async () => {
+      try {
+        const res = await fetch("/api/faucet", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ wallet: signer.publicKey.toBase58() }),
+        });
+        if (!res.ok) {
+          const err = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(err.error || "faucet failed");
+        }
+        await refreshBalances();
+      } finally {
+        fundingPromiseRef.current = null;
+        setIsFunding(false);
       }
-      await refreshBalances();
-    } finally {
-      setIsFunding(false);
-    }
-  }, [signer, isFunding, refreshBalances]);
+    })();
+    fundingPromiseRef.current = req;
+    return req;
+  }, [signer, refreshBalances, fundingPromiseRef]);
 
   useEffect(() => {
     let cancelled = false;

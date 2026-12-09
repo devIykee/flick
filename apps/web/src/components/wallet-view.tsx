@@ -128,16 +128,26 @@ export function WalletView({
     }
   };
 
-  const getFunds = async () => {
-    const pending = toast.show({ tone: "neutral", text: "getting devnet funds", spinner: true });
+  const getFunds = async (): Promise<boolean> => {
+    const pending = toast.show({ tone: "neutral", text: "getting devnet funds…", spinner: true });
     try {
       await wallet.fundWallet();
       await balances.refresh();
       toast.hide(pending);
       toast.show({ tone: "long", text: "devnet funds added", autoDismissMs: 2500 });
       void activity.reload();
-    } catch {
-      toast.show({ tone: "short", text: "faucet failed. tap to retry.", onPress: () => void getFunds() });
+      return true;
+    } catch (err) {
+      toast.hide(pending);
+      const { diagnoseTxError } = await import("@/lib/tx-error");
+      const diag = diagnoseTxError(err, { domain: "generic", fallbackTitle: "Devnet faucet is busy" });
+      toast.show({
+        tone: "short",
+        text: diag.title,
+        detail: diag.detail ?? "Tap to request devnet funds again.",
+        action: { label: "Retry", onPress: () => void getFunds() },
+      });
+      return false;
     }
   };
 
@@ -193,9 +203,15 @@ export function WalletView({
       if (balances.loaded && balances.sol < MIN_SOL_FOR_HANDLE) {
         toast.hide(pending);
         toast.show({
-          tone: "neutral",
-          text: "need devnet SOL to save username",
-          action: { label: "get funds", onPress: () => void getFunds() },
+          tone: "short",
+          text: "Not enough SOL to save username",
+          detail: "Claim free devnet SOL and retry.",
+          action: {
+            label: "Get SOL",
+            onPress: async () => {
+              if (await getFunds()) void saveHandle();
+            },
+          },
         });
         return;
       }
@@ -222,8 +238,7 @@ export function WalletView({
       });
       const runFix = async () => {
         if (diag.fixKind === "fund_sol" || diag.fixKind === "fund_usdc") {
-          await getFunds();
-          void saveHandle();
+          if (await getFunds()) void saveHandle();
           return;
         }
         void saveHandle();

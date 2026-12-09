@@ -46,7 +46,7 @@ export async function sendAndConfirm(connection: Connection, tx: Transaction, si
     );
   } catch (err) {
     // Preserve Solana preflight logs on the thrown Error so callers can show the exact Anchor / SPL reason.
-    const logs = extractLogs(err);
+    const logs = await extractLogs(err, connection);
     if (logs.length > 0 && err instanceof Error) {
       const enriched = new Error(`${err.message}\n${logs.join("\n")}`) as Error & { logs?: string[] };
       enriched.logs = logs;
@@ -72,11 +72,29 @@ export async function sendAndConfirm(connection: Connection, tx: Transaction, si
   throw new Error(`transaction not confirmed yet: ${sig}`);
 }
 
-function extractLogs(err: unknown): string[] {
+async function extractLogs(err: unknown, connection: Connection): Promise<string[]> {
   if (!err || typeof err !== "object") return [];
-  const rec = err as { logs?: unknown; transactionLogs?: unknown };
-  if (Array.isArray(rec.logs)) return rec.logs.filter((l): l is string => typeof l === "string");
-  if (Array.isArray(rec.transactionLogs)) return rec.transactionLogs.filter((l): l is string => typeof l === "string");
+  const rec = err as {
+    logs?: unknown;
+    transactionLogs?: unknown;
+    transactionError?: { logs?: unknown };
+    getLogs?: (conn: Connection) => Promise<string[]>;
+  };
+  const direct = rec.logs ?? rec.transactionLogs ?? rec.transactionError?.logs;
+  if (Array.isArray(direct) && direct.length > 0) {
+    return direct.filter((l): l is string => typeof l === "string");
+  }
+  if (typeof rec.getLogs === "function") {
+    try {
+      const fetched = await Promise.race([
+        rec.getLogs(connection),
+        new Promise<string[]>((resolve) => setTimeout(() => resolve([]), 2_000)),
+      ]);
+      if (Array.isArray(fetched)) return fetched.filter((l): l is string => typeof l === "string");
+    } catch {
+      // Ignore secondary RPC lookup failure.
+    }
+  }
   return [];
 }
 

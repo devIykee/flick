@@ -107,6 +107,22 @@ export function usePasskey(openPositions: number) {
             fallbackTitle: "Couldn't move funds to new wallet",
           });
           setError(diag.title);
+          const fundAndRetrySweep = async () => {
+            const funding = toast.show({ tone: "neutral", text: "claiming devnet SOL…", spinner: true });
+            try {
+              await wallet.fundWallet();
+              toast.hide(funding);
+              void run(mode, verifyCredId);
+            } catch {
+              toast.hide(funding);
+              toast.show({
+                tone: "short",
+                text: "Devnet faucet is busy",
+                detail: "Tap to try again.",
+                action: { label: "Retry", onPress: () => void fundAndRetrySweep() },
+              });
+            }
+          };
           toast.show({
             tone: "short",
             text: diag.title,
@@ -115,7 +131,7 @@ export function usePasskey(openPositions: number) {
               label: diag.actionLabel,
               onPress: () => {
                 if (diag.fixKind === "fund_sol" || diag.fixKind === "fund_usdc") {
-                  void wallet.fundWallet().then(() => void run(mode, verifyCredId));
+                  void fundAndRetrySweep();
                 } else {
                   void run(mode, verifyCredId);
                 }
@@ -196,6 +212,22 @@ export function usePasskey(openPositions: number) {
             fallbackTitle: "Couldn't move funds to imported wallet",
           });
           setError(diag.title);
+          const fundAndRetryImport = async () => {
+            const funding = toast.show({ tone: "neutral", text: "claiming devnet SOL…", spinner: true });
+            try {
+              await wallet.fundWallet();
+              toast.hide(funding);
+              void importKey(raw);
+            } catch {
+              toast.hide(funding);
+              toast.show({
+                tone: "short",
+                text: "Devnet faucet is busy",
+                detail: "Tap to try again.",
+                action: { label: "Retry", onPress: () => void fundAndRetryImport() },
+              });
+            }
+          };
           toast.show({
             tone: "short",
             text: diag.title,
@@ -204,7 +236,7 @@ export function usePasskey(openPositions: number) {
               label: diag.actionLabel,
               onPress: () => {
                 if (diag.fixKind === "fund_sol" || diag.fixKind === "fund_usdc") {
-                  void wallet.fundWallet().then(() => void importKey(raw));
+                  void fundAndRetryImport();
                 } else {
                   void importKey(raw);
                 }
