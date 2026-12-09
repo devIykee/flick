@@ -212,9 +212,29 @@ export function WalletView({
         link: { label: "view tx", href: devnetExplorerTxUrl(sig) },
         autoDismissMs: 3500,
       });
-    } catch {
+    } catch (err) {
       toast.hide(pending);
-      toast.show({ tone: "short", text: "username failed · try again", autoDismissMs: 3000 });
+      const { diagnoseTxError } = await import("@/lib/tx-error");
+      const diag = diagnoseTxError(err, {
+        domain: "memo",
+        solBalance: balances.loaded ? balances.sol : undefined,
+        fallbackTitle: "Couldn't save username",
+      });
+      const runFix = async () => {
+        if (diag.fixKind === "fund_sol" || diag.fixKind === "fund_usdc") {
+          await getFunds();
+          void saveHandle();
+          return;
+        }
+        void saveHandle();
+      };
+      toast.show({
+        tone: "short",
+        text: diag.title,
+        detail: diag.detail,
+        link: diag.signature ? { label: "check tx", href: devnetExplorerTxUrl(diag.signature) } : undefined,
+        action: { label: diag.actionLabel, onPress: () => void runFix() },
+      });
     } finally {
       setSavingHandle(false);
     }

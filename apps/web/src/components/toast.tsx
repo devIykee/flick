@@ -1,7 +1,7 @@
 "use client";
 
 import { animate, motion, useMotionValue } from "framer-motion";
-import { AlertCircle, Check, LoaderCircle } from "lucide-react";
+import { AlertCircle, Check, LoaderCircle, X } from "lucide-react";
 import {
   createContext,
   useCallback,
@@ -22,6 +22,8 @@ export interface ToastSpec {
   /** neutral = glass pill; long = confirmed green badge; short = error red badge. */
   tone: "neutral" | "long" | "short";
   text: string;
+  /** Optional 1-line explanation of why something happened or what the action button does. */
+  detail?: string;
   spinner?: boolean;
   action?: { label: string; onPress: () => void };
   link?: { label: string; href: string };
@@ -39,7 +41,8 @@ const HIDDEN_Y = -160;
 
 /**
  * Apple Dynamic Island-inspired floating pill banner: frosted glass surface with a crisp semantic
- * status emblem, medium-weight copy, and compact capsule actions. Swipe up to dismiss.
+ * status emblem, clear two-line error diagnosis when needed, and a 1-tap fix button. Swipe up or
+ * tap × to dismiss.
  */
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [current, setCurrent] = useState<{ id: number; spec: ToastSpec } | null>(null);
@@ -124,20 +127,24 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   };
 
   const spec = current?.spec;
+  const isPersistent = Boolean(spec && !spec.spinner && !spec.autoDismissMs);
+  const hasDetail = Boolean(spec?.detail);
 
   return (
     <ToastContext.Provider value={api}>
       {children}
-      {spec && (
+      {spec && current && (
         <motion.div
-          role="status"
-          aria-live="polite"
+          role={spec.tone === "short" ? "alert" : "status"}
+          aria-live={spec.tone === "short" ? "assertive" : "polite"}
           className="pt-safe px-safe pointer-events-none fixed inset-x-0 top-0 z-50"
           style={{ y }}
         >
           <div className="px-2">
             <div
-              className="glass-pill no-callout pointer-events-auto mx-auto mt-1 flex min-h-[46px] max-w-[396px] touch-none items-center gap-1.5 rounded-full px-1.5 py-1 text-[14px] font-medium text-text"
+              className={`glass-pill no-callout pointer-events-auto mx-auto mt-1 flex min-h-[46px] max-w-[420px] touch-none items-center gap-1.5 text-[14px] font-medium text-text ${
+                hasDetail ? "rounded-[22px] px-2 py-1.25" : "rounded-full px-1.5 py-1"
+              }`}
               onPointerDown={onPointerDown}
               onPointerMove={onPointerMove}
               onPointerUp={onPointerEnd}
@@ -160,27 +167,48 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 </span>
               ) : null}
 
-              <span className="line-clamp-2 min-w-0 flex-1 px-0.5 leading-[18px]">{spec.text}</span>
+              <div className="min-w-0 flex-1 px-0.5">
+                <span className="line-clamp-2 block leading-[18px] font-semibold">{spec.text}</span>
+                {spec.detail && (
+                  <span className="line-clamp-2 mt-[1px] block text-[12px] leading-[16px] font-normal text-muted">
+                    {spec.detail}
+                  </span>
+                )}
+              </div>
 
-              {spec.action && (
-                <button
-                  type="button"
-                  className="shrink-0 rounded-full bg-accent px-1.5 py-0.5 text-[12px] font-semibold text-on-accent"
-                  onClick={spec.action.onPress}
-                >
-                  {spec.action.label}
-                </button>
-              )}
-              {spec.link && (
-                <a
-                  href={spec.link.href}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="shrink-0 rounded-full bg-fill px-1.5 py-0.5 text-[12px] font-semibold text-text"
-                >
-                  {spec.link.label}
-                </a>
-              )}
+              <div className="flex shrink-0 items-center gap-1">
+                {spec.link && (
+                  <a
+                    href={spec.link.href}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex h-[30px] shrink-0 items-center rounded-full bg-fill px-2 text-[12px] font-semibold text-text transition-opacity active:opacity-75"
+                  >
+                    {spec.link.label}
+                  </a>
+                )}
+                {spec.action && (
+                  <button
+                    type="button"
+                    className={`inline-flex h-[30px] shrink-0 items-center rounded-full px-2.5 text-[12px] font-semibold transition-opacity active:opacity-80 ${
+                      spec.tone === "short" ? "bg-text text-bg" : "bg-accent text-on-accent"
+                    }`}
+                    onClick={spec.action.onPress}
+                  >
+                    {spec.action.label}
+                  </button>
+                )}
+                {isPersistent && (
+                  <button
+                    type="button"
+                    aria-label="dismiss notification"
+                    onClick={() => hide(current.id)}
+                    className="flex size-[26px] shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-fill hover:text-text"
+                  >
+                    <X size={14} strokeWidth={2.2} />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </motion.div>

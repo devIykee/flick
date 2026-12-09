@@ -61,9 +61,9 @@ For pixel/motion/iOS rules, follow [`docs/ui.md`](ui.md) verbatim.
 - `devnetExplorerTxUrl(signature) => string`
 
 
-### Trading Hook (`apps/web/src/hooks/use-trader.ts`)
+### Trading Hook (`apps/web/src/hooks/use-trader.ts` + `apps/web/src/lib/tx-error.ts`)
 
-Every action shows floating pill toasts: pending (spinner) / confirmed (green check, post-swipe crowd contrast label, `view tx` pill, 3s) / failed (red alert, tap to retry); a funds error shows the out-of-funds toast instead.
+Every action shows floating pill toasts: pending (spinner) / confirmed (green check, post-swipe crowd contrast label, `view tx` pill, 3 s) / failed (red alert with a plain-English root cause from program-aware `diagnoseTxError` and a 1-tap fix button that resolves the issue automatically: `Get $500` / `Get SOL` + auto-retry, `Use 2%/5% & Retry` bumping slippage, `Boost & Retry` bumping priority fee, `Refresh & Retry` pushing Pyth oracle updates, `Try $X` halving size on OI/liquidity caps, `Close 100%` when partial close violates margin, `Refresh Feed`, or `Check Tx` + `Refresh`).
 
 - `trade(card, "left" | "right", sizeUsd, leverage)` — perp via `executePerpSwipe`; prediction via `quoteMinOutputMicro` (accrued-curve quote less the user's slippage setting, default 1%) then `executePredictionSwipe`. Every transaction gets the user's priority fee (settings → transaction speed).
 - `close(position)` / `claim(position)` — via `closePerpPosition` / `claimPredictionWinnings`.

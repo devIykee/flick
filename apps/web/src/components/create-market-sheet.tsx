@@ -115,7 +115,7 @@ export function CreateMarketSheet({
   const [liquidityUsd, setLiquidityUsd] = useState<number>(100);
   const [customLiquidity, setCustomLiquidity] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<import("@/lib/tx-error").TxDiagnosis | null>(null);
   const [created, setCreated] = useState<{ mode: CreateMode; result: CreatedMarketResult; openingProb: number } | null>(null);
 
   // Reset transient status when opening fresh
@@ -227,15 +227,33 @@ export function CreateMarketSheet({
         setCreated({ mode: "custom", result, openingProb });
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "failed to create market";
-      if (/insufficient lamports|insufficient funds for rent|0x1\b/i.test(msg)) {
-        setError("Not enough devnet SOL or USDC. Tap Get Funds below.");
-      } else {
-        setError(msg.slice(0, 140));
-      }
+      const { diagnoseTxError } = await import("@/lib/tx-error");
+      const diag = diagnoseTxError(err, {
+        domain: mode === "pyth" ? "resolver" : "create",
+        sizeUsd: effectiveLiquidityUsd,
+        canReduceSize: false,
+        solBalance: balances.loaded ? balances.sol : undefined,
+        usdcBalance: balances.loaded ? balances.usdc : undefined,
+        fallbackTitle: "Couldn't launch market",
+      });
+      setError(diag);
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleErrorFix = async () => {
+    if (!error) return;
+    if (error.fixKind === "fund_sol" || error.fixKind === "fund_usdc") {
+      setError(null);
+      onNeedFunds();
+      return;
+    }
+    if (error.fixKind === "refresh_oracle") {
+      await fetch("/api/push-prices", { method: "POST" }).catch(() => undefined);
+    }
+    setError(null);
+    void handleCreate();
   };
 
   const shareCreated = async () => {
@@ -682,7 +700,32 @@ export function CreateMarketSheet({
               </div>
             )}
 
-            {error && <p className="px-0.5 text-[13px] font-medium text-short">{error}</p>}
+            {error && (
+              <div className="inset-group flex items-center justify-between gap-1.5 border border-short/30 px-2 py-1.5">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[13px] font-semibold text-short">{error.title}</p>
+                  {error.detail && <p className="mt-[2px] text-[12px] leading-[16px] text-muted">{error.detail}</p>}
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  {error.signature && (
+                    <a
+                      href={devnetExplorerTxUrl(error.signature)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex h-[32px] items-center rounded-full bg-fill px-1.5 text-[12px] font-semibold text-text"
+                    >
+                      Check Tx
+                    </a>
+                  )}
+                  <Pressable
+                    onClick={() => void handleErrorFix()}
+                    className="h-[32px] shrink-0 rounded-full bg-text px-2 text-[12px] font-semibold text-bg"
+                  >
+                    {error.actionLabel}
+                  </Pressable>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </ScrollArea>

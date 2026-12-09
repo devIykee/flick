@@ -37,10 +37,23 @@ export async function sendAndConfirm(connection: Connection, tx: Transaction, si
     tx.sign(signer);
   }
   const raw = tx.serialize();
-  // Preflight stays on: a program error (stale price, unhealthy position) fails fast with its logs.
-  const sig = await retry(() =>
-    connection.sendRawTransaction(raw, { skipPreflight: false, preflightCommitment: "confirmed", maxRetries: 3 })
-  , (err) => /429|Too Many Requests|fetch failed|ECONNRESET|timed out/i.test(String(err)));
+  // Preflight stays on: a program error (stale price, unhealthy position, slippage) fails fast with its logs.
+  let sig: string;
+  try {
+    sig = await retry(
+      () => connection.sendRawTransaction(raw, { skipPreflight: false, preflightCommitment: "confirmed", maxRetries: 3 }),
+      (err) => /429|Too Many Requests|fetch failed|ECONNRESET|timed out/i.test(String(err))
+    );
+  } catch (err) {
+    // Preserve Solana preflight logs on the thrown Error so callers can show the exact Anchor / SPL reason.
+    const logs = extractLogs(err);
+    if (logs.length > 0 && err instanceof Error) {
+      const enriched = new Error(`${err.message}\n${logs.join("\n")}`) as Error & { logs?: string[] };
+      enriched.logs = logs;
+      throw enriched;
+    }
+    throw err;
+  }
 
   const deadline = Date.now() + 45_000;
   let delay = 500;
@@ -57,6 +70,14 @@ export async function sendAndConfirm(connection: Connection, tx: Transaction, si
     delay = Math.min(delay * 1.5, 2_000);
   }
   throw new Error(`transaction not confirmed yet: ${sig}`);
+}
+
+function extractLogs(err: unknown): string[] {
+  if (!err || typeof err !== "object") return [];
+  const rec = err as { logs?: unknown; transactionLogs?: unknown };
+  if (Array.isArray(rec.logs)) return rec.logs.filter((l): l is string => typeof l === "string");
+  if (Array.isArray(rec.transactionLogs)) return rec.transactionLogs.filter((l): l is string => typeof l === "string");
+  return [];
 }
 
 /** Retries `fn` up to 4 times with backoff while `retryable(err)` (default: always). */

@@ -235,10 +235,42 @@ export function PredictionSheet({
       onClose();
     } catch (err) {
       toast.hide(pending);
+      const { diagnoseTxError } = await import("@/lib/tx-error");
+      const diag = diagnoseTxError(err, {
+        domain: "prediction",
+        fallbackTitle: "Couldn't resolve market",
+      });
+      const runFix = async () => {
+        if (diag.fixKind === "fund_sol" || diag.fixKind === "fund_usdc") {
+          const funding = toast.show({ tone: "neutral", text: "claiming devnet SOL…", spinner: true });
+          try {
+            await wallet.fundWallet();
+            toast.hide(funding);
+            void handleCreatorResolve(side);
+          } catch {
+            toast.hide(funding);
+            toast.show({
+              tone: "short",
+              text: "Devnet faucet is busy",
+              detail: "Tap to try again.",
+              action: { label: "Retry", onPress: () => void runFix() },
+            });
+          }
+          return;
+        }
+        if (diag.fixKind === "refresh_feed" || diag.fixKind === "check_tx") {
+          onResolved?.();
+          toast.show({ tone: "neutral", text: "refreshed market status", autoDismissMs: 2200 });
+          return;
+        }
+        void handleCreatorResolve(side);
+      };
       toast.show({
         tone: "short",
-        text: err instanceof Error ? err.message.slice(0, 90) : "resolution failed",
-        autoDismissMs: 3500,
+        text: diag.title,
+        detail: diag.detail,
+        link: diag.signature ? { label: "check tx", href: devnetExplorerTxUrl(diag.signature) } : undefined,
+        action: { label: diag.actionLabel, onPress: () => void runFix() },
       });
     } finally {
       setResolving(null);

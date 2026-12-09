@@ -24,7 +24,7 @@ import { useCallback, useMemo } from "react";
 
 import type { SwipeDirection } from "@/components/swipe-card";
 import { useBalances } from "@/components/balance-provider";
-import { SPEEDS, useSettings } from "@/components/settings-provider";
+import { SPEEDS, useSettings, type SlippageBps, type Speed } from "@/components/settings-provider";
 import { useToast } from "@/components/toast";
 import { useFlickWallet } from "@/components/WalletProvider";
 import type { FeedCard } from "@/lib/feed-types";
@@ -41,6 +41,7 @@ import { quoteMinOutputMicro, quoteSellMinOutputMicro } from "@/lib/prediction-q
 import { sendAndConfirm } from "@/lib/send-tx";
 import { buildTakeIx, crowdContrastLabel, sanitizeTakeText } from "@/lib/social";
 import { tradeCopy } from "@/lib/trade-copy";
+import { diagnoseTxError, type TxDomain } from "@/lib/tx-error";
 
 const CONFIRMED_MS = 3000;
 /** pm-AMM's swap solves the curve with fixed-point Newton steps; buys use the same budget. */
@@ -53,12 +54,6 @@ const ATA_RENT_SOL = 0.00203928;
 /** Perp rows carry their market symbol as the title. */
 function isPerpSymbol(s: string): s is keyof typeof PYTH_PRICE_ACCOUNTS {
   return s in PYTH_PRICE_ACCOUNTS;
-}
-
-/** Token-program "insufficient funds" (custom 0x1) or the runtime's lamports check. */
-function isFundsError(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : String(err);
-  return /insufficient (funds|lamports)|custom program error: 0x1\b/i.test(msg);
 }
 
 /**
@@ -88,88 +83,98 @@ const FRESH_SECS = 20;
 
 /**
  * Makes sure the on-chain Pyth price a perp transaction will read is fresh. If it is older than
- * 20 s, asks `/api/push-prices` to post a new verified update and waits for it (up to 8 s).
- * Throws "price is updating" when it stays stale, instead of sending a transaction the program
- * would reject with `PriceStale` (the usual cause of failed closes on devnet).
+ * 20 s (or `forcePush` is true), asks `/api/push-prices` to post a new verified update and waits
+ * for it (up to 8 s). Throws "price is updating" when it stays stale, instead of sending a
+ * transaction the program would reject with `OraclePriceStale`.
  */
-async function ensureFreshPrice(connection: Parameters<typeof fetchPythPricesOnChain>[0], symbol: keyof typeof PYTH_PRICE_ACCOUNTS) {
+async function ensureFreshPrice(
+  connection: Parameters<typeof fetchPythPricesOnChain>[0],
+  symbol: keyof typeof PYTH_PRICE_ACCOUNTS,
+  forcePush = false
+) {
   const age = async () => {
     const snap = (await fetchPythPricesOnChain(connection).catch(() => null))?.[symbol];
     return snap ? Date.now() / 1000 - snap.publishTime : Infinity;
   };
-  if ((await age()) <= FRESH_SECS) return;
-  void fetch("/api/push-prices", { method: "POST" }).catch(() => undefined);
+  if (!forcePush && (await age()) <= FRESH_SECS) return;
+  await fetch("/api/push-prices", { method: "POST" }).catch(() => undefined);
   const deadline = Date.now() + 8_000;
   while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 1_000));
     if ((await age()) <= FRESH_SECS) return;
+    await new Promise((r) => setTimeout(r, 1_000));
   }
   throw new Error("price is updating");
 }
 
-/** A short, honest reason for a failed trade, from the program's error code or the RPC error. */
-function failureReason(err: unknown): string | null {
-  const msg = err instanceof Error ? err.message : String(err);
-  if (/price is updating|0x1777|OraclePriceStale/i.test(msg)) return "price is updating. try again in a few seconds.";
-  if (/0x1778|OracleConfidenceTooWide/i.test(msg)) return "price is too uncertain right now. try again shortly.";
-  if (/0x177d|InsufficientPoolLiquidity/i.test(msg)) return "the pool can't cover that payout right now.";
-  if (/0x1773|OpenInterestCapExceeded/i.test(msg)) return "this market is at its size limit. try a smaller size.";
-  if (/0x177c|MarketPaused/i.test(msg)) return "this market is paused.";
-  if (/0x177f|PositionWouldBeUnhealthy/i.test(msg)) return "that would leave the rest below maintenance margin.";
-  if (/SlippageExceeded|slippage/i.test(msg)) return "price moved past your slippage. tap to retry.";
-  if (/not confirmed yet/i.test(msg)) return "sent, not confirmed yet. check activity in your wallet.";
-  // Fees and the rent for a first trade's token accounts come out of SOL, not USDC.
-  if (/insufficient lamports|insufficient funds for rent|Attempt to debit an account but found no record|0x1\b/i.test(msg)) {
-    return "not enough SOL for fees. tap get funds in your wallet.";
-  }
-  return null;
+interface JobOverrides {
+  slippageBps?: SlippageBps;
+  speed?: Speed;
+  sizeUsd?: number;
+  forceOraclePush?: boolean;
 }
 
 interface Job {
+  domain: TxDomain;
   pending: string;
   done: string;
   failed: string;
-  exec: () => Promise<string>;
+  sizeUsd?: number;
+  canReduceSize?: boolean;
+  /** Optional 1-tap full close handler offered if a partial close fails margin checks. */
+  onCloseFull?: () => void;
+  exec: (overrides: JobOverrides) => Promise<string>;
 }
 
 /**
  * Sends trades from the embedded wallet and narrates them in toasts (docs/ui.md trade states).
- * Never blocks the feed: the caller fires and forgets. Every outcome is shown: confirmed with a
- * devnet explorer link, failed with tap to retry, or the out-of-funds toast.
+ * Never blocks the feed: every failure is diagnosed into a plain-English reason paired with a
+ * 1-tap button that resolves the underlying issue (claim devnet funds & retry, raise slippage &
+ * re-quote, boost priority fee & resend, refresh oracle, halve size, close 100%, or refresh).
  *
  * @param onLanded - Called after any confirmed transaction (refresh positions, balances).
- * @param onNeedFunds - Shows the out-of-funds toast.
+ * @param onRefreshFeed - Optional callback to refresh the feed when a market has expired/paused.
  */
-export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
+export function useTrader(onLanded: () => void, onRefreshFeed?: () => void) {
   const baseWallet = useFlickWallet();
   const balances = useBalances();
   const toast = useToast();
-  const { speed, slippageBps } = useSettings().settings;
-  // Every trade below signs through this wallet: the user's priority fee, one transaction at a
-  // time, and a sender that rides out public-RPC rate limits (lib/send-tx.ts). Balances are
-  // re-read after each confirmed transaction.
-  const wallet = useMemo(
-    () => ({
-      ...baseWallet,
-      signAndSend: (tx: Transaction) =>
-        enqueue(async () => {
-          if (!baseWallet.publicKey) throw new Error("wallet not ready");
-          const sig = await sendAndConfirm(baseWallet.connection, withPriorityFee(tx, SPEEDS[speed]), {
-            publicKey: baseWallet.publicKey,
-            signMessage: baseWallet.signMessage,
-          });
-          void balances.refresh();
-          return sig;
-        }),
-    }),
+  const { settings, update: updateSettings } = useSettings();
+  const { speed, slippageBps } = settings;
+
+  const signAndSendWithSpeed = useCallback(
+    (tx: Transaction, speedOverride?: Speed) =>
+      enqueue(async () => {
+        if (!baseWallet.publicKey) throw new Error("wallet not ready");
+        const activeSpeed = speedOverride ?? speed;
+        const sig = await sendAndConfirm(baseWallet.connection, withPriorityFee(tx, SPEEDS[activeSpeed]), {
+          publicKey: baseWallet.publicKey,
+          signMessage: baseWallet.signMessage,
+        });
+        void balances.refresh();
+        return sig;
+      }),
     [baseWallet, speed, balances]
   );
 
+  // Every trade below signs through this wallet: priority fee, serialized queue, and 429-resilient sender.
+  const wallet = useMemo(
+    () => ({
+      ...baseWallet,
+      signAndSend: (tx: Transaction) => signAndSendWithSpeed(tx),
+      signAndSendWithSpeed,
+    }),
+    [baseWallet, signAndSendWithSpeed]
+  );
+
   const run = useCallback(
-    async function runJob(job: Job): Promise<void> {
+    async function runJob(job: Job, overrides: JobOverrides = {}): Promise<void> {
+      const effectiveSize = overrides.sizeUsd ?? job.sizeUsd;
+      const effectiveSlippage = overrides.slippageBps ?? slippageBps;
+      const effectiveSpeed = overrides.speed ?? speed;
+
       toast.show({ tone: "neutral", text: job.pending, spinner: true });
       try {
-        const sig = await job.exec();
+        const sig = await job.exec(overrides);
         toast.show({
           tone: "long",
           text: job.done,
@@ -178,11 +183,106 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
         });
         onLanded();
       } catch (err) {
-        if (isFundsError(err)) return onNeedFunds();
-        toast.show({ tone: "short", text: failureReason(err) ?? job.failed, onPress: () => void runJob(job) });
+        const diag = diagnoseTxError(err, {
+          domain: job.domain,
+          sizeUsd: effectiveSize,
+          canReduceSize: job.canReduceSize,
+          canCloseFull: Boolean(job.onCloseFull),
+          slippageBps: effectiveSlippage,
+          speed: effectiveSpeed,
+          solBalance: balances.loaded ? balances.sol : undefined,
+          usdcBalance: balances.loaded ? balances.usdc : undefined,
+          fallbackTitle: job.failed,
+        });
+
+        const fundAndRetry = async () => {
+          const pending = toast.show({
+            tone: "neutral",
+            text: diag.fixKind === "fund_sol" ? "claiming devnet SOL…" : "claiming $500 devnet USDC…",
+            spinner: true,
+          });
+          try {
+            await baseWallet.fundWallet();
+            await balances.refresh();
+            toast.hide(pending);
+            void runJob(job, overrides);
+          } catch (faucetErr) {
+            toast.hide(pending);
+            const fDiag = diagnoseTxError(faucetErr, {
+              domain: "generic",
+              fallbackTitle: "Devnet faucet is busy",
+            });
+            toast.show({
+              tone: "short",
+              text: fDiag.title,
+              detail: fDiag.detail ?? "Tap to try the faucet again.",
+              action: { label: "Retry", onPress: () => void fundAndRetry() },
+            });
+          }
+        };
+
+        const runFix = () => {
+          switch (diag.fixKind) {
+            case "fund_usdc":
+            case "fund_sol":
+              void fundAndRetry();
+              return;
+            case "bump_slippage":
+              if (diag.nextSlippageBps) {
+                updateSettings({ slippageBps: diag.nextSlippageBps });
+                void runJob(job, { ...overrides, slippageBps: diag.nextSlippageBps });
+              } else {
+                void runJob(job, overrides);
+              }
+              return;
+            case "boost_speed":
+              if (diag.nextSpeed) {
+                updateSettings({ speed: diag.nextSpeed });
+                void runJob(job, { ...overrides, speed: diag.nextSpeed });
+              } else {
+                void runJob(job, overrides);
+              }
+              return;
+            case "refresh_oracle":
+              void runJob(job, { ...overrides, forceOraclePush: true });
+              return;
+            case "reduce_size":
+              if (diag.suggestedSizeUsd) {
+                void runJob(job, { ...overrides, sizeUsd: diag.suggestedSizeUsd });
+              } else {
+                void runJob(job, overrides);
+              }
+              return;
+            case "close_full":
+              if (job.onCloseFull) {
+                job.onCloseFull();
+              } else {
+                void runJob(job, overrides);
+              }
+              return;
+            case "refresh_feed":
+            case "check_tx":
+              onLanded();
+              onRefreshFeed?.();
+              void balances.refresh();
+              toast.show({ tone: "neutral", text: "refreshed live market state", autoDismissMs: 2200 });
+              return;
+            case "retry":
+            default:
+              void runJob(job, overrides);
+          }
+        };
+
+        toast.show({
+          tone: "short",
+          text: diag.title,
+          detail: diag.detail,
+          link: diag.signature ? { label: "check tx", href: devnetExplorerTxUrl(diag.signature) } : undefined,
+          action: { label: diag.actionLabel, onPress: runFix },
+        });
       }
     },
-    [toast, onLanded, onNeedFunds]
+    [toast, onLanded, onRefreshFeed, baseWallet, balances, slippageBps, speed, updateSettings]
   );
 
   /** A committed left/right swipe. */
@@ -193,39 +293,54 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
       // market, lib/social.ts), so it is provably the take of someone who traded.
       const note = take ? sanitizeTakeText(take) : null;
       const marketKey = card.kind === "perp" ? getMarketPda(card.marketId)[0] : new PublicKey(card.marketPda);
-      const signer =
-        note && wallet.publicKey
-          ? { ...wallet, signAndSend: (tx: Transaction) => wallet.signAndSend(tx.add(buildTakeIx(wallet.publicKey!, marketKey, note, true))) }
-          : wallet;
       const contrast = crowdContrastLabel(direction, card.kind, card.sentimentPct);
       const done = contrast ? `${copy.done} · ${contrast}` : copy.done;
+
+      const buildSigner = (speedOverride?: Speed) => {
+        const send = (tx: Transaction) => wallet.signAndSendWithSpeed(tx, speedOverride);
+        return note && wallet.publicKey
+          ? { ...wallet, signAndSend: (tx: Transaction) => send(tx.add(buildTakeIx(wallet.publicKey!, marketKey, note, true))) }
+          : { ...wallet, signAndSend: send };
+      };
+
       const exec =
         card.kind === "perp"
-          ? async () => {
-              await ensureFreshPrice(wallet.connection, card.symbol);
+          ? async (ov: JobOverrides) => {
+              const activeSize = ov.sizeUsd ?? sizeUsd;
+              await ensureFreshPrice(wallet.connection, card.symbol, ov.forceOraclePush);
               return executePerpSwipe({
-                wallet: signer,
+                wallet: buildSigner(ov.speed),
                 marketId: card.marketId,
                 isLong: direction === "right",
-                collateralUsd: sizeUsd,
+                collateralUsd: activeSize,
                 leverage,
                 pythPriceAccount: PYTH_PRICE_ACCOUNTS[card.symbol],
               });
             }
-          : async () => {
+          : async (ov: JobOverrides) => {
+              const activeSize = ov.sizeUsd ?? sizeUsd;
+              const activeSlippage = ov.slippageBps ?? slippageBps;
               const marketPda = new PublicKey(card.marketPda);
               const side = direction === "right" ? "yes" : "no";
-              const minOutputMicro = await quoteMinOutputMicro(wallet.connection, marketPda, side, sizeUsd, slippageBps);
+              const minOutputMicro = await quoteMinOutputMicro(wallet.connection, marketPda, side, activeSize, activeSlippage);
               return executePredictionSwipe({
                 connection: wallet.connection,
-                wallet: signer,
+                wallet: buildSigner(ov.speed),
                 marketPda,
                 side,
-                stakeUsd: sizeUsd,
+                stakeUsd: activeSize,
                 minOutputMicro,
               });
             };
-      void run({ ...copy, done, failed: "trade failed. tap to retry.", exec });
+      void run({
+        domain: card.kind === "perp" ? "perp" : "prediction",
+        pending: copy.pending,
+        done,
+        failed: "Trade failed",
+        sizeUsd,
+        canReduceSize: true,
+        exec,
+      });
     },
     [run, wallet, slippageBps]
   );
@@ -237,12 +352,17 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
       if (p.marketId === undefined || !isPerpSymbol(symbol)) return;
       const marketId = p.marketId;
       void run({
+        domain: "perp",
         pending: `closing ${p.title}`,
         done: `closed ${p.title}`,
-        failed: "close failed. tap to retry.",
-        exec: async () => {
-          await ensureFreshPrice(wallet.connection, symbol);
-          return closePerpPosition({ wallet, marketId, pythPriceAccount: PYTH_PRICE_ACCOUNTS[symbol] });
+        failed: "Couldn't close position",
+        exec: async (ov) => {
+          await ensureFreshPrice(wallet.connection, symbol, ov.forceOraclePush);
+          return closePerpPosition({
+            wallet: { ...wallet, signAndSend: (tx) => wallet.signAndSendWithSpeed(tx, ov.speed) },
+            marketId,
+            pythPriceAccount: PYTH_PRICE_ACCOUNTS[symbol],
+          });
         },
       });
     },
@@ -256,13 +376,14 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
       const marketPda = new PublicKey(p.pmAmmMarketPda);
       const amount = `$${p.sizeUsd.toFixed(2)}`;
       void run({
+        domain: "prediction",
         pending: `claiming ${amount}`,
         done: `claimed ${amount}`,
-        failed: "claim failed. tap to retry.",
-        exec: () =>
+        failed: "Couldn't claim payout",
+        exec: (ov) =>
           claimPredictionWinnings({
             connection: wallet.connection,
-            wallet,
+            wallet: { ...wallet, signAndSend: (tx) => wallet.signAndSendWithSpeed(tx, ov.speed) },
             marketPda,
             amountMicro: Math.round(p.sizeUsd * USDC_PRECISION),
           }),
@@ -284,12 +405,14 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
       const sharesMicro = Math.floor(p.sizeUsd * USDC_PRECISION);
       const label = `${p.sizeUsd.toFixed(2)} ${side}`;
       void run({
+        domain: "prediction",
         pending: `selling ${label}`,
         done: `sold ${label}`,
-        failed: "sell failed. tap to retry.",
-        exec: async () => {
+        failed: "Couldn't sell shares",
+        exec: async (ov) => {
           const signer = wallet.publicKey!;
-          const minOutput = await quoteSellMinOutputMicro(wallet.connection, marketPda, side, sharesMicro, slippageBps);
+          const activeSlippage = ov.slippageBps ?? slippageBps;
+          const minOutput = await quoteSellMinOutputMicro(wallet.connection, marketPda, side, sharesMicro, activeSlippage);
           const pm = await createReadOnlyPmAmmClient(wallet.connection, PM_AMM_PROGRAM_ID, DEVNET_USDC_MINT);
           const swap = await pm.ix.swap({
             signer,
@@ -298,12 +421,13 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
             amountIn: sharesMicro,
             minOutput,
           });
-          return wallet.signAndSend(
+          return wallet.signAndSendWithSpeed(
             new Transaction().add(
               ComputeBudgetProgram.setComputeUnitLimit({ units: SELL_COMPUTE_UNITS }),
               createAssociatedTokenAccountIdempotentInstruction(signer, getAssociatedTokenAddressSync(DEVNET_USDC_MINT, signer), signer, DEVNET_USDC_MINT),
               swap
-            )
+            ),
+            ov.speed
           );
         },
       });
@@ -312,9 +436,9 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
   );
 
   const send = useCallback(
-    (ix: TransactionInstruction) => {
+    (ix: TransactionInstruction, speedOverride?: Speed) => {
       if (!wallet.publicKey) throw new Error("wallet not ready");
-      return wallet.signAndSend(new Transaction().add(ix));
+      return wallet.signAndSendWithSpeed(new Transaction().add(ix), speedOverride);
     },
     [wallet]
   );
@@ -331,16 +455,18 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
         pythPriceAccount: PYTH_PRICE_ACCOUNTS[symbol],
       });
       void run({
+        domain: "perp",
         pending: `closing ${pct}% of ${symbol}`,
         done: `closed ${pct}% of ${symbol}`,
-        failed: "close failed. tap to retry.",
-        exec: async () => {
-          await ensureFreshPrice(wallet.connection, symbol);
-          return send(ix);
+        failed: "Partial close failed",
+        onCloseFull: () => close(p),
+        exec: async (ov) => {
+          await ensureFreshPrice(wallet.connection, symbol, ov.forceOraclePush);
+          return send(ix, ov.speed);
         },
       });
     },
-    [run, send, wallet.publicKey]
+    [run, send, close, wallet.publicKey, wallet.connection]
   );
 
   /** Sets or clears TP/SL on a perp (0 = that side off; both 0 removes the order). */
@@ -354,10 +480,11 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
         ? buildCancelTriggersIx({ owner, marketId })
         : buildSetTriggersIx({ owner, marketId, takeProfitUsd, stopLossUsd });
       void run({
+        domain: "perp",
         pending: clearing ? "removing tp/sl" : "setting tp/sl",
         done: clearing ? "tp/sl removed" : "tp/sl set",
-        failed: "tp/sl failed. tap to retry.",
-        exec: () => send(ix),
+        failed: "Couldn't update TP/SL",
+        exec: (ov) => send(ix, ov.speed),
       });
     },
     [run, send, wallet.publicKey]
@@ -377,16 +504,17 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
         pythPriceAccount: PYTH_PRICE_ACCOUNTS[symbol],
       });
       void run({
+        domain: "perp",
         pending: `${kind} hit · closing ${symbol}`,
         done: `closed ${symbol}`,
-        failed: "close failed. tap to retry.",
-        exec: async () => {
-          await ensureFreshPrice(wallet.connection, symbol);
-          return send(ix);
+        failed: "Trigger close failed",
+        exec: async (ov) => {
+          await ensureFreshPrice(wallet.connection, symbol, ov.forceOraclePush);
+          return send(ix, ov.speed);
         },
       });
     },
-    [run, send, wallet.publicKey]
+    [run, send, wallet.publicKey, wallet.connection]
   );
 
   /**
@@ -409,10 +537,11 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
       const signer = wallet.publicKey;
 
       void run({
+        domain: "memo",
         pending: count === 1 ? "clearing lost position" : `clearing ${count} lost positions`,
         done: count === 1 ? `cleared · +~${reclaimedSol} SOL rent` : `cleared ${count} · +~${reclaimedSol} SOL rent`,
-        failed: "clear failed. tap to retry.",
-        exec: async () => {
+        failed: "Couldn't clear lost position",
+        exec: async (ov) => {
           const pm = await createReadOnlyPmAmmClient(wallet.connection, PM_AMM_PROGRAM_ID, DEVNET_USDC_MINT);
           const targets = eligible.map((p) => {
             const marketKey = new PublicKey(p.pmAmmMarketPda);
@@ -461,7 +590,7 @@ export function useTrader(onLanded: () => void, onNeedFunds: () => void) {
               }
               tx.add(createCloseAccountInstruction(item.ata, signer, signer));
             }
-            lastSig = await wallet.signAndSend(tx);
+            lastSig = await wallet.signAndSendWithSpeed(tx, ov.speed);
           }
           return lastSig;
         },

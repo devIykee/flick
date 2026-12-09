@@ -63,8 +63,36 @@ export function TakesTab({
       toast.hide(pending);
       toast.show({ tone: "long", text: "take posted on-chain", autoDismissMs: 2500 });
       onPosted();
-    } catch {
-      toast.show({ tone: "short", text: "take failed · need devnet SOL", autoDismissMs: 3000 });
+    } catch (err) {
+      toast.hide(pending);
+      const { diagnoseTxError } = await import("@/lib/tx-error");
+      const diag = diagnoseTxError(err, { domain: "memo", fallbackTitle: "Couldn't post take" });
+      const runFix = async () => {
+        if (diag.fixKind === "fund_sol" || diag.fixKind === "fund_usdc") {
+          const funding = toast.show({ tone: "neutral", text: "claiming devnet SOL…", spinner: true });
+          try {
+            await wallet.fundWallet();
+            toast.hide(funding);
+            void submit();
+          } catch {
+            toast.hide(funding);
+            toast.show({
+              tone: "short",
+              text: "Devnet faucet is busy",
+              detail: "Tap to try again.",
+              action: { label: "Retry", onPress: () => void runFix() },
+            });
+          }
+          return;
+        }
+        void submit();
+      };
+      toast.show({
+        tone: "short",
+        text: diag.title,
+        detail: diag.detail,
+        action: { label: diag.actionLabel, onPress: () => void runFix() },
+      });
     } finally {
       setPosting(false);
     }

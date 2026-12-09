@@ -74,6 +74,7 @@ export function usePasskey(openPositions: number) {
       setBusy(true);
       setError(null);
       let derivedKeypair: import("@solana/web3.js").Keypair | null = null;
+      let sweeping = false;
       try {
         const { keypair, credentialId } =
           mode === "create" && !verifyCredId
@@ -82,9 +83,14 @@ export function usePasskey(openPositions: number) {
         derivedKeypair = keypair;
         setPendingCredentialId(null);
         if (!linked && hasFunds && wallet.publicKey && !wallet.publicKey.equals(keypair.publicKey)) {
+          sweeping = true;
           const pending = toast.show({ tone: "neutral", text: "Moving your funds to the passkey wallet", spinner: true });
-          await sweepWallet(wallet, keypair.publicKey);
-          toast.hide(pending);
+          try {
+            await sweepWallet(wallet, keypair.publicKey);
+          } finally {
+            toast.hide(pending);
+          }
+          sweeping = false;
         }
         const ok = await adoptWallet(keypair, credentialId, mode === "sign-in");
         if (!ok) {
@@ -93,6 +99,31 @@ export function usePasskey(openPositions: number) {
           toast.show({ tone: "short", text: msg, autoDismissMs: 4500 });
         }
       } catch (err) {
+        if (sweeping) {
+          const { diagnoseTxError } = await import("@/lib/tx-error");
+          const diag = diagnoseTxError(err, {
+            domain: "sweep",
+            solBalance: balances.sol,
+            fallbackTitle: "Couldn't move funds to new wallet",
+          });
+          setError(diag.title);
+          toast.show({
+            tone: "short",
+            text: diag.title,
+            detail: diag.detail,
+            action: {
+              label: diag.actionLabel,
+              onPress: () => {
+                if (diag.fixKind === "fund_sol" || diag.fixKind === "fund_usdc") {
+                  void wallet.fundWallet().then(() => void run(mode, verifyCredId));
+                } else {
+                  void run(mode, verifyCredId);
+                }
+              },
+            },
+          });
+          return;
+        }
         if (err instanceof PasskeyNeedsVerifyError) {
           setPendingCredentialId(err.credentialId);
           setError(err.message);
@@ -136,14 +167,20 @@ export function usePasskey(openPositions: number) {
       setBusy(true);
       setError(null);
       let importedKeypair: import("@solana/web3.js").Keypair | null = null;
+      let sweeping = false;
       try {
         const keypair = parsePrivateKey(raw);
         importedKeypair = keypair;
         const hasFunds = balances.usdc > 0 || balances.sol > 0.001;
         if (!linked && hasFunds && wallet.publicKey && !wallet.publicKey.equals(keypair.publicKey)) {
+          sweeping = true;
           const pending = toast.show({ tone: "neutral", text: "Moving your funds to the imported wallet", spinner: true });
-          await sweepWallet(wallet, keypair.publicKey);
-          toast.hide(pending);
+          try {
+            await sweepWallet(wallet, keypair.publicKey);
+          } finally {
+            toast.hide(pending);
+          }
+          sweeping = false;
         }
         if (!(await adoptImportedWallet(keypair))) {
           const msg = "This browser blocks secure key storage. Turn off private browsing.";
@@ -151,6 +188,31 @@ export function usePasskey(openPositions: number) {
           toast.show({ tone: "short", text: msg, autoDismissMs: 4500 });
         }
       } catch (err) {
+        if (sweeping) {
+          const { diagnoseTxError } = await import("@/lib/tx-error");
+          const diag = diagnoseTxError(err, {
+            domain: "sweep",
+            solBalance: balances.sol,
+            fallbackTitle: "Couldn't move funds to imported wallet",
+          });
+          setError(diag.title);
+          toast.show({
+            tone: "short",
+            text: diag.title,
+            detail: diag.detail,
+            action: {
+              label: diag.actionLabel,
+              onPress: () => {
+                if (diag.fixKind === "fund_sol" || diag.fixKind === "fund_usdc") {
+                  void wallet.fundWallet().then(() => void importKey(raw));
+                } else {
+                  void importKey(raw);
+                }
+              },
+            },
+          });
+          return;
+        }
         const msg = err instanceof Error ? err.message : "Could not import private key.";
         setError(msg);
         toast.show({ tone: "short", text: msg, autoDismissMs: 4500 });

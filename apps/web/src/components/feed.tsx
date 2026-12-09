@@ -113,19 +113,35 @@ export function Feed({
       })()
     : null;
 
-  const needFunds = useCallback(() => {
-    const getFunds = async () => {
-      const pending = toast.show({ tone: "neutral", text: "getting devnet funds", spinner: true });
-      try {
-        await wallet.fundWallet();
-        await balances.refresh();
-        toast.hide(pending);
-      } catch {
-        toast.show({ tone: "short", text: "faucet failed. tap to retry.", onPress: () => void getFunds() });
-      }
-    };
-    toast.show({ tone: "neutral", text: "not enough devnet funds", action: { label: "get funds", onPress: () => void getFunds() } });
-  }, [toast, wallet, balances]);
+  const needFunds = useCallback(
+    (reason?: "sol" | "usdc") => {
+      const getFunds = async () => {
+        const pending = toast.show({ tone: "neutral", text: "getting devnet funds…", spinner: true });
+        try {
+          await wallet.fundWallet();
+          await balances.refresh();
+          toast.hide(pending);
+          toast.show({ tone: "long", text: "devnet funds added", autoDismissMs: 2500 });
+        } catch {
+          toast.hide(pending);
+          toast.show({
+            tone: "short",
+            text: "Devnet faucet is busy",
+            detail: "Tap to try requesting SOL & USDC again.",
+            action: { label: "Retry", onPress: () => void getFunds() },
+          });
+        }
+      };
+      const isSol = reason === "sol";
+      toast.show({
+        tone: "short",
+        text: isSol ? "Not enough SOL for network fees" : "Not enough USDC for this trade",
+        detail: isSol ? "Claim free devnet SOL to cover fees." : "Claim $500 free devnet USDC to trade.",
+        action: { label: isSol ? "Get SOL" : "Get $500", onPress: () => void getFunds() },
+      });
+    },
+    [toast, wallet, balances]
+  );
 
   const { positions, loaded: positionsLoaded, refresh: refreshPositions } = usePositions(feed?.predictionMarkets ?? null);
   const triggerOrders = useTriggerOrders();
@@ -133,7 +149,7 @@ export function Feed({
     refreshPositions();
     triggerOrders.refresh();
   }, [refreshPositions, triggerOrders]);
-  const trader = useTrader(refreshAfterTx, needFunds);
+  const trader = useTrader(refreshAfterTx, refreshFeed);
 
   // While the app is open, execute the wallet's own TP/SL the moment the live index crosses it.
   // Anyone may execute (a keeper does it otherwise); doing it here keeps the 0.10 USDC reward.
@@ -164,7 +180,8 @@ export function Feed({
       // Instant mode (settings): a set-up, funded wallet trades straight away. Without a wallet
       // the sheet still shows, because it is where wallet setup starts.
       if (!confirmTrades && walletReady) {
-        if (balances.loaded && (balances.usdc < trade.sizeUsd || balances.sol < MIN_SOL_FOR_FEES)) return needFunds();
+        if (balances.loaded && balances.sol < MIN_SOL_FOR_FEES) return needFunds("sol");
+        if (balances.loaded && balances.usdc < trade.sizeUsd) return needFunds("usdc");
         trader.trade(trade.card, trade.direction, trade.sizeUsd, trade.leverage);
         setSheet(null);
         if (trade.fromStack) stackCommit.current?.commit(trade.direction);
@@ -183,9 +200,13 @@ export function Feed({
         return onNeedWallet();
       }
       const { card, direction, sizeUsd, leverage, fromStack } = pending;
-      if (balances.loaded && (balances.usdc < sizeUsd || balances.sol < MIN_SOL_FOR_FEES)) {
+      if (balances.loaded && balances.sol < MIN_SOL_FOR_FEES) {
         setSheet(null);
-        return needFunds();
+        return needFunds("sol");
+      }
+      if (balances.loaded && balances.usdc < sizeUsd) {
+        setSheet(null);
+        return needFunds("usdc");
       }
       trader.trade(card, direction, sizeUsd, leverage, take);
       setPending(null);
