@@ -165,7 +165,7 @@ export function SettingsView({
     trading: `$${prefs.sizeUsd} · ${prefs.leverage}x · ${settings.confirmTrades ? "confirm" : "instant"}${settings.blindMode ? " · blind" : ""}`,
     network: latencyMs === null ? "Solana devnet" : `Solana devnet · ${latencyMs} ms`,
     learn: "Perps, pm-AMM & swipe tutorial",
-    about: "Program IDs, data feeds & docs",
+    about: "18+ legal, terms, programs & docs",
   };
 
   if (page === "root") {
@@ -444,6 +444,28 @@ export function SettingsView({
                   { label: "Perps mark", value: "Phoenix (mainnet)" },
                 ]}
               />
+            </SettingRow>
+
+            <SettingRow
+              title="Legal & 18+ Disclosures"
+              description="Strictly for adults 18+. Solana devnet test funds have zero real-world value. Non-custodial, unaudited experimental software."
+            >
+              <div className="divide-y divide-border border-y border-border">
+                {[
+                  { label: "Terms & Conditions (18+)", href: "/terms" },
+                  { label: "Privacy Policy", href: "/privacy" },
+                  { label: "Risk Disclosure", href: "/risk" },
+                ].map(({ label, href }) => (
+                  <a
+                    key={href}
+                    href={href}
+                    className="flex items-center justify-between gap-2 py-1.25 text-[14px] font-medium text-text hover:opacity-80"
+                  >
+                    <span>{label}</span>
+                    <ChevronRight size={15} strokeWidth={1.8} className="text-muted" />
+                  </a>
+                ))}
+              </div>
             </SettingRow>
 
             <SettingRow title="Documentation">

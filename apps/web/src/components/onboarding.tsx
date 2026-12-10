@@ -267,6 +267,22 @@ export function Onboarding({ onDone, onClose }: { onDone: () => void; /** "not n
               Not Now, Keep Browsing
             </Pressable>
           </div>
+
+          <p className="mt-1.5 text-center text-[11px] leading-[16px] text-muted">
+            18+ only · Solana devnet test funds · By continuing you agree to our{" "}
+            <a href="/terms" className="underline underline-offset-2 hover:text-text">
+              Terms
+            </a>
+            ,{" "}
+            <a href="/privacy" className="underline underline-offset-2 hover:text-text">
+              Privacy
+            </a>
+            , and{" "}
+            <a href="/risk" className="underline underline-offset-2 hover:text-text">
+              Risk Disclosure
+            </a>
+            .
+          </p>
         </div>
       </div>
     </motion.section>

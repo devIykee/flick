@@ -125,18 +125,30 @@ function Body({
       </label>
       <p className="mt-0.5 h-2.5 text-label text-muted">{take ? `posted on-chain with your trade · ${MAX_TAKE_LEN - take.length} left` : ""}</p>
 
-      <div className="mt-auto flex gap-1 pt-2">
-        <Pressable className="h-6 flex-1 rounded-full border border-border text-body font-medium" onClick={onClose}>
-          cancel
-        </Pressable>
-        <Pressable
-          className={`h-6 flex-[2] rounded-full text-body font-semibold ${
-            walletReady ? (up ? "bg-long text-on-long" : "bg-short text-white") : "bg-accent text-on-accent"
-          }`}
-          onClick={() => onConfirm(take)}
-        >
-          {walletReady ? `confirm ${side}` : "set up wallet to trade"}
-        </Pressable>
+      <div className="mt-auto flex flex-col gap-1 pt-2">
+        <div className="flex gap-1">
+          <Pressable className="h-6 flex-1 rounded-full border border-border text-body font-medium" onClick={onClose}>
+            cancel
+          </Pressable>
+          <Pressable
+            className={`h-6 flex-[2] rounded-full text-body font-semibold ${
+              walletReady ? (up ? "bg-long text-on-long" : "bg-short text-white") : "bg-accent text-on-accent"
+            }`}
+            onClick={() => onConfirm(take)}
+          >
+            {walletReady ? `confirm ${side}` : "set up wallet to trade"}
+          </Pressable>
+        </div>
+        <p className="text-center text-[11px] leading-[15px] text-muted">
+          18+ only · Solana devnet ·{" "}
+          <a href="/terms" className="underline underline-offset-2 hover:text-text">
+            Terms
+          </a>
+          {" · "}
+          <a href="/risk" className="underline underline-offset-2 hover:text-text">
+            Risk Disclosure
+          </a>
+        </p>
       </div>
     </div>
   );

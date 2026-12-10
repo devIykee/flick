@@ -6,18 +6,20 @@ import { useEffect, useState } from "react";
 import { useBalances } from "@/components/balance-provider";
 import { usePersistentFlag } from "@/hooks/use-persistent-flag";
 
+import { AgeGate, LEGAL_ACK_STORAGE_KEY } from "./age-gate";
 import { Feed } from "./feed";
 import { LandscapeGuard } from "./landscape-guard";
 import { FUND_AFTER_PASSKEY, Onboarding } from "./onboarding";
 
 /**
- * Picks the screen. The feed opens straight away for everyone: browsing needs no wallet. Wallet
- * setup (passkey, sign in, or a browser-only wallet) appears only when someone confirms a trade
- * without one, and after a passkey reload so the new wallet gets funded. A wallet that already
- * holds USDC counts as set up.
+ * Picks the screen. First-time visitors confirm the 18+ age & Terms/Risk disclosure once, then
+ * browse immediately: browsing needs no wallet. Wallet setup (passkey, sign in, or a browser-only
+ * wallet) appears only when someone confirms a trade without one, and after a passkey reload so
+ * the new wallet gets funded. A wallet that already holds USDC counts as set up.
  */
 export function App() {
   const balances = useBalances();
+  const [legalAck, markLegalAck] = usePersistentFlag(LEGAL_ACK_STORAGE_KEY);
   const [onboarded, markOnboarded] = usePersistentFlag("flick_onboarded_v1");
   const [tutorialDone, markTutorialDone, replayTutorial] = usePersistentFlag("flick_tutorial_done_v1");
   const [setupOpen, setSetupOpen] = useState(false);
@@ -37,18 +39,20 @@ export function App() {
     }
   }, []);
 
-  const showSetup = setupOpen && !walletReady;
+  const showAgeGate = legalAck === false;
+  const showSetup = setupOpen && !walletReady && !showAgeGate;
 
   return (
     <>
       <Feed
-        tutorial={tutorialDone === false && !showSetup}
+        tutorial={tutorialDone === false && !showSetup && !showAgeGate}
         onTutorialDone={markTutorialDone}
         onReplayTutorial={replayTutorial}
         walletReady={walletReady}
         onNeedWallet={() => setSetupOpen(true)}
       />
       <AnimatePresence>
+        {showAgeGate && <AgeGate key="age-gate" onAccept={markLegalAck} />}
         {showSetup && (
           <Onboarding
             key="onboarding"
