@@ -141,11 +141,11 @@ function Body({
         </div>
         <p className="text-center text-[11px] leading-[15px] text-muted">
           18+ only · Solana devnet ·{" "}
-          <a href="/terms" className="underline underline-offset-2 hover:text-text">
+          <a href="/terms" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-text">
             Terms
           </a>
           {" · "}
-          <a href="/risk" className="underline underline-offset-2 hover:text-text">
+          <a href="/risk" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-text">
             Risk Disclosure
           </a>
         </p>

@@ -2,8 +2,9 @@
 
 import { motion } from "framer-motion";
 import Image from "next/image";
-import { useId } from "react";
+import { useEffect, useId, useState } from "react";
 
+import { canNextOptimize, isEmblemImageUrl, optimizeImageUrl } from "@/lib/media";
 import { usd } from "@/lib/trade-details";
 
 /** `4Fz1…k2Q9`. */
@@ -14,7 +15,8 @@ export const explorer = (kind: "tx" | "address", id: string) => `https://explore
 export const signedUsd = (v: number) => `${v >= 0 ? "+" : "−"}${usd(Math.abs(v))}`;
 
 /**
- * Round avatar: real logo with subtle glass ring when available, else initials on a clean tint.
+ * Round avatar: optimized logo with graceful monogram fallback when missing or broken.
+ * Emblems & team crests render `object-contain` with breathing room so logos are never clipped.
  */
 export function Avatar({
   logo,
@@ -27,11 +29,27 @@ export function Avatar({
   background?: string;
   size?: number;
 }) {
+  const [failed, setFailed] = useState(false);
+  const resolved = logo ? (logo.startsWith("http") ? optimizeImageUrl(logo) : logo) : null;
+  useEffect(() => {
+    setFailed(false);
+  }, [resolved]);
+
   const box = { width: size, height: size };
-  if (logo) {
+  if (resolved && !failed) {
+    const isRemote = resolved.startsWith("http");
+    const emblem = isRemote && isEmblemImageUrl(resolved);
     return (
       <span className="relative shrink-0 overflow-hidden rounded-full bg-fill ring-1 ring-border" style={box}>
-        <Image src={logo} alt="" fill sizes={`${size}px`} className="object-cover" unoptimized={logo.startsWith("http")} />
+        <Image
+          src={resolved}
+          alt=""
+          fill
+          sizes={`${size}px`}
+          onError={() => setFailed(true)}
+          className={emblem ? "object-contain p-[4px]" : "object-cover object-[50%_22%]"}
+          unoptimized={isRemote && !canNextOptimize(resolved)}
+        />
       </span>
     );
   }

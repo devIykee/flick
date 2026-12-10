@@ -46,6 +46,7 @@ export function App() {
     <>
       <Feed
         tutorial={tutorialDone === false && !showSetup && !showAgeGate}
+        blocked={showAgeGate || showSetup}
         onTutorialDone={markTutorialDone}
         onReplayTutorial={replayTutorial}
         walletReady={walletReady}

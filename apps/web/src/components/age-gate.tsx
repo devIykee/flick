@@ -31,7 +31,7 @@ export function AgeGate({ onAccept }: { onAccept: () => void }) {
       transition={SPRING.fade}
     >
       <motion.div
-        className="w-full max-w-[400px] overflow-hidden rounded-[24px] border border-border bg-surface p-2.5 text-text shadow-[0_24px_64px_rgb(0_0_0/0.45)]"
+        className="max-h-[90dvh] w-full max-w-[400px] overflow-y-auto rounded-[24px] border border-border bg-surface p-2.5 text-text shadow-[0_24px_64px_rgb(0_0_0/0.45)]"
         initial={{ opacity: 0, scale: 0.96, y: 12 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.96, y: 8 }}
@@ -85,15 +85,30 @@ export function AgeGate({ onAccept }: { onAccept: () => void }) {
                 <ShieldAlert size={14} strokeWidth={2} className="mt-[2px] shrink-0 text-muted" aria-hidden />
                 <span>
                   Non-custodial interface — not financial advice. Read our{" "}
-                  <Link href="/terms" className="font-semibold text-text underline underline-offset-2 hover:text-accent">
+                  <Link
+                    href="/terms"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-semibold text-text underline underline-offset-2 hover:text-accent"
+                  >
                     Terms & Conditions
                   </Link>
                   ,{" "}
-                  <Link href="/privacy" className="font-semibold text-text underline underline-offset-2 hover:text-accent">
+                  <Link
+                    href="/privacy"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-semibold text-text underline underline-offset-2 hover:text-accent"
+                  >
                     Privacy Policy
                   </Link>
                   , and{" "}
-                  <Link href="/risk" className="font-semibold text-text underline underline-offset-2 hover:text-accent">
+                  <Link
+                    href="/risk"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-semibold text-text underline underline-offset-2 hover:text-accent"
+                  >
                     Risk Disclosure
                   </Link>
                   .

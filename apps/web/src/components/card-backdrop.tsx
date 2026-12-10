@@ -87,13 +87,16 @@ export function SportsMediaBox({ event, active }: { event: EventInfo; active: bo
       }}
     >
       {watching && vid ? (
-        <>
+        <div
+          className="absolute inset-0"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+        >
           <iframe
-            src={`https://www.youtube.com/embed/${vid}?autoplay=1&playsinline=1&rel=0&modestbranding=1${originParam}`}
+            src={`https://www.youtube-nocookie.com/embed/${vid}?autoplay=1&playsinline=1&rel=0&modestbranding=1${originParam}`}
             title={event.highlightsTitle ? `${event.highlightsTitle} highlights` : "match highlights"}
             allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
             allowFullScreen
-            onPointerDown={(e) => e.stopPropagation()}
             className="absolute inset-0 h-full w-full border-0 bg-black"
           />
           <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-1 bg-gradient-to-b from-black/80 via-black/45 to-transparent px-1.5 pt-1.25 pb-2.5">
@@ -125,7 +128,7 @@ export function SportsMediaBox({ event, active }: { event: EventInfo; active: bo
               </button>
             </div>
           </div>
-        </>
+        </div>
       ) : (
         <>
           {banner && (
@@ -301,7 +304,7 @@ export function ExternalMediaBox({ external }: { external: ExternalInfo }) {
         </div>
       ) : mode === "square" ? (
         <>
-          {/* Softly blurred ambient backdrop so square art fills 16:9 gracefully with zero cropping */}
+          {/* Softly blurred ambient backdrop reusing the exact same optimized sizes URL (0 extra fetches) */}
           <Image
             src={src}
             alt=""
@@ -309,6 +312,7 @@ export function ExternalMediaBox({ external }: { external: ExternalInfo }) {
             loading="eager"
             sizes="(max-width: 480px) 100vw, 420px"
             unoptimized={!optimizable}
+            onError={() => setMode("fallback")}
             aria-hidden
             className="pointer-events-none scale-110 object-cover blur-2xl brightness-[0.48] saturate-[1.25]"
           />
@@ -319,7 +323,7 @@ export function ExternalMediaBox({ external }: { external: ExternalInfo }) {
                 alt=""
                 fill
                 loading="eager"
-                sizes="200px"
+                sizes="(max-width: 480px) 100vw, 420px"
                 unoptimized={!optimizable}
                 onError={() => setMode("fallback")}
                 className="object-cover object-[50%_22%]"

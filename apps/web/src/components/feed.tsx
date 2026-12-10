@@ -50,6 +50,7 @@ const MIN_SOL_FOR_FEES = 0.002;
  */
 export function Feed({
   tutorial,
+  blocked = false,
   onTutorialDone,
   onReplayTutorial,
   walletReady,
@@ -57,6 +58,8 @@ export function Feed({
 }: {
   /** Show the gesture tutorial on the first card. */
   tutorial: boolean;
+  /** True while a full-screen overlay (18+ AgeGate or Onboarding) covers the feed. */
+  blocked?: boolean;
   onTutorialDone: () => void;
   /** Settings → replay tutorial. */
   onReplayTutorial: () => void;
@@ -288,7 +291,7 @@ export function Feed({
 
   return (
     <>
-      <motion.main ref={main} className="h-dvh overflow-hidden bg-bg" style={{ scale }}>
+      <motion.main ref={main} aria-hidden={blocked || undefined} className="h-dvh overflow-hidden bg-bg" style={{ scale }}>
         <TopBar
           positionCount={activePositionCount}
           onCreatePress={() => setSheet("create")}
@@ -308,7 +311,7 @@ export function Feed({
               leverage={prefs.leverage}
               onOpenSize={openSize}
               onOpenMarket={openMarket}
-              interactive={sheet === null}
+              interactive={sheet === null && !blocked}
               onTradeIntent={(card, direction) =>
                 requestTrade({ card, direction, sizeUsd: prefs.sizeUsd, leverage: prefs.leverage, fromStack: true })
               }

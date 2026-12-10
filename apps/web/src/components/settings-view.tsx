@@ -459,10 +459,12 @@ export function SettingsView({
                   <a
                     key={href}
                     href={href}
+                    target="_blank"
+                    rel="noreferrer"
                     className="flex items-center justify-between gap-2 py-1.25 text-[14px] font-medium text-text hover:opacity-80"
                   >
                     <span>{label}</span>
-                    <ChevronRight size={15} strokeWidth={1.8} className="text-muted" />
+                    <ExternalLink size={14} strokeWidth={1.8} className="text-muted" />
                   </a>
                 ))}
               </div>
