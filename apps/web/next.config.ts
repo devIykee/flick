@@ -5,10 +5,16 @@ const config: NextConfig = {
   // The SDK ships ESM from a workspace package; transpiling keeps one module graph for web3.js.
   transpilePackages: ["@flick/sdk"],
   images: {
-    // Team badges (TheSportsDB) and highlight thumbnails (YouTube) on sports cards.
+    formats: ["image/avif", "image/webp"],
+    // Team badges & stadium fanart (TheSportsDB), highlight thumbnails (YouTube),
+    // and mirrored external prediction imagery (World, Polymarket, Panta/Cloudinary).
     remotePatterns: [
       { protocol: "https", hostname: "r2.thesportsdb.com" },
       { protocol: "https", hostname: "i.ytimg.com" },
+      { protocol: "https", hostname: "m.world.xyz" },
+      { protocol: "https", hostname: "polymarket-upload.s3.us-east-2.amazonaws.com" },
+      { protocol: "https", hostname: "**.polymarket.com" },
+      { protocol: "https", hostname: "res.cloudinary.com" },
     ],
   },
   async headers() {

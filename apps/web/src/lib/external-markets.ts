@@ -1,5 +1,7 @@
 import "server-only";
 
+import { optimizeImageUrl } from "./media";
+
 /**
  * Real-world questions from Polymarket's public Gamma API (https://gamma-api.polymarket.com, no
  * key): weather, culture, tech, science, economy, politics and more. The keeper mirrors liquid,
@@ -99,7 +101,7 @@ function parse(m: GammaMarket, category: string, eventSlug?: string): ExternalMa
   const yes = prices[0]!;
   const rawSlug = eventSlug ?? m.events?.[0]?.slug ?? m.slug;
   const safeSlug = typeof rawSlug === "string" && /^[\w-]+$/.test(rawSlug) ? rawSlug : "";
-  const safeImage = typeof m.image === "string" && m.image.startsWith("https://") ? m.image : null;
+  const safeImage = optimizeImageUrl(m.image);
   return {
     source: "polymarket",
     id: m.id,
@@ -248,7 +250,7 @@ function fromPanta(m: PantaMarket, winner: "yes" | "no" | null): ExternalMarket 
     category: m.category.toLowerCase(),
     yes: pantaYes(m),
     endTs: m.endTime,
-    image: m.images?.[0] ?? null,
+    image: optimizeImageUrl(m.images?.[0]),
     url: "https://panta.market",
     closed,
     winner,
@@ -443,7 +445,7 @@ function fromWorld(e: WorldEvent, m: WorldMarket, single: boolean): ExternalMark
     category: (e.category ?? "world").toLowerCase(),
     yes: worldMid(m),
     endTs: m.closeTime ?? 0,
-    image: m.imageUrl ?? e.imageUrl ?? null,
+    image: optimizeImageUrl(m.imageUrl ?? e.imageUrl),
     url: "https://world.xyz",
     closed: determined,
     winner: determined && m.yesRedemptionValue === 10_000 ? "yes" : determined && m.yesRedemptionValue === 0 ? "no" : null,

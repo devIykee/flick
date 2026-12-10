@@ -60,6 +60,11 @@ export interface EventInfo {
   venue: string | null;
   homeBadge: string | null;
   awayBadge: string | null;
+  /** True 16:9 stadium / team action photo (`strFanart1/medium`), when available. */
+  homeBanner?: string | null;
+  /** Official 6-digit hex team colors from TheSportsDB for broadcast matchday wash. */
+  homeColor?: string | null;
+  awayColor?: string | null;
   /** YouTube id of the latest official highlights of either team. */
   highlightsVideoId: string | null;
   highlightsTitle: string | null;

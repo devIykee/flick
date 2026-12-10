@@ -60,6 +60,11 @@ export interface Fixture {
 export interface EventMedia {
   homeBadge: string | null;
   awayBadge: string | null;
+  /** True 16:9 stadium / team action photo (`strFanart1/medium`), when available. */
+  homeBanner: string | null;
+  /** Official 6-digit hex team colors for broadcast matchday wash. */
+  homeColor: string | null;
+  awayColor: string | null;
   /** YouTube id of the most recent official highlights involving the home (else away) team. */
   highlightsVideoId: string | null;
   /** What those highlights show, e.g. "Arsenal vs Manchester City". */
@@ -171,23 +176,61 @@ async function firstEmbeddable(ids: readonly string[]): Promise<string | null> {
 const httpsUrl = (url: string | null | undefined): string | null =>
   typeof url === "string" && url.startsWith("https://") ? url : null;
 
-/** Badges, the latest official highlights for either team, and who shows the match where. */
+/** Accepts a valid 6-digit `#rrggbb` hex color, skipping near-white/black when a richer club color exists. */
+function pickTeamColor(c1?: string | null, c2?: string | null, c3?: string | null): string | null {
+  const valid = [c1, c2, c3]
+    .map((c) => (typeof c === "string" ? c.trim() : ""))
+    .filter((c) => /^#[0-9a-fA-F]{6}$/.test(c));
+  if (valid.length === 0) return null;
+  const chromatic = valid.find((hex) => {
+    const r = Number.parseInt(hex.slice(1, 3), 16);
+    const g = Number.parseInt(hex.slice(3, 5), 16);
+    const b = Number.parseInt(hex.slice(5, 7), 16);
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const lum = (r + g + b) / 3;
+    return max - min >= 28 && lum >= 35 && lum <= 220;
+  });
+  return chromatic ?? valid[0] ?? null;
+}
+
+interface RawTeamMedia {
+  strBadge?: string | null;
+  strFanart1?: string | null;
+  strFanart2?: string | null;
+  strColour1?: string | null;
+  strColour2?: string | null;
+  strColour3?: string | null;
+}
+
+/** Badges, official club colors, 16:9 stadium/team fanart, latest highlights, and TV listings. */
 export async function eventMedia(f: Fixture): Promise<EventMedia> {
   const [home, away, homeLast, awayLast, tv] = await Promise.all([
-    get<{ teams: { strBadge: string | null }[] | null }>(`lookupteam.php?id=${f.idHome}`, 86_400),
-    get<{ teams: { strBadge: string | null }[] | null }>(`lookupteam.php?id=${f.idAway}`, 86_400),
+    get<{ teams: RawTeamMedia[] | null }>(`lookupteam.php?id=${f.idHome}`, 86_400),
+    get<{ teams: RawTeamMedia[] | null }>(`lookupteam.php?id=${f.idAway}`, 86_400),
     get<{ results: RawEvent[] | null }>(`eventslast.php?id=${f.idHome}`, 21_600),
     get<{ results: RawEvent[] | null }>(`eventslast.php?id=${f.idAway}`, 21_600),
     get<{ tvevent: { strChannel: string; strCountry: string }[] | null }>(`lookuptv.php?id=${f.idEvent}`, 21_600),
   ]);
+  const homeTeam = home?.teams?.[0];
+  const awayTeam = away?.teams?.[0];
+  const rawBanner = httpsUrl(homeTeam?.strFanart1) ?? httpsUrl(homeTeam?.strFanart2) ?? httpsUrl(awayTeam?.strFanart1);
+  // TheSportsDB R2 serves a ~63 KB 16:9 `/medium` rendition instead of the ~330 KB full upload.
+  const homeBanner = rawBanner && rawBanner.includes("r2.thesportsdb.com") && !rawBanner.endsWith("/medium")
+    ? `${rawBanner}/medium`
+    : rawBanner;
+
   // Some clubs block playback on other sites, and YouTube then shows an error inside the embed.
   // oEmbed answers 401 for those videos, so only an embeddable one is ever played.
   const withVideos = [...(homeLast?.results ?? []), ...(awayLast?.results ?? [])].filter((e) => youtubeId(e.strVideo));
   const embeddable = await firstEmbeddable(withVideos.map((e) => youtubeId(e.strVideo)!));
   const withVideo = withVideos.find((e) => youtubeId(e.strVideo) === embeddable);
   return {
-    homeBadge: httpsUrl(home?.teams?.[0]?.strBadge),
-    awayBadge: httpsUrl(away?.teams?.[0]?.strBadge),
+    homeBadge: httpsUrl(homeTeam?.strBadge),
+    awayBadge: httpsUrl(awayTeam?.strBadge),
+    homeBanner,
+    homeColor: pickTeamColor(homeTeam?.strColour1, homeTeam?.strColour2, homeTeam?.strColour3),
+    awayColor: pickTeamColor(awayTeam?.strColour1, awayTeam?.strColour2, awayTeam?.strColour3),
     highlightsVideoId: youtubeId(withVideo?.strVideo ?? null),
     highlightsTitle: withVideo?.strEvent ?? null,
     tv: (tv?.tvevent ?? []).slice(0, 6).map((t) => ({ channel: t.strChannel, country: t.strCountry })),
